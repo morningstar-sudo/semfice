@@ -4,6 +4,7 @@ extern heap_alloc
 extern heap_free
 extern pt_snapshot
 extern pt_restore
+extern pt_snapshot_free
 
 %define DEPTH     1000
 %define H_UNDO    0               ; number of snapshots
@@ -39,7 +40,7 @@ PROC hist_free
   dec rax
   mov [rbx + H_UNDO], rax
   mov rdi, [rbx + H_ULIST + rax * 8]
-  call heap_free
+  call pt_snapshot_free
   jmp .next
 .empty:
   mov rdi, rbx
@@ -58,7 +59,7 @@ PROC clear_redo
   dec rax
   mov [rbx + H_REDO], rax
   mov rdi, [rbx + H_RLIST + rax * 8]
-  call heap_free
+  call pt_snapshot_free
   jmp .next
 .done:
   EPILOG
@@ -71,7 +72,7 @@ PROC push_undo
   cmp qword [rbx + H_UNDO], DEPTH
   jb .room
   mov rdi, [rbx + H_ULIST]
-  call heap_free
+  call pt_snapshot_free
   lea rdi, [rbx + H_ULIST]
   lea rsi, [rbx + H_ULIST + 8]
   mov ecx, DEPTH - 1
@@ -127,12 +128,12 @@ PROC hist_undo
   inc qword [rbx + H_REDO]
   mov r15, [r14 + 24]             ; saved cursor
   mov rdi, r14
-  call heap_free
+  call pt_snapshot_free
   mov rax, r15
   EPILOG
 .drop:
   mov rdi, r13
-  call heap_free
+  call pt_snapshot_free
 .none:
   mov rax, -1
   EPILOG
@@ -163,12 +164,12 @@ PROC hist_redo
   call push_undo
   mov r15, [r14 + 24]
   mov rdi, r14
-  call heap_free
+  call pt_snapshot_free
   mov rax, r15
   EPILOG
 .drop:
   mov rdi, r13
-  call heap_free
+  call pt_snapshot_free
 .none:
   mov rax, -1
   EPILOG

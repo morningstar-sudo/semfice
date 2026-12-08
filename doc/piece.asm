@@ -1,30 +1,61 @@
-; Flat piece table (PPT text boxes; Word will get the B-tree variant).
-; Positions are byte offsets. The original buffer is borrowed, never written
-; (it will be a file mapping); inserted text goes to an append-only buffer.
+; Piece table on a copy-on-write B-tree. Positions are byte offsets.
+;
+; Nodes never change once published: an edit copies the path down to the
+; change and swaps in a new root, so a snapshot is just a root (undo), and
+; other threads can read a root while one thread edits.
+;   - reference counts (touched only by the editing thread) let versions share
+;     nodes;
+;   - epochs protect readers: a node without references is only retired, and
+;     freed once no reader that could have seen it is still reading.
+; The original buffer is borrowed, never written (it can be a file mapping);
+; inserted text goes to append-only blocks that never move.
 %include "inc/abi.inc"
 extern heap_alloc
 extern heap_free
-extern heap_realloc
 
-; Piece (32 bytes)
-%define P_OFF     0
-%define P_LEN     8
-%define P_BUF     16              ; 0 = original, 1 = add
-%define P_STYLE   20
-%define P_LINES   24              ; newlines inside the piece
-%define P_SIZE    32
+%define FANOUT   32
+%define FEW      8                ; fewer entries than this: merge a neighbour
+%define READERS  16
 
-; Table
-%define T_ORIG    0               ; buffer base, index with P_BUF
-%define T_ADD     8
-%define T_ADDLEN  16
-%define T_ADDCAP  24
-%define T_PIECES  32
-%define T_COUNT   40
-%define T_CAP     48
-%define T_LEN     56
-%define T_LINES   64
-%define T_SIZE    72
+; node header, followed by up to FANOUT entries
+%define N_REFS   0
+%define N_LEAF   4                ; byte
+%define N_COUNT  6                ; word: entries
+%define N_BYTES  8                ; totals of the whole subtree
+%define N_LINES  16
+%define N_PIECES 24
+%define N_NEXT   32               ; retired list
+%define N_EPOCH  40
+%define N_DATA   48
+
+; leaf entry: a piece
+%define Q_PTR    0
+%define Q_LEN    8                ; u32
+%define Q_LINES  12               ; u32: newlines inside
+%define Q_STYLE  16
+%define Q_SIZE   24
+
+; table
+%define T_ROOT    0               ; 0 = empty
+%define T_USERS   8               ; the owner plus each snapshot
+%define T_BLOCKS  16              ; text blocks {next, used, size, bytes...}
+%define T_RETIRED 24
+%define T_NRETIRE 32
+%define T_NODES   40              ; allocated, retired ones included
+%define T_EPOCH   48
+%define T_READERS 56              ; epoch of each active reader, 0 = free
+%define T_SIZE    (56 + READERS * 8)
+
+%define BLK_NEXT 0
+%define BLK_USED 8
+%define BLK_SIZE 16
+%define BLK_DATA 24
+
+; a snapshot
+%define SN_TABLE 0
+%define SN_ROOT  8
+%define SN_USER  24
+%define SN_HDR   32
 
 section .text
 
@@ -64,157 +95,765 @@ LEAF count_newlines
 .done:
   ret
 
-; piece_lines(rdi=table, rsi=piece): recompute P_LINES
-PROC piece_lines
-  mov rbx, rsi
-  mov eax, [rbx + P_BUF]
-  mov rdi, [rdi + T_ORIG + rax * 8]
-  add rdi, [rbx + P_OFF]
-  mov rsi, [rbx + P_LEN]
-  call count_newlines
-  mov [rbx + P_LINES], eax
-  EPILOG
-ENDPROC piece_lines
-
-; reserve(rdi=table, rsi=extra pieces) -> eax=1 on success
-PROC reserve
+; ------------------------------------------------------------------- nodes
+; node_new(rdi=table, esi=leaf, rdx=entries, ecx=count) -> rax=node with no
+; references yet. Children of an inner node gain one each.
+PROC node_new
   mov rbx, rdi
-  mov rax, [rbx + T_COUNT]
-  add rax, rsi
-  cmp rax, [rbx + T_CAP]
-  jbe .ok
-  mov r12, [rbx + T_CAP]
-  add r12, r12
-  cmp r12, rax
-  cmovb r12, rax
-  mov eax, 8
-  cmp r12, rax
-  cmovb r12, rax
-  mov rdi, [rbx + T_PIECES]
-  mov rsi, r12
-  shl rsi, 5
-  call heap_realloc
+  mov r12d, esi
+  mov r13, rdx
+  mov r14d, ecx
+  mov edi, N_DATA + FANOUT * Q_SIZE
+  test r12d, r12d
+  jnz .size
+  mov edi, N_DATA + FANOUT * 8
+.size:
+  call heap_alloc
   test rax, rax
-  jz .fail
-  mov [rbx + T_PIECES], rax
-  mov [rbx + T_CAP], r12
-.ok:
-  mov eax, 1
-  EPILOG
-.fail:
+  jz .oom
+  mov r15, rax
+  inc qword [rbx + T_NODES]
   xor eax, eax
+  mov [r15 + N_REFS], eax
+  mov [r15 + N_LEAF], r12b
+  mov [r15 + N_COUNT], r14w
+  mov [r15 + N_NEXT], rax
+  mov [r15 + N_EPOCH], rax
+  lea rdi, [r15 + N_DATA]
+  mov rsi, r13
+  mov eax, r14d
+  mov ecx, 8
+  test r12d, r12d
+  jz .copy
+  mov ecx, Q_SIZE
+.copy:
+  imul ecx, eax
+  rep movsb
+  xor r8d, r8d                    ; bytes
+  xor r9d, r9d                    ; lines
+  xor r10d, r10d                  ; pieces
+  xor ecx, ecx
+.sum:
+  cmp ecx, r14d
+  jae .summed
+  test r12d, r12d
+  jz .child
+  imul eax, ecx, Q_SIZE
+  mov edx, [r15 + N_DATA + rax + Q_LEN]
+  add r8, rdx
+  mov edx, [r15 + N_DATA + rax + Q_LINES]
+  add r9, rdx
+  inc r10
+  inc ecx
+  jmp .sum
+.child:
+  mov rax, [r15 + N_DATA + rcx * 8]
+  inc dword [rax + N_REFS]
+  add r8, [rax + N_BYTES]
+  add r9, [rax + N_LINES]
+  add r10, [rax + N_PIECES]
+  inc ecx
+  jmp .sum
+.summed:
+  mov [r15 + N_BYTES], r8
+  mov [r15 + N_LINES], r9
+  mov [r15 + N_PIECES], r10
+  mov rax, r15
   EPILOG
-ENDPROC reserve
+.oom:
+  ud2
+ENDPROC node_new
 
-; open_slot(rdi=table, rsi=index) -> rax=piece; capacity must be reserved
-LEAF open_slot
-  mov r8, rdi
-  mov rax, rsi
-  shl rax, 5
-  add rax, [r8 + T_PIECES]        ; slot
-  mov rcx, [r8 + T_COUNT]
-  sub rcx, rsi                    ; pieces to move up
-  inc qword [r8 + T_COUNT]
-  test rcx, rcx
-  jz .done
-  shl rcx, 5
-  lea rsi, [rax + rcx - 1]
-  lea rdi, [rsi + P_SIZE]
-  std
-  rep movsb
-  cld
-.done:
-  ret
-
-; remove(rdi=table, rsi=first, rdx=n)
-LEAF remove
-  mov rax, [rdi + T_COUNT]
-  sub rax, rsi
-  sub rax, rdx                    ; pieces after the hole
-  sub [rdi + T_COUNT], rdx
-  mov r8, [rdi + T_PIECES]
-  shl rsi, 5
-  shl rdx, 5
-  lea rdi, [r8 + rsi]
-  lea rsi, [rdi + rdx]
-  mov rcx, rax
-  shl rcx, 5
-  rep movsb
-  ret
-
-; split(rdi=table, rsi=pos <= length) -> rax=index of the piece starting at
-; pos. Needs one free slot.
-PROC split
+; node_drop(rdi=table, rsi=node or 0): if nothing refers to it, retire it and
+; let go of its children
+PROC node_drop
   mov rbx, rdi
-  mov r12, rsi                    ; remaining offset
-  xor r13d, r13d                  ; index
-  mov r14, [rbx + T_PIECES]
-.find:
+  mov r12, rsi
   test r12, r12
-  jz .at
-  cmp r12, [r14 + P_LEN]
-  jb .cut
-  sub r12, [r14 + P_LEN]
-  add r14, P_SIZE
-  inc r13
-  jmp .find
-.at:
-  mov rax, r13
-  EPILOG
-.cut:
+  jz .done
+  cmp dword [r12 + N_REFS], 0
+  jne .done
+  cmp byte [r12 + N_LEAF], 0
+  jne .retire
+  xor r13d, r13d
+.child:
+  movzx eax, word [r12 + N_COUNT]
+  cmp r13d, eax
+  jae .retire
+  mov rsi, [r12 + N_DATA + r13 * 8]
+  inc r13d
+  dec dword [rsi + N_REFS]
+  jnz .child
   mov rdi, rbx
-  lea rsi, [r13 + 1]
-  call open_slot
-  mov r15, rax                    ; right half
-  movups xmm0, [r14]
-  movups xmm1, [r14 + 16]
-  movups [r15], xmm0
-  movups [r15 + 16], xmm1
-  add [r15 + P_OFF], r12
-  sub [r15 + P_LEN], r12
-  mov [r14 + P_LEN], r12
-  mov rdi, rbx
-  mov rsi, r14
-  call piece_lines
-  mov eax, [r15 + P_LINES]
-  sub eax, [r14 + P_LINES]
-  mov [r15 + P_LINES], eax
-  lea rax, [r13 + 1]
+  call node_drop
+  jmp .child
+.retire:
+  mov rax, [rbx + T_EPOCH]
+  mov [r12 + N_EPOCH], rax
+  mov rax, [rbx + T_RETIRED]
+  mov [r12 + N_NEXT], rax
+  mov [rbx + T_RETIRED], r12
+  inc qword [rbx + T_NRETIRE]
+.done:
   EPILOG
-ENDPROC split
+ENDPROC node_drop
 
-; try_merge(rdi=table, rsi=i): merge piece i with i-1 when contiguous
-PROC try_merge
+; node_unref(rdi=table, rsi=node or 0)
+PROC node_unref
   test rsi, rsi
   jz .done
-  cmp rsi, [rdi + T_COUNT]
-  jae .done
-  mov rax, rsi
-  shl rax, 5
-  add rax, [rdi + T_PIECES]       ; right
-  lea rcx, [rax - P_SIZE]         ; left
-  mov edx, [rax + P_BUF]
-  cmp edx, [rcx + P_BUF]
-  jne .done
-  mov edx, [rax + P_STYLE]
-  cmp edx, [rcx + P_STYLE]
-  jne .done
-  mov rdx, [rcx + P_OFF]
-  add rdx, [rcx + P_LEN]
-  cmp rdx, [rax + P_OFF]
-  jne .done
-  mov rdx, [rax + P_LEN]
-  add [rcx + P_LEN], rdx
-  mov edx, [rax + P_LINES]
-  add [rcx + P_LINES], edx
-  mov edx, 1
-  call remove
+  dec dword [rsi + N_REFS]
+  call node_drop
 .done:
   EPILOG
-ENDPROC try_merge
+ENDPROC node_unref
+
+; tree_reclaim(rdi=table): free the retired nodes no reader can still be using
+PROC tree_reclaim
+  mov rbx, rdi
+  mfence
+  mov r12, -1                     ; oldest epoch still being read
+  xor ecx, ecx
+.reader:
+  mov rax, [rbx + T_READERS + rcx * 8]
+  test rax, rax
+  jz .next_reader
+  cmp rax, r12
+  cmovb r12, rax
+.next_reader:
+  inc ecx
+  cmp ecx, READERS
+  jb .reader
+  lea r13, [rbx + T_RETIRED]      ; link to patch
+.node:
+  mov r14, [r13]
+  test r14, r14
+  jz .done
+  cmp [r14 + N_EPOCH], r12
+  jae .keep
+  mov rax, [r14 + N_NEXT]
+  mov [r13], rax
+%ifdef DEBUG
+  mov rdi, r14                    ; poison, so a stale reader shows up
+  mov al, 0xDD
+  mov ecx, N_DATA + FANOUT * 8
+  rep stosb
+%endif
+  mov rdi, r14
+  call heap_free
+  dec qword [rbx + T_NRETIRE]
+  dec qword [rbx + T_NODES]
+  jmp .node
+.keep:
+  lea r13, [r14 + N_NEXT]
+  jmp .node
+.done:
+  EPILOG
+ENDPROC tree_reclaim
+
+; tree_publish(rdi=table, rsi=new root or 0): swap it in for the old one
+PROC tree_publish
+  mov rbx, rdi
+  test rsi, rsi
+  jz .swap
+  inc dword [rsi + N_REFS]
+.swap:
+  xchg [rbx + T_ROOT], rsi        ; also orders the writes before it
+  mov rdi, rbx
+  call node_unref
+  inc qword [rbx + T_EPOCH]
+  mov rdi, rbx
+  call tree_reclaim
+  EPILOG
+ENDPROC tree_publish
+
+; build(rdi=table, esi=leaf, rdx=entries, ecx=count <= 2 * FANOUT)
+;     -> rax=node or 0, rdx=second node or 0
+PROC build, 16
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13, rdx
+  mov r14d, ecx
+  xor eax, eax
+  xor edx, edx
+  test r14d, r14d
+  jz .done
+  cmp r14d, FANOUT
+  ja .two
+  mov rdx, r13
+  call node_new
+  xor edx, edx
+.done:
+  EPILOG
+.two:
+  mov r15d, r14d
+  shr r15d, 1                     ; entries on the left
+  mov ecx, r15d
+  mov rdx, r13
+  call node_new
+  mov [LOC], rax
+  mov eax, 8
+  test r12d, r12d
+  jz .step
+  mov eax, Q_SIZE
+.step:
+  imul eax, r15d
+  mov rdi, rbx
+  mov esi, r12d
+  lea rdx, [r13 + rax]
+  mov ecx, r14d
+  sub ecx, r15d
+  call node_new
+  mov rdx, rax
+  mov rax, [LOC]
+  EPILOG
+ENDPROC build
+
+; push_piece(rdi=array, esi=count, rdx=piece) -> eax=new count; a piece that
+; continues the previous one in memory and style is joined to it
+LEAF push_piece
+  cmp dword [rdx + Q_LEN], 0
+  jne .real
+  mov eax, esi
+  ret
+.real:
+  imul eax, esi, Q_SIZE
+  add rdi, rax                    ; free slot
+  test esi, esi
+  jz .append
+  mov rax, [rdi - Q_SIZE + Q_PTR]
+  mov ecx, [rdi - Q_SIZE + Q_LEN]
+  add rax, rcx
+  cmp rax, [rdx + Q_PTR]
+  jne .append
+  mov eax, [rdi - Q_SIZE + Q_STYLE]
+  cmp eax, [rdx + Q_STYLE]
+  jne .append
+  mov eax, [rdx + Q_LEN]
+  add [rdi - Q_SIZE + Q_LEN], eax
+  mov eax, [rdx + Q_LINES]
+  add [rdi - Q_SIZE + Q_LINES], eax
+  mov eax, esi
+  ret
+.append:
+  mov rax, [rdx]
+  mov [rdi], rax
+  mov rax, [rdx + 8]
+  mov [rdi + 8], rax
+  mov rax, [rdx + 16]
+  mov [rdi + 16], rax
+  lea eax, [rsi + 1]
+  ret
+
+; cut(rdi=piece, rsi=from, rdx=to, rcx=out): the part [from, to) of a piece,
+; with its own newline count
+PROC cut
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, rdx
+  mov r14, rcx
+  mov rax, [rbx + Q_PTR]
+  add rax, r12
+  mov [r14 + Q_PTR], rax
+  mov rax, r13
+  sub rax, r12
+  mov [r14 + Q_LEN], eax
+  mov eax, [rbx + Q_STYLE]
+  mov [r14 + Q_STYLE], rax
+  mov eax, [rbx + Q_LINES]
+  mov [r14 + Q_LINES], eax
+  mov ecx, [rbx + Q_LEN]
+  test r12, r12
+  jnz .count
+  cmp r13, rcx
+  je .done                        ; the whole piece: already counted
+.count:
+  mov rdi, [r14 + Q_PTR]
+  mov esi, [r14 + Q_LEN]
+  call count_newlines
+  mov [r14 + Q_LINES], eax
+.done:
+  EPILOG
+ENDPROC cut
+
+; ---------------------------------------------------------------- editing
+; edit(rdi=table, rsi=node, rdx=position, rcx=bytes to delete, r8=piece to
+;      insert or 0) -> rax, rdx = the node(s) replacing it
+; Either deletes or inserts.
+PROC tree_edit, 40 * Q_SIZE + 96
+  %define E_POS    LOC
+  %define E_END    LOC + 8        ; position + deleted
+  %define E_NEW    LOC + 16       ; 0 once placed
+  %define E_N      LOC + 24       ; entries gathered
+  %define E_PART   LOC + 32       ; one piece
+  %define E_LIST   LOC + 64
+  mov rbx, rdi
+  mov r12, rsi                    ; node
+  mov [E_POS], rdx
+  add rcx, rdx
+  mov [E_END], rcx
+  mov [E_NEW], r8
+  mov dword [E_N], 0
+  xor r13d, r13d                  ; entry
+  xor r14d, r14d                  ; where it starts
+  cmp byte [r12 + N_LEAF], 0
+  je .inner
+
+.piece:
+  movzx eax, word [r12 + N_COUNT]
+  cmp r13d, eax
+  jae .leaf_end
+  imul eax, r13d, Q_SIZE
+  lea r15, [r12 + N_DATA + rax]
+  inc r13d
+  ; the part before the position
+  mov rdx, [E_POS]
+  sub rdx, r14
+  jns .head
+  xor edx, edx
+.head:
+  mov eax, [r15 + Q_LEN]
+  cmp rdx, rax
+  cmova rdx, rax
+  mov rdi, r15
+  xor esi, esi
+  lea rcx, [E_PART]
+  call cut
+  lea rdi, [E_LIST]
+  mov esi, [E_N]
+  lea rdx, [E_PART]
+  call push_piece
+  mov [E_N], eax
+  ; the new piece, in the first place that reaches the position
+  mov rdx, [E_NEW]
+  test rdx, rdx
+  jz .tail
+  mov eax, [r15 + Q_LEN]
+  add rax, r14
+  cmp [E_POS], rax
+  ja .tail
+  lea rdi, [E_LIST]
+  mov esi, [E_N]
+  call push_piece
+  mov [E_N], eax
+  mov qword [E_NEW], 0
+.tail:                            ; the part after what is deleted
+  mov rsi, [E_END]
+  sub rsi, r14
+  jns .from
+  xor esi, esi
+.from:
+  mov edx, [r15 + Q_LEN]
+  add r14, rdx
+  cmp rsi, rdx
+  jae .piece
+  mov rdi, r15
+  lea rcx, [E_PART]
+  call cut
+  lea rdi, [E_LIST]
+  mov esi, [E_N]
+  lea rdx, [E_PART]
+  call push_piece
+  mov [E_N], eax
+  jmp .piece
+.leaf_end:
+  mov rdx, [E_NEW]                ; an empty leaf
+  test rdx, rdx
+  jz .make_leaf
+  lea rdi, [E_LIST]
+  mov esi, [E_N]
+  call push_piece
+  mov [E_N], eax
+.make_leaf:
+  mov rdi, rbx
+  mov esi, 1
+  lea rdx, [E_LIST]
+  mov ecx, [E_N]
+  call build
+  EPILOG
+
+.inner:
+  movzx eax, word [r12 + N_COUNT]
+  cmp r13d, eax
+  jae .inner_end
+  mov r15, [r12 + N_DATA + r13 * 8]
+  inc r13d
+  mov rax, r14                    ; child covers [r14, rax)
+  add rax, [r15 + N_BYTES]
+  cmp qword [E_NEW], 0
+  je .deleting
+  cmp [E_POS], rax
+  ja .keep                        ; the insertion comes later
+  mov rdi, rbx
+  mov rsi, r15
+  mov rdx, [E_POS]
+  sub rdx, r14
+  xor ecx, ecx
+  mov r8, [E_NEW]
+  mov qword [E_NEW], 0
+  jmp .recurse
+.deleting:
+  mov rcx, [E_END]
+  cmp rcx, [E_POS]
+  je .keep                        ; nothing (left) to do
+  cmp [E_POS], rax
+  jae .keep
+  cmp rcx, r14
+  jbe .keep
+  cmp [E_POS], r14
+  ja .partly
+  cmp rcx, rax
+  jae .gone                       ; wholly deleted
+.partly:
+  mov rdx, [E_POS]
+  sub rdx, r14
+  jns .start
+  xor edx, edx
+.start:
+  cmp rcx, rax
+  cmova rcx, rax
+  sub rcx, r14
+  sub rcx, rdx                    ; bytes of this child to delete
+  mov rdi, rbx
+  mov rsi, r15
+  xor r8d, r8d
+.recurse:
+  mov r14, rax
+  call tree_edit
+  test rax, rax
+  jz .inner
+  mov ecx, [E_N]
+  mov [E_LIST + rcx * 8], rax
+  inc ecx
+  test rdx, rdx
+  jz .stored
+  mov [E_LIST + rcx * 8], rdx
+  inc ecx
+.stored:
+  mov [E_N], ecx
+  jmp .inner
+.gone:
+  mov r14, rax
+  jmp .inner
+.keep:
+  mov r14, rax
+  mov ecx, [E_N]
+  mov [E_LIST + rcx * 8], r15
+  inc dword [E_N]
+  jmp .inner
+.inner_end:
+  mov rdi, rbx
+  lea rsi, [E_LIST]
+  mov edx, [E_N]
+  call tree_balance
+  mov ecx, eax
+  mov rdi, rbx
+  xor esi, esi
+  lea rdx, [E_LIST]
+  call build
+  EPILOG
+ENDPROC tree_edit
+
+; tree_balance(rdi=table, rsi=children, edx=count <= FANOUT + 4) -> eax=new count:
+; a child with few entries is merged with its neighbour
+PROC tree_balance, 64 * Q_SIZE + 64
+  %define B_N     LOC
+  %define B_FIRST LOC + 8
+  %define B_PAIR  LOC + 16
+  %define B_MERGE LOC + 64
+  mov rbx, rdi
+  mov r12, rsi
+  mov [B_N], edx
+  xor r13d, r13d                  ; child
+.child:
+  cmp r13d, [B_N]
+  jae .done
+  cmp dword [B_N], 2
+  jb .done
+  mov rax, [r12 + r13 * 8]
+  cmp word [rax + N_COUNT], FEW
+  jae .next
+  mov eax, r13d                   ; merge with the right neighbour, or left
+  inc eax
+  cmp eax, [B_N]
+  jb .pair
+  dec r13d
+.pair:
+  mov [B_FIRST], r13d
+  mov r14, [r12 + r13 * 8]
+  mov r15, [r12 + r13 * 8 + 8]
+  mov eax, 8
+  cmp byte [r14 + N_LEAF], 0
+  je .width
+  mov eax, Q_SIZE
+.width:
+  movzx ecx, word [r14 + N_COUNT]
+  imul ecx, eax
+  lea rdi, [B_MERGE]
+  lea rsi, [r14 + N_DATA]
+  rep movsb
+  movzx ecx, word [r15 + N_COUNT]
+  imul ecx, eax
+  lea rsi, [r15 + N_DATA]
+  rep movsb
+  movzx ecx, word [r14 + N_COUNT]
+  movzx eax, word [r15 + N_COUNT]
+  add ecx, eax
+  movzx esi, byte [r14 + N_LEAF]
+  mov rdi, rbx
+  lea rdx, [B_MERGE]
+  call build
+  mov [B_PAIR], rax
+  mov [B_PAIR + 8], rdx
+  mov rdi, rbx                    ; fresh ones that are no longer wanted
+  mov rsi, r14
+  call node_drop
+  mov rdi, rbx
+  mov rsi, r15
+  call node_drop
+  mov ecx, [B_FIRST]
+  mov rax, [B_PAIR]
+  mov [r12 + rcx * 8], rax
+  mov rdx, [B_PAIR + 8]
+  test rdx, rdx
+  jz .one
+  mov [r12 + rcx * 8 + 8], rdx
+  lea r13d, [rcx + 2]
+  jmp .child
+.one:
+  lea eax, [rcx + 1]              ; close the gap
+.shift:
+  lea edx, [rax + 1]
+  cmp edx, [B_N]
+  jae .shifted
+  mov r8, [r12 + rdx * 8]
+  mov [r12 + rax * 8], r8
+  inc eax
+  jmp .shift
+.shifted:
+  dec dword [B_N]
+  mov r13d, [B_FIRST]             ; the merged one may still be small
+  jmp .child
+.next:
+  inc r13d
+  jmp .child
+.done:
+  mov eax, [B_N]
+  EPILOG
+ENDPROC tree_balance
+
+; tree_restyle(rdi=table, rsi=node, rdx=from, rcx=to, r8d=style) -> rax, rdx
+PROC tree_restyle, 40 * Q_SIZE + 96
+  %define R_FROM  LOC
+  %define R_TO    LOC + 8
+  %define R_STYLE LOC + 16
+  %define R_N     LOC + 24
+  %define R_PART  LOC + 32
+  %define R_LIST  LOC + 64
+  mov rbx, rdi
+  mov r12, rsi
+  mov [R_FROM], rdx
+  mov [R_TO], rcx
+  mov [R_STYLE], r8d
+  mov dword [R_N], 0
+  xor r13d, r13d
+  xor r14d, r14d                  ; start of the entry
+  cmp byte [r12 + N_LEAF], 0
+  je .inner
+.piece:
+  movzx eax, word [r12 + N_COUNT]
+  cmp r13d, eax
+  jae .leaf_end
+  imul eax, r13d, Q_SIZE
+  lea r15, [r12 + N_DATA + rax]
+  inc r13d
+%macro PART 3                     ; from, to (registers), tree_restyle?
+  cmp %1, %2
+  jae %%none
+  mov rdi, r15
+  mov rsi, %1
+  mov rdx, %2
+  lea rcx, [R_PART]
+  call cut
+  %if %3
+    mov eax, [R_STYLE]
+    mov [R_PART + Q_STYLE], eax
+  %endif
+  lea rdi, [R_LIST]
+  mov esi, [R_N]
+  lea rdx, [R_PART]
+  call push_piece
+  mov [R_N], eax
+%%none:
+%endmacro
+  ; a = clamp(from - start), b = clamp(to - start)
+%macro CLAMP 2                    ; destination, bound
+  mov %1, %2
+  sub %1, r14
+  jns %%ok
+  xor %1, %1
+%%ok:
+  mov eax, [r15 + Q_LEN]
+  cmp %1, rax
+  cmova %1, rax
+%endmacro
+  CLAMP r8, [R_FROM]
+  xor r9d, r9d
+  PART r9, r8, 0
+  CLAMP r8, [R_FROM]
+  CLAMP r9, [R_TO]
+  PART r8, r9, 1
+  CLAMP r8, [R_TO]
+  mov r9d, [r15 + Q_LEN]
+  PART r8, r9, 0
+  mov eax, [r15 + Q_LEN]
+  add r14, rax
+  jmp .piece
+.leaf_end:
+  mov rdi, rbx
+  mov esi, 1
+  lea rdx, [R_LIST]
+  mov ecx, [R_N]
+  call build
+  EPILOG
+.inner:
+  movzx eax, word [r12 + N_COUNT]
+  cmp r13d, eax
+  jae .inner_end
+  mov r15, [r12 + N_DATA + r13 * 8]
+  inc r13d
+  mov rax, r14
+  add rax, [r15 + N_BYTES]
+  cmp [R_FROM], rax
+  jae .keep
+  cmp [R_TO], r14
+  jbe .keep
+  mov rdx, [R_FROM]
+  sub rdx, r14
+  jns .from
+  xor edx, edx
+.from:
+  mov rcx, [R_TO]
+  cmp rcx, rax
+  cmova rcx, rax
+  sub rcx, r14
+  mov r14, rax
+  mov rdi, rbx
+  mov rsi, r15
+  mov r8d, [R_STYLE]
+  call tree_restyle
+  mov ecx, [R_N]
+  mov [R_LIST + rcx * 8], rax
+  inc ecx
+  test rdx, rdx
+  jz .stored
+  mov [R_LIST + rcx * 8], rdx
+  inc ecx
+.stored:
+  mov [R_N], ecx
+  jmp .inner
+.keep:
+  mov r14, rax
+  mov ecx, [R_N]
+  mov [R_LIST + rcx * 8], r15
+  inc dword [R_N]
+  jmp .inner
+.inner_end:
+  mov rdi, rbx
+  lea rsi, [R_LIST]
+  mov edx, [R_N]
+  call tree_balance
+  mov ecx, eax
+  mov rdi, rbx
+  xor esi, esi
+  lea rdx, [R_LIST]
+  call build
+  EPILOG
+ENDPROC tree_restyle
+
+; install(rdi=table, rax=node or 0, rdx=second): make the result the root,
+; growing or shrinking the tree
+PROC install, 32
+  mov rbx, rdi
+  mov r12, rax
+  test rdx, rdx
+  jz .shrink
+  mov [LOC], rax
+  mov [LOC + 8], rdx
+  xor esi, esi
+  lea rdx, [LOC]
+  mov ecx, 2
+  call node_new
+  mov r12, rax
+.shrink:                          ; an inner root with one child is not needed
+  test r12, r12
+  jz .done
+  cmp byte [r12 + N_LEAF], 0
+  jne .done
+  cmp word [r12 + N_COUNT], 1
+  jne .done
+  mov r13, [r12 + N_DATA]
+  inc dword [r13 + N_REFS]        ; keep the child while the root goes
+  mov rdi, rbx
+  mov rsi, r12
+  call node_drop
+  dec dword [r13 + N_REFS]
+  mov r12, r13
+  jmp .shrink
+.done:
+  mov rdi, rbx
+  mov rsi, r12
+  call tree_publish
+  EPILOG
+ENDPROC install
+
+; ------------------------------------------------------------------ table
+; store(rdi=table, rsi=text, rdx=length) -> rax=where it was copied, or 0
+PROC store
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, rdx
+  mov r14, [rbx + T_BLOCKS]
+  test r14, r14
+  jz .new
+  mov rax, [r14 + BLK_SIZE]
+  sub rax, [r14 + BLK_USED]
+  cmp r13, rax
+  jbe .copy
+.new:
+  mov r15d, 256                   ; blocks double up to 1 MB
+  test r14, r14
+  jz .sized
+  mov r15, [r14 + BLK_SIZE]
+  cmp r15, 1 << 20
+  jae .sized
+  add r15, r15
+.sized:
+  cmp r15, r13
+  cmovb r15, r13
+  lea rdi, [r15 + BLK_DATA]
+  call heap_alloc
+  test rax, rax
+  jz .done
+  mov [rax + BLK_NEXT], r14
+  mov qword [rax + BLK_USED], 0
+  mov [rax + BLK_SIZE], r15
+  mov [rbx + T_BLOCKS], rax
+  mov r14, rax
+.copy:
+  mov rdi, [r14 + BLK_USED]
+  lea rdi, [r14 + rdi + BLK_DATA]
+  mov rax, rdi
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+  add [r14 + BLK_USED], r13
+.done:
+  EPILOG
+ENDPROC store
 
 ; pt_new(rdi=original or 0, rsi=length) -> rax=table or 0
-PROC pt_new
+PROC pt_new, 32
   mov r12, rdi
   mov r13, rsi
   mov edi, T_SIZE
@@ -226,127 +865,126 @@ PROC pt_new
   mov ecx, T_SIZE / 8
   xor eax, eax
   rep stosq
-  mov [rbx + T_ORIG], r12
+  mov qword [rbx + T_USERS], 1
+  mov qword [rbx + T_EPOCH], 1
   test r13, r13
   jz .ok
+  mov [LOC + Q_PTR], r12
+  mov [LOC + Q_LEN], r13d
+  mov qword [LOC + Q_STYLE], 0
+  mov rdi, r12
+  mov rsi, r13
+  call count_newlines
+  mov [LOC + Q_LINES], eax
   mov rdi, rbx
   mov esi, 1
-  call reserve
-  test eax, eax
-  jz .fail
-  mov r14, [rbx + T_PIECES]
-  xor eax, eax
-  mov [r14 + P_OFF], rax
-  mov [r14 + P_BUF], rax          ; buffer 0, style 0
-  mov [r14 + P_LINES], rax
-  mov [r14 + P_LEN], r13
-  mov qword [rbx + T_COUNT], 1
-  mov [rbx + T_LEN], r13
-  mov rdi, rbx
-  mov rsi, r14
-  call piece_lines
-  mov eax, [r14 + P_LINES]
-  mov [rbx + T_LINES], rax
+  lea rdx, [LOC]
+  mov ecx, 1
+  call node_new
+  inc dword [rax + N_REFS]
+  mov [rbx + T_ROOT], rax
 .ok:
   mov rax, rbx
 .done:
   EPILOG
-.fail:
-  mov rdi, rbx
-  call heap_free
-  xor eax, eax
-  EPILOG
 ENDPROC pt_new
 
-PROC pt_free
+; release(rdi=table): one user less; the last one takes everything along
+PROC release_table
   mov rbx, rdi
-  mov rdi, [rbx + T_ADD]
+  dec qword [rbx + T_USERS]
+  jnz .done
+  xor esi, esi
+  call tree_publish                    ; lets the tree go
+.block:
+  mov rdi, [rbx + T_BLOCKS]
+  test rdi, rdi
+  jz .last
+  mov rax, [rdi + BLK_NEXT]
+  mov [rbx + T_BLOCKS], rax
   call heap_free
-  mov rdi, [rbx + T_PIECES]
-  call heap_free
+  jmp .block
+.last:
   mov rdi, rbx
   call heap_free
+.done:
+  EPILOG
+ENDPROC release_table
+
+; pt_free(rdi=table). Snapshots may be freed afterwards.
+PROC pt_free
+  call release_table
   EPILOG
 ENDPROC pt_free
 
 LEAF pt_length
-  mov rax, [rdi + T_LEN]
+  mov rax, [rdi + T_ROOT]
+  test rax, rax
+  jz .done
+  mov rax, [rax + N_BYTES]
+.done:
   ret
 
 LEAF pt_newlines
-  mov rax, [rdi + T_LINES]
+  mov rax, [rdi + T_ROOT]
+  test rax, rax
+  jz .done
+  mov rax, [rax + N_LINES]
+.done:
   ret
 
 LEAF pt_piece_count
-  mov rax, [rdi + T_COUNT]
+  mov rax, [rdi + T_ROOT]
+  test rax, rax
+  jz .done
+  mov rax, [rax + N_PIECES]
+.done:
   ret
 
 ; pt_insert(rdi=table, rsi=pos, rdx=text, rcx=len, r8d=style) -> eax=1 ok
-PROC pt_insert, 16
+PROC pt_insert, 32
   mov rbx, rdi
-  mov r12, rsi                    ; pos
-  mov r13, rdx                    ; text
-  mov r14, rcx                    ; len
-  mov [LOC], r8d
-  cmp r12, [rbx + T_LEN]
+  mov r12, rsi
+  mov r13, rdx
+  mov r14, rcx
+  mov r15d, r8d
+  call pt_length
+  cmp r12, rax
   ja .fail
   test r14, r14
   jz .ok
-  mov esi, 2                      ; split + new piece
-  call reserve
-  test eax, eax
-  jz .fail
-  ; grow the add buffer
-  mov rax, [rbx + T_ADDLEN]
-  add rax, r14
-  cmp rax, [rbx + T_ADDCAP]
-  jbe .copy
-  mov r15, [rbx + T_ADDCAP]
-  add r15, r15
-  cmp r15, rax
-  cmovb r15, rax
-  mov rdi, [rbx + T_ADD]
-  mov rsi, r15
-  call heap_realloc
+  mov rdi, rbx
+  mov rsi, r13
+  mov rdx, r14
+  call store
   test rax, rax
   jz .fail
-  mov [rbx + T_ADD], rax
-  mov [rbx + T_ADDCAP], r15
-.copy:
-  mov rdi, [rbx + T_ADD]
-  add rdi, [rbx + T_ADDLEN]
-  mov rsi, r13
-  mov rcx, r14
-  rep movsb
-
+  mov [LOC + Q_PTR], rax
+  mov [LOC + Q_LEN], r14d
+  mov [LOC + Q_STYLE], r15
+  mov rdi, rax
+  mov rsi, r14
+  call count_newlines
+  mov [LOC + Q_LINES], eax
+  mov rsi, [rbx + T_ROOT]
+  test rsi, rsi
+  jnz .edit
+  mov rdi, rbx                    ; the first piece
+  mov esi, 1
+  lea rdx, [LOC]
+  mov ecx, 1
+  call node_new
+  xor edx, edx
+  jmp .install
+.edit:
   mov rdi, rbx
-  mov rsi, r12
-  call split
-  mov r13, rax                    ; index
+  mov rdx, r12
+  xor ecx, ecx
+  lea r8, [LOC]
+  call tree_edit
+.install:
   mov rdi, rbx
-  mov rsi, r13
-  call open_slot
-  mov r15, rax
-  mov rax, [rbx + T_ADDLEN]
-  mov [r15 + P_OFF], rax
-  mov [r15 + P_LEN], r14
-  mov dword [r15 + P_BUF], 1
-  mov eax, [LOC]
-  mov [r15 + P_STYLE], eax
-  mov qword [r15 + P_LINES], 0
-  add [rbx + T_ADDLEN], r14
-  add [rbx + T_LEN], r14
-  mov rdi, rbx
-  mov rsi, r15
-  call piece_lines
-  mov eax, [r15 + P_LINES]
-  add [rbx + T_LINES], rax
-  mov rdi, rbx
-  lea rsi, [r13 + 1]
-  call try_merge
-  mov rdi, rbx
-  mov rsi, r13
-  call try_merge
+  call install
 .ok:
   mov eax, 1
   EPILOG
@@ -360,45 +998,21 @@ PROC pt_delete
   mov rbx, rdi
   mov r12, rsi
   mov r13, rdx
-  mov rax, [rbx + T_LEN]
+  call pt_length
   sub rax, r12
   jb .fail
   cmp r13, rax
   ja .fail
   test r13, r13
   jz .ok
-  mov esi, 2
-  call reserve
-  test eax, eax
-  jz .fail
   mov rdi, rbx
-  mov rsi, r12
-  call split
-  mov r14, rax                    ; first
+  mov rsi, [rbx + T_ROOT]
+  mov rdx, r12
+  mov rcx, r13
+  xor r8d, r8d
+  call tree_edit
   mov rdi, rbx
-  lea rsi, [r12 + r13]
-  call split
-  mov r15, rax                    ; one past last
-  sub [rbx + T_LEN], r13
-  mov rax, r14
-  shl rax, 5
-  add rax, [rbx + T_PIECES]
-  mov rcx, r14
-.lines:
-  mov edx, [rax + P_LINES]
-  sub [rbx + T_LINES], rdx
-  add rax, P_SIZE
-  inc rcx
-  cmp rcx, r15
-  jb .lines
-  mov rdi, rbx
-  mov rsi, r14
-  mov rdx, r15
-  sub rdx, r14
-  call remove
-  mov rdi, rbx
-  mov rsi, r14
-  call try_merge
+  call install
 .ok:
   mov eax, 1
   EPILOG
@@ -408,49 +1022,26 @@ PROC pt_delete
 ENDPROC pt_delete
 
 ; pt_set_style(rdi=table, rsi=pos, rdx=len, ecx=style) -> eax=1 ok
-PROC pt_set_style, 16
+PROC pt_set_style
   mov rbx, rdi
   mov r12, rsi
   mov r13, rdx
-  mov [LOC], ecx
-  mov rax, [rbx + T_LEN]
+  mov r14d, ecx
+  call pt_length
   sub rax, r12
   jb .fail
   cmp r13, rax
   ja .fail
   test r13, r13
   jz .ok
-  mov esi, 2
-  call reserve
-  test eax, eax
-  jz .fail
   mov rdi, rbx
-  mov rsi, r12
-  call split
-  mov r14, rax
+  mov rsi, [rbx + T_ROOT]
+  mov rdx, r12
+  lea rcx, [r12 + r13]
+  mov r8d, r14d
+  call tree_restyle
   mov rdi, rbx
-  lea rsi, [r12 + r13]
-  call split
-  mov r15, rax
-  mov rax, r14
-  shl rax, 5
-  add rax, [rbx + T_PIECES]
-  mov ecx, [LOC]
-  mov rdx, r14
-.set:
-  mov [rax + P_STYLE], ecx
-  add rax, P_SIZE
-  inc rdx
-  cmp rdx, r15
-  jb .set
-.merge:                           ; from the right end back to the left edge
-  mov rdi, rbx
-  mov rsi, r15
-  call try_merge
-  cmp r15, r14
-  je .ok
-  dec r15
-  jmp .merge
+  call install
 .ok:
   mov eax, 1
   EPILOG
@@ -459,64 +1050,346 @@ PROC pt_set_style, 16
   EPILOG
 ENDPROC pt_set_style
 
-; pt_read(rdi=table, rsi=pos, rdx=out, rcx=max) -> rax=bytes copied
-PROC pt_read
+; node_read(rdi=node or 0, rsi=pos, rdx=out, rcx=max) -> rax=bytes copied
+PROC node_read, 16
+  xor eax, eax
+  test rdi, rdi
+  jz .done
   mov rbx, rdi
-  mov r12, rsi                    ; offset still to skip
-  mov rdi, rdx                    ; destination
-  mov r13, rcx                    ; room
-  mov r14, [rbx + T_PIECES]
-  mov r15, [rbx + T_COUNT]
-  xor eax, eax                    ; copied
+  mov r12, rsi                    ; still to skip
+  mov r13, rdx                    ; destination
+  mov r14, rcx                    ; room
+  xor r15d, r15d                  ; entry
+  mov qword [LOC], 0              ; copied
 .next:
-  test r15, r15
-  jz .done
-  test r13, r13
-  jz .done
-  mov rcx, [r14 + P_LEN]
+  test r14, r14
+  jz .total
+  movzx eax, word [rbx + N_COUNT]
+  cmp r15d, eax
+  jae .total
+  cmp byte [rbx + N_LEAF], 0
+  je .child
+  imul eax, r15d, Q_SIZE
+  inc r15d
+  mov ecx, [rbx + N_DATA + rax + Q_LEN]
   cmp r12, rcx
   jae .skip
-  sub rcx, r12
-  cmp rcx, r13
-  cmova rcx, r13
-  mov edx, [r14 + P_BUF]
-  mov rsi, [rbx + T_ORIG + rdx * 8]
-  add rsi, [r14 + P_OFF]
+  mov rsi, [rbx + N_DATA + rax + Q_PTR]
   add rsi, r12
+  sub rcx, r12
   xor r12d, r12d
-  add rax, rcx
-  sub r13, rcx
+  cmp rcx, r14
+  cmova rcx, r14
+  mov rdi, r13
+  add r13, rcx
+  sub r14, rcx
+  add [LOC], rcx
   rep movsb
-  jmp .advance
+  jmp .next
+.child:
+  mov rdi, [rbx + N_DATA + r15 * 8]
+  inc r15d
+  mov rcx, [rdi + N_BYTES]
+  cmp r12, rcx
+  jae .skip
+  mov rsi, r12
+  mov rdx, r13
+  mov rcx, r14
+  call node_read
+  xor r12d, r12d
+  add r13, rax
+  sub r14, rax
+  add [LOC], rax
+  jmp .next
 .skip:
   sub r12, rcx
-.advance:
-  add r14, P_SIZE
-  dec r15
   jmp .next
+.total:
+  mov rax, [LOC]
 .done:
+  EPILOG
+ENDPROC node_read
+
+; pt_read(rdi=table, rsi=pos, rdx=out, rcx=max) -> rax=bytes copied
+PROC pt_read
+  mov rdi, [rdi + T_ROOT]
+  call node_read
   EPILOG
 ENDPROC pt_read
 
 ; pt_style_at(rdi=table, rsi=pos) -> eax=style, -1 past the end
 LEAF pt_style_at
-  mov rax, [rdi + T_PIECES]
-  mov rcx, [rdi + T_COUNT]
-.next:
-  test rcx, rcx
+  mov rdi, [rdi + T_ROOT]
+  test rdi, rdi
   jz .none
-  cmp rsi, [rax + P_LEN]
+  cmp rsi, [rdi + N_BYTES]
+  jae .none
+.down:
+  cmp byte [rdi + N_LEAF], 0
+  jne .leaf
+  xor ecx, ecx
+.child:
+  mov rax, [rdi + N_DATA + rcx * 8]
+  inc ecx
+  cmp rsi, [rax + N_BYTES]
+  jb .into
+  sub rsi, [rax + N_BYTES]
+  jmp .child
+.into:
+  mov rdi, rax
+  jmp .down
+.leaf:
+  lea rdi, [rdi + N_DATA]
+.piece:
+  mov eax, [rdi + Q_LEN]
+  cmp rsi, rax
   jb .found
-  sub rsi, [rax + P_LEN]
-  add rax, P_SIZE
-  dec rcx
-  jmp .next
+  sub rsi, rax
+  add rdi, Q_SIZE
+  jmp .piece
 .found:
-  mov eax, [rax + P_STYLE]
+  mov eax, [rdi + Q_STYLE]
   ret
 .none:
   mov eax, -1
   ret
+
+; node_styles(rdi=node, rsi=out) -> rax=end
+PROC node_styles
+  mov rbx, rdi
+  mov r12, rsi
+  xor r13d, r13d
+.next:
+  movzx eax, word [rbx + N_COUNT]
+  cmp r13d, eax
+  jae .done
+  cmp byte [rbx + N_LEAF], 0
+  je .child
+  imul eax, r13d, Q_SIZE
+  mov ecx, [rbx + N_DATA + rax + Q_LEN]
+  mov eax, [rbx + N_DATA + rax + Q_STYLE]
+  mov rdi, r12
+  rep stosw
+  mov r12, rdi
+  inc r13d
+  jmp .next
+.child:
+  mov rdi, [rbx + N_DATA + r13 * 8]
+  mov rsi, r12
+  call node_styles
+  mov r12, rax
+  inc r13d
+  jmp .next
+.done:
+  mov rax, r12
+  EPILOG
+ENDPROC node_styles
+
+; pt_read_styles(rdi=table, rsi=out): one 16-bit style per text byte
+PROC pt_read_styles
+  mov rdi, [rdi + T_ROOT]
+  test rdi, rdi
+  jz .done
+  call node_styles
+.done:
+  EPILOG
+ENDPROC pt_read_styles
+
+; -------------------------------------------------------------- snapshots
+; pt_snapshot(rdi=table, rsi=user value) -> rax=snapshot or 0
+PROC pt_snapshot
+  mov rbx, rdi
+  mov r12, rsi
+  mov edi, SN_HDR
+  call heap_alloc
+  test rax, rax
+  jz .done
+  mov [rax + SN_TABLE], rbx
+  mov rcx, [rbx + T_ROOT]
+  mov [rax + SN_ROOT], rcx
+  test rcx, rcx
+  jz .empty
+  inc dword [rcx + N_REFS]
+.empty:
+  mov [rax + SN_USER], r12
+  inc qword [rbx + T_USERS]
+.done:
+  EPILOG
+ENDPROC pt_snapshot
+
+; pt_restore(rdi=table, rsi=snapshot of it) -> eax=1
+PROC pt_restore
+  mov rsi, [rsi + SN_ROOT]
+  call tree_publish
+  mov eax, 1
+  EPILOG
+ENDPROC pt_restore
+
+; pt_snapshot_free(rdi=snapshot)
+PROC pt_snapshot_free
+  mov rbx, rdi
+  mov r12, [rbx + SN_TABLE]
+  mov rsi, [rbx + SN_ROOT]
+  mov rdi, r12
+  call node_unref
+  mov rdi, r12
+  call release_table
+  mov rdi, rbx
+  call heap_free
+  EPILOG
+ENDPROC pt_snapshot_free
+
+; ---------------------------------------------------------------- readers
+; pt_reader_enter(rdi=table, rsi=*root) -> eax=slot, or -1 if all are taken.
+; The root stays readable (pt_node_*) until pt_reader_exit, whatever the
+; editing thread does meanwhile.
+PROC pt_reader_enter
+  mov rbx, rdi
+  mov r12, rsi
+  xor r13d, r13d
+.slot:
+  mov r14, [rbx + T_EPOCH]
+  xor eax, eax
+  lock cmpxchg [rbx + T_READERS + r13 * 8], r14
+  je .claimed
+  inc r13d
+  cmp r13d, READERS
+  jb .slot
+  mov eax, -1
+  EPILOG
+.claimed:                         ; announce, then look (the lock is a fence)
+  mov rax, [rbx + T_EPOCH]
+  cmp rax, r14
+  je .stable
+  mov r14, rax
+  xchg [rbx + T_READERS + r13 * 8], rax
+  jmp .claimed
+.stable:
+  mov rax, [rbx + T_ROOT]
+  mov [r12], rax
+  mov eax, r13d
+  EPILOG
+ENDPROC pt_reader_enter
+
+; pt_reader_exit(rdi=table, esi=slot)
+LEAF pt_reader_exit
+  cmp esi, READERS
+  jae .done
+  mov esi, esi
+  mov qword [rdi + T_READERS + rsi * 8], 0
+.done:
+  ret
+
+LEAF pt_node_length
+  xor eax, eax
+  test rdi, rdi
+  jz .done
+  mov rax, [rdi + N_BYTES]
+.done:
+  ret
+
+LEAF pt_node_newlines
+  xor eax, eax
+  test rdi, rdi
+  jz .done
+  mov rax, [rdi + N_LINES]
+.done:
+  ret
+
+; ------------------------------------------------------------- inspection
+LEAF pt_nodes                     ; allocated, retired included
+  mov rax, [rdi + T_NODES]
+  ret
+
+LEAF pt_retired                   ; waiting for readers
+  mov rax, [rdi + T_NRETIRE]
+  ret
+
+; node_check(rdi=node) -> eax=height (>= 1), or 0 if anything is wrong:
+; totals, entry counts, references, equal depth
+PROC node_check, 48
+  mov rbx, rdi
+  cmp dword [rbx + N_REFS], 0
+  je .bad
+  movzx r14d, word [rbx + N_COUNT]
+  test r14d, r14d
+  jz .bad
+  cmp r14d, FANOUT
+  ja .bad
+  xor eax, eax
+  mov [LOC], rax                  ; bytes
+  mov [LOC + 8], rax              ; lines
+  mov [LOC + 16], rax             ; pieces
+  mov [LOC + 24], rax             ; height of the children
+  xor r13d, r13d
+.entry:
+  cmp r13d, r14d
+  jae .totals
+  cmp byte [rbx + N_LEAF], 0
+  je .child
+  imul eax, r13d, Q_SIZE
+  lea r15, [rbx + N_DATA + rax]
+  inc r13d
+  mov eax, [r15 + Q_LEN]
+  test eax, eax
+  jz .bad
+  add [LOC], rax
+  mov rdi, [r15 + Q_PTR]
+  mov rsi, rax
+  call count_newlines
+  cmp eax, [r15 + Q_LINES]
+  jne .bad
+  add [LOC + 8], rax
+  inc qword [LOC + 16]
+  jmp .entry
+.child:
+  mov r15, [rbx + N_DATA + r13 * 8]
+  inc r13d
+  mov rdi, r15
+  call node_check
+  test eax, eax
+  jz .bad
+  cmp qword [LOC + 24], 0
+  je .first
+  cmp [LOC + 24], rax
+  jne .bad
+.first:
+  mov [LOC + 24], rax
+  mov rax, [r15 + N_BYTES]
+  add [LOC], rax
+  mov rax, [r15 + N_LINES]
+  add [LOC + 8], rax
+  mov rax, [r15 + N_PIECES]
+  add [LOC + 16], rax
+  jmp .entry
+.totals:
+  mov rax, [LOC]
+  cmp rax, [rbx + N_BYTES]
+  jne .bad
+  mov rax, [LOC + 8]
+  cmp rax, [rbx + N_LINES]
+  jne .bad
+  mov rax, [LOC + 16]
+  cmp rax, [rbx + N_PIECES]
+  jne .bad
+  mov rax, [LOC + 24]
+  inc eax
+  EPILOG
+.bad:
+  xor eax, eax
+  EPILOG
+ENDPROC node_check
+
+; pt_check(rdi=table) -> eax=height of a sound tree (1 for an empty one), or 0
+PROC pt_check
+  mov rdi, [rdi + T_ROOT]
+  mov eax, 1
+  test rdi, rdi
+  jz .done
+  call node_check
+.done:
+  EPILOG
+ENDPROC pt_check
 
 EXPORT of_pt_new, pt_new
 EXPORT of_pt_free, pt_free
@@ -528,79 +1401,14 @@ EXPORT of_pt_delete, pt_delete
 EXPORT of_pt_set_style, pt_set_style
 EXPORT of_pt_read, pt_read
 EXPORT of_pt_style_at, pt_style_at
-
-; A snapshot holds only the piece array: the buffers are never rewritten, so
-; old pieces stay valid.  {count, length, newlines, user value, pieces...}
-%define SN_COUNT  0
-%define SN_LEN    8
-%define SN_LINES  16
-%define SN_USER   24
-%define SN_HDR    32
-
-; pt_snapshot(rdi=table, rsi=user value) -> rax=snapshot or 0
-PROC pt_snapshot
-  mov rbx, rdi
-  mov r12, rsi
-  mov r13, [rbx + T_COUNT]
-  shl r13, 5
-  lea rdi, [r13 + SN_HDR]
-  call heap_alloc
-  test rax, rax
-  jz .done
-  mov rcx, [rbx + T_COUNT]
-  mov [rax + SN_COUNT], rcx
-  mov rcx, [rbx + T_LEN]
-  mov [rax + SN_LEN], rcx
-  mov rcx, [rbx + T_LINES]
-  mov [rax + SN_LINES], rcx
-  mov [rax + SN_USER], r12
-  lea rdi, [rax + SN_HDR]
-  mov rsi, [rbx + T_PIECES]
-  mov rcx, r13
-  rep movsb
-.done:
-  EPILOG
-ENDPROC pt_snapshot
-
-; pt_restore(rdi=table, rsi=snapshot) -> eax=1 ok
-PROC pt_restore
-  mov rbx, rdi
-  mov r12, rsi
-  mov rsi, [r12 + SN_COUNT]
-  sub rsi, [rbx + T_COUNT]
-  jbe .fits
-  call reserve
-  test eax, eax
-  jz .done
-.fits:
-  mov rcx, [r12 + SN_COUNT]
-  mov [rbx + T_COUNT], rcx
-  shl rcx, 5
-  mov rdi, [rbx + T_PIECES]
-  lea rsi, [r12 + SN_HDR]
-  rep movsb
-  mov rax, [r12 + SN_LEN]
-  mov [rbx + T_LEN], rax
-  mov rax, [r12 + SN_LINES]
-  mov [rbx + T_LINES], rax
-  mov eax, 1
-.done:
-  EPILOG
-ENDPROC pt_restore
-
-; pt_read_styles(rdi=table, rsi=out): one 16-bit style per text byte
-LEAF pt_read_styles
-  mov r8, [rdi + T_PIECES]
-  mov r9, [rdi + T_COUNT]
-  mov rdi, rsi
-.next:
-  test r9, r9
-  jz .done
-  mov eax, [r8 + P_STYLE]
-  mov rcx, [r8 + P_LEN]
-  rep stosw
-  add r8, P_SIZE
-  dec r9
-  jmp .next
-.done:
-  ret
+EXPORT of_pt_snapshot, pt_snapshot
+EXPORT of_pt_restore, pt_restore
+EXPORT of_pt_snapshot_free, pt_snapshot_free
+EXPORT of_pt_reader_enter, pt_reader_enter
+EXPORT of_pt_reader_exit, pt_reader_exit
+EXPORT of_pt_node_length, pt_node_length
+EXPORT of_pt_node_newlines, pt_node_newlines
+EXPORT of_pt_node_read, node_read
+EXPORT of_pt_nodes, pt_nodes
+EXPORT of_pt_retired, pt_retired
+EXPORT of_pt_check, pt_check

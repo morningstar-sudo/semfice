@@ -1,5 +1,9 @@
+import ctypes
 import os
+import random
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -216,43 +220,176 @@ def test_unopenable_file_shows_a_window_and_is_untouched(tmp_path):
 
 # ---- MVP matrix, stage 2 (see docs/MVP_TESTS.md) ----------------------------
 
-def test_t2_1_piece_table_stress_50000_operations(lib):
-    """The flat piece table; the B-tree itself does not exist yet."""
-    import ctypes
-    import random
+def piece_api(lib):
+    p, n, u = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32
+    def sig(name, res, *args):
+        f = getattr(lib, name)
+        f.restype, f.argtypes = res, list(args)
+    sig("of_pt_new", p, p, n)
+    sig("of_pt_free", None, p)
+    sig("of_pt_insert", ctypes.c_int, p, n, ctypes.c_char_p, n, u)
+    sig("of_pt_delete", ctypes.c_int, p, n, n)
+    sig("of_pt_set_style", ctypes.c_int, p, n, n, u)
+    sig("of_pt_style_at", ctypes.c_int, p, n)
+    sig("of_pt_read", n, p, n, p, n)
+    sig("of_pt_snapshot", p, p, n)
+    sig("of_pt_restore", ctypes.c_int, p, p)
+    sig("of_pt_snapshot_free", None, p)
+    sig("of_pt_reader_enter", ctypes.c_int, p, ctypes.POINTER(p))
+    sig("of_pt_reader_exit", None, p, ctypes.c_int)
+    sig("of_pt_node_read", n, p, n, p, n)
+    for name in ("of_pt_length", "of_pt_newlines", "of_pt_piece_count", "of_pt_nodes", "of_pt_retired",
+                 "of_pt_node_length", "of_pt_node_newlines"):
+        sig(name, n, p)
+    sig("of_pt_check", ctypes.c_int, p)
+    return lib
 
-    p, n = ctypes.c_void_p, ctypes.c_size_t
-    lib.of_pt_new.restype, lib.of_pt_new.argtypes = p, [p, n]
-    lib.of_pt_free.argtypes = [p]
-    lib.of_pt_insert.argtypes = [p, n, ctypes.c_char_p, n, ctypes.c_uint32]
-    lib.of_pt_delete.argtypes = [p, n, n]
-    for name in ("of_pt_length", "of_pt_newlines"):
-        getattr(lib, name).restype, getattr(lib, name).argtypes = n, [p]
-    lib.of_pt_read.restype, lib.of_pt_read.argtypes = n, [p, n, p, n]
-    rng = random.Random(21)
-    table, model = lib.of_pt_new(None, 0), bytearray()
+
+def content(lib, table):
+    size = lib.of_pt_length(table)
+    buf = ctypes.create_string_buffer(size + 1)
+    assert lib.of_pt_read(table, 0, buf, size) == size
+    return buf.raw[:size]
+
+
+@pytest.mark.parametrize("seed,grow", [(21, 0.62), (22, 0.5), (23, 0.7)])
+def test_t2_1_b_tree_piece_table_stress_50000_operations(lib, seed, grow):
+    lib = piece_api(lib)
+    rng = random.Random(seed)
+    original = ("dòng gốc\n" * 500).encode()
+    keep = ctypes.create_string_buffer(original, len(original))
+    table = lib.of_pt_new(keep, len(original))
+    text, styles = bytearray(original), [0] * len(original)
+    deepest, kept = 1, []
     for step in range(50_000):
-        pos = rng.randrange(len(model) + 1)
-        if model and (rng.random() < 0.45 or len(model) > 4000):
-            count = rng.randrange(0, min(12, len(model) - pos) + 1)
+        roll = rng.random()
+        pos = rng.randrange(len(text) + 1)
+        if roll < grow:
+            piece = rng.choice([b"a", b"bc", b"\n", "ệ".encode(), b"xyz\nq", b"w" * 40 + b"\n"])
+            style = rng.randrange(4)
+            assert lib.of_pt_insert(table, pos, piece, len(piece), style)
+            text[pos:pos] = piece
+            styles[pos:pos] = [style] * len(piece)
+        elif roll < 0.97:
+            limit = 3000 if rng.random() < 0.004 else 12          # now and then a whole branch
+            count = rng.randrange(0, min(limit, len(text) - pos) + 1)
             assert lib.of_pt_delete(table, pos, count)
-            del model[pos:pos + count]
+            del text[pos:pos + count]
+            del styles[pos:pos + count]
         else:
-            piece = rng.choice([b"a", b"bc", b"\n", "ệ".encode(), b"xyz\nq"])
-            assert lib.of_pt_insert(table, pos, piece, len(piece), rng.randrange(2))
-            model[pos:pos] = piece
-        assert lib.of_pt_length(table) == len(model)
-        if step % 500 == 0 or step == 49_999:
-            out = ctypes.create_string_buffer(len(model) + 1)
-            assert lib.of_pt_read(table, 0, out, len(model)) == len(model)
-            assert out.raw[:len(model)] == bytes(model)
-            assert lib.of_pt_newlines(table) == model.count(b"\n")
+            count = rng.randrange(0, min(4000 if rng.random() < 0.1 else 60, len(text) - pos) + 1)
+            style = rng.randrange(4)
+            assert lib.of_pt_set_style(table, pos, count, style)
+            styles[pos:pos + count] = [style] * count
+        assert lib.of_pt_length(table) == len(text)
+        if step % 500 == 0 or step > 49_990:
+            height = lib.of_pt_check(table)             # totals at every node
+            assert height, step
+            deepest = max(deepest, height)
+            assert content(lib, table) == bytes(text), step
+            assert lib.of_pt_newlines(table) == text.count(b"\n")
+            for at in rng.sample(range(len(text)), min(40, len(text))):
+                assert lib.of_pt_style_at(table, at) == styles[at], (step, at)
+        if step % 5000 == 0:
+            kept.append((lib.of_pt_snapshot(table, step), bytes(text)))
+    assert deepest >= 3, deepest
+    # every version kept along the way is still exactly what it was
+    for snapshot, want in kept:
+        assert lib.of_pt_restore(table, snapshot) and lib.of_pt_check(table)
+        assert content(lib, table) == want
+        lib.of_pt_snapshot_free(snapshot)
+    # nothing but the current version is left once the snapshots are gone
+    assert lib.of_pt_delete(table, 0, lib.of_pt_length(table))
+    assert (lib.of_pt_nodes(table), lib.of_pt_piece_count(table)) == (0, 0)
     lib.of_pt_free(table)
 
 
-@pytest.mark.skip(reason="T2.1 B-tree and T2.2 copy-on-write/epoch reclamation are not implemented")
-def test_t2_2_snapshots_while_editing():
-    pass
+def test_snapshots_may_outlive_the_table(lib):
+    lib = piece_api(lib)
+    table = lib.of_pt_new(None, 0)
+    for i in range(2000):
+        lib.of_pt_insert(table, 0, b"line\n", 5, i % 3)
+    snapshots = [lib.of_pt_snapshot(table, i) for i in range(3)]
+    lib.of_pt_free(table)
+    for snapshot in snapshots:
+        lib.of_pt_snapshot_free(snapshot)
+
+
+def test_t2_2_retired_nodes_wait_for_readers(lib):
+    lib = piece_api(lib)
+    table = lib.of_pt_new(None, 0)
+    for i in range(3000):
+        lib.of_pt_insert(table, 0, b"abc\n", 4, i % 2)
+    before = content(lib, table)
+    root = ctypes.c_void_p()
+    slot = lib.of_pt_reader_enter(table, ctypes.byref(root))
+    assert slot >= 0
+    for _ in range(200):
+        lib.of_pt_delete(table, 0, 40)
+    assert lib.of_pt_retired(table) > 200                # held back for the reader
+    buf = ctypes.create_string_buffer(len(before))
+    assert lib.of_pt_node_length(root) == len(before)
+    assert lib.of_pt_node_read(root, 0, buf, len(before)) == len(before) and buf.raw == before
+    lib.of_pt_reader_exit(table, slot)
+    lib.of_pt_insert(table, 0, b"x", 1, 0)
+    assert lib.of_pt_retired(table) == 0                 # reclaimed
+    slots = [lib.of_pt_reader_enter(table, ctypes.byref(root)) for _ in range(17)]
+    assert sorted(slots) == [-1, *range(16)]
+    for slot in slots:
+        lib.of_pt_reader_exit(table, slot)
+    lib.of_pt_free(table)
+
+
+def test_t2_2_four_readers_while_one_thread_edits(lib):
+    lib = piece_api(lib)
+    table = lib.of_pt_new(None, 0)
+    # every line is one letter repeated, whatever is inserted or removed
+    lines = [bytes([65 + i % 26]) * 15 + b"\n" for i in range(26)]
+    for i in range(1500):
+        lib.of_pt_insert(table, 0, lines[i % 26], 16, i % 2)
+    stop, failures, reads = threading.Event(), [], [0] * 4
+
+    def read(number):
+        buf = ctypes.create_string_buffer(1 << 20)
+        root = ctypes.c_void_p()
+        while not stop.is_set():
+            slot = lib.of_pt_reader_enter(table, ctypes.byref(root))
+            size = lib.of_pt_node_length(root)
+            newlines = lib.of_pt_node_newlines(root)
+            got = lib.of_pt_node_read(root, 0, buf, size)
+            data = ctypes.string_at(buf, got)
+            lib.of_pt_reader_exit(table, slot)
+            rows = data.split(b"\n")
+            if got != size or len(rows) - 1 != newlines or any(len(r) != 15 or r.count(r[:1]) != 15
+                                                               for r in rows[:-1]):
+                failures.append((number, size, got, newlines))
+                return
+            reads[number] += 1
+
+    threads = [threading.Thread(target=read, args=(i,)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    rng = random.Random(22)
+    deadline = time.monotonic() + 2.0
+    edits = 0
+    while time.monotonic() < deadline and not failures:
+        count = lib.of_pt_length(table) // 16
+        at = rng.randrange(count + 1) * 16
+        if count > 800 and (rng.random() < 0.5 or count > 2000):
+            lib.of_pt_delete(table, min(at, (count - 3) * 16), 16 * rng.randrange(1, 4))
+        else:
+            lib.of_pt_insert(table, at, lines[rng.randrange(26)], 16, rng.randrange(2))
+        edits += 1
+    stop.set()
+    for thread in threads:
+        thread.join()
+    assert not failures, failures
+    assert edits > 1000 and min(reads) > 5, (edits, reads)
+    assert lib.of_pt_check(table)
+    lib.of_pt_insert(table, 0, lines[0], 16, 0)
+    assert lib.of_pt_retired(table) == 0
+    assert lib.of_pt_nodes(table) < 400                  # old nodes did not pile up
+    lib.of_pt_free(table)
 
 
 def test_t2_3_backspace_undo_redo_on_vietnamese(tmp_path):

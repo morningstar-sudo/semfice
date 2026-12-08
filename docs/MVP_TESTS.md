@@ -39,8 +39,8 @@ Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, hình bo g�
 
 | ID | Test | Trạng thái | File | Ghi chú |
 |---|---|---|---|---|
-| T2.1 | Stress piece table 50.000 thao tác | Một phần | `test_word.py` | Bảng phẳng; **chưa có B-Tree**. Dùng `random` thay cho `hypothesis` |
-| T2.2 | CoW và epoch reclamation | **Chưa** | `test_word.py` | |
+| T2.1 | Stress B-Tree piece table 50.000 thao tác | Đạt | `test_word.py` | Kiểm tổng byte/dòng/piece ở mọi node và độ sâu đều; các snapshot cũ giữ nguyên. Dùng `random` (3 seed) thay cho `hypothesis` |
+| T2.2 | CoW và epoch reclamation | Đạt | `test_word.py` | 4 thread đọc trong khi 1 thread sửa; node bị loại chỉ được giải phóng khi không còn reader. Các ứng dụng chưa đọc trên thread nền |
 | T2.3 | Undo/redo, xoá theo cụm ký tự | Đạt | `test_word.py` | |
 | T2.4 | 100 trang `.adoc` dưới 100 ms, đọc ra Markdown | Đạt | `test_word.py` | `word read FILE --markdown`: tiêu đề (theo cỡ chữ), danh sách, đậm, nghiêng |
 | T2.5 | Xuất PDF, subset font | Đạt | `test_word.py` | Chỉ giữ glyph được dùng; kiểm checksum và đường nét bằng `fontTools` |

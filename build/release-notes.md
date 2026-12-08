@@ -1,6 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
-**New in `slides`:** pictures (ribbon, Picture: uncompressed 24 or 32 bit
+**Under the hood:** text is now held in a copy-on-write B-tree, so editing
+and undo stay fast in large documents.
+
+**`slides`:** pictures (ribbon, Picture: uncompressed 24 or 32 bit
 BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab or
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
