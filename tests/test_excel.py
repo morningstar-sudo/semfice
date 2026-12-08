@@ -178,8 +178,41 @@ def test_t4_3_a_million_numbers(sheet, lib):
     elapsed = time.perf_counter() - start
     assert math.isclose(sheet.value("B1")[1], exact, rel_tol=1e-12)
     assert math.isclose(sheet.value("B2")[1], exact / len(values), rel_tol=1e-12)
-    # the matrix asks for 5 ms per function; allow a slow CI runner for both
-    assert elapsed < 0.05, f"{elapsed * 1000:.1f} ms"
+    # the matrix asks for 5 ms per function (about 2 ms here); two of them ran,
+    # and CI runners are slow
+    assert elapsed < 0.025, f"{elapsed * 1000:.1f} ms"
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_simd_and_scalar_sums_agree_on_mixed_chunks(sheet, lib, seed):
+    rng = random.Random(seed)
+    model = {}
+    for _ in range(900):                          # sparse chunks of every size
+        where = (rng.randrange(640), rng.choice([0, 1, 2, 5, 63, 64]))
+        text = rng.choice([str(rng.randrange(-9999, 9999) / 8), "chữ", "true", "false", ""])
+        sheet[where] = text
+        model[where] = float(text) if text[-1:].isdigit() else None
+    areas = [(0, 0, 639, 0), (0, 1, 639, 2), (0, 0, 639, 64), (64, 0, 255, 5), (3, 0, 600, 64), (0, 2, 639, 63)]
+    for number, (r0, c0, r1, c1) in enumerate(areas):
+        values = [v for (r, c), v in model.items() if v is not None and r0 <= r <= r1 and c0 <= c <= c1]
+        area = f"{name(c0)}{r0 + 1}:{name(c1)}{r1 + 1}"
+        for level in (1, 2):
+            lib.of_cpu_force_simd(level)
+            sheet[(1000 + number, 0)] = f"=SUM({area})"
+            sheet[(1000 + number, 1)] = f"=COUNT({area})"
+            got = sheet.value((1000 + number, 0))[1], sheet.value((1000 + number, 1))[1]
+            assert got == (math.fsum(values), len(values)), (level, area)
+            sheet[(1000 + number, 0)] = sheet[(1000 + number, 1)] = ""
+    lib.of_cpu_force_simd(0)
+
+
+def name(column):
+    letters = ""
+    column += 1
+    while column:
+        column, digit = divmod(column - 1, 26)
+        letters = chr(65 + digit) + letters
+    return letters
 
 
 def test_t4_4_dependencies_and_cycles(sheet):

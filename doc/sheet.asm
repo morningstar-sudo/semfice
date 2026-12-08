@@ -608,6 +608,64 @@ PROC range_scan, 80
   je .full
 
   xor ebx, ebx                    ; entry
+  ; the fast path: every row, no formulas or errors, all entries inside the
+  ; columns (they are sorted by column). Text and booleans hold 0.0.
+  cmp dword [R_SIMD], 2
+  jne .entry
+  cmp dword [R_MINMAX], 0
+  jne .entry
+  cmp dword [r15 + CH_SPECIAL], 0
+  jne .entry
+  cmp dword [R_LO], 0
+  jne .entry
+  cmp dword [R_HI], 63
+  jne .entry
+  mov edx, [r15 + CH_COUNT]
+  cmp edx, 4
+  jb .entry
+  movzx eax, word [r15 + SMALL_ENTRIES + C_INDEX]
+  shr eax, 6
+  cmp eax, [R_C]
+  jl .entry
+  mov eax, edx
+  shl rax, 4
+  movzx eax, word [r15 + rax + SMALL_ENTRIES - C_SIZE + C_INDEX]
+  shr eax, 6
+  cmp eax, [R_C1]
+  jg .entry
+  and edx, ~3                     ; whole groups of four
+  vmovupd ymm0, [r13 + A_SUM]
+  vmovupd ymm1, [r13 + A_COMP]
+  vpcmpeqq ymm7, ymm7, ymm7
+  vpsrlq ymm7, ymm7, 63           ; ones
+  vpxor xmm8, xmm8, xmm8          ; numbers seen
+  lea rsi, [r15 + SMALL_ENTRIES]
+.quad:
+  vmovupd ymm4, [rsi]             ; two entries: header, value, header, value
+  vmovupd ymm5, [rsi + 32]
+  vunpcklpd ymm6, ymm4, ymm5      ; the four headers
+  vunpckhpd ymm2, ymm4, ymm5      ; the four values
+  vpsrlq ymm6, ymm6, C_NUMERIC * 8
+  vpand ymm6, ymm6, ymm7
+  vpaddq ymm8, ymm8, ymm6
+  vsubpd ymm2, ymm2, ymm1         ; Kahan, as in the full column below
+  vaddpd ymm3, ymm0, ymm2
+  vsubpd ymm1, ymm3, ymm0
+  vsubpd ymm1, ymm1, ymm2
+  vmovapd ymm0, ymm3
+  add rsi, 64
+  add ebx, 4
+  cmp ebx, edx
+  jb .quad
+  vmovupd [r13 + A_SUM], ymm0
+  vmovupd [r13 + A_COMP], ymm1
+  vextracti128 xmm2, ymm8, 1
+  vpaddq xmm8, xmm8, xmm2
+  vpshufd xmm2, xmm8, 0xEE
+  vpaddq xmm8, xmm8, xmm2
+  vmovq rax, xmm8
+  add [r13 + A_COUNT], rax
+  vzeroupper
 .entry:
   cmp ebx, [r15 + CH_COUNT]
   jae .entries_done
