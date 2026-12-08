@@ -1,4 +1,5 @@
-; Process entry (Linux). Calls app_main(rdi=first argument or "").
+; Process entry (Linux). app_main(rdi, rsi, rdx = up to three UTF-8
+; arguments, "" when absent).
 %include "inc/abi.inc"
 %include "inc/tctx.inc"
 extern app_main
@@ -41,9 +42,17 @@ _start:
   call altstack_set
   call crash_install
   lea rdi, [empty]
+  mov rsi, rdi
+  mov rdx, rdi
   cmp qword [rbx], 2
   jb .run
   mov rdi, [rbx + 16]
+  cmp qword [rbx], 3
+  jb .run
+  mov rsi, [rbx + 24]
+  cmp qword [rbx], 4
+  jb .run
+  mov rdx, [rbx + 32]
 .run:
   call app_main
   mov edi, eax

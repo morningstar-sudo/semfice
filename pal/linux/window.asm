@@ -20,12 +20,15 @@ extern fmt_str
 %define SYS_connect  42
 %define SYS_shmdt    67
 
-%define EXTRA_MAX    4096
+%define EXTRA_MAX    16384
 %define SETUP_MAX    65536
 %define STAGE_MAX    262144
 %define AUTH_MAX     16384
 
 section .rodata
+align 4
+; keysyms in the order of K_LEFT .. K_ENTER
+sym_table: dd 0xFF51, 0xFF53, 0xFF52, 0xFF54, 0xFF50, 0xFF57, 0xFFFF, 0xFF08, 0xFF0D
 e_display:   db "DISPLAY=", 0
 e_xauth:     db "XAUTHORITY=", 0
 e_home:      db "HOME=", 0
@@ -67,6 +70,10 @@ wm_proto:    resd 1
 wm_delete:   resd 1
 display_num: resd 1
 fb_bytes:    resq 1
+min_key:     resd 1
+max_key:     resd 1
+per_key:     resd 1
+keymap:      resd EXTRA_MAX / 4
 sockaddr:    resb 112
 path:        resb 512
 req:         resb 512
@@ -204,6 +211,135 @@ PROC x_packet
   EPILOG
 ENDPROC x_packet
 
+; key_syms(edi=keycode) -> eax=plain keysym, edx=shifted keysym
+LEAF key_syms
+  xor eax, eax
+  xor edx, edx
+  sub edi, [min_key]
+  js .done
+  imul edi, [per_key]
+  lea ecx, [rdi + 1]
+  cmp ecx, EXTRA_MAX / 4
+  jae .done
+  lea r8, [keymap]
+  mov eax, [r8 + rdi * 4]
+  cmp dword [per_key], 2
+  jb .done
+  mov edx, [r8 + rdi * 4 + 4]
+.done:
+  ret
+
+; x_key(edi=keycode, esi=state): translate into EV_CHAR / EV_KEY
+PROC x_key
+  mov r12d, esi                   ; Shift 1, Lock 2, Control 4
+  call key_syms
+  mov ecx, eax
+  sub ecx, 'a'
+  cmp ecx, 25
+  ja .not_letter
+  test r12d, 4
+  jnz .ctrl
+  mov ecx, r12d
+  shr ecx, 1
+  xor ecx, r12d                   ; shift xor caps lock
+  test ecx, 1
+  jz .char
+  sub eax, 32
+  jmp .char
+.ctrl:
+  lea r13d, [rax - 32]
+  mov edi, EV_KEY
+  mov esi, MOD_CTRL
+  xor edx, edx
+  mov ecx, r13d
+  call ev_push
+  jmp .done
+.not_letter:
+  test r12d, 1
+  jz .unshifted
+  test edx, edx
+  cmovnz eax, edx
+.unshifted:
+  xor ecx, ecx
+  lea r8, [sym_table]
+.special:
+  cmp [r8 + rcx * 4], eax
+  je .is_special
+  inc ecx
+  cmp ecx, 9
+  jb .special
+  cmp eax, 0xFF8D                 ; keypad Enter
+  jne .not_kp_enter
+  mov ecx, 8
+  jmp .is_special
+.not_kp_enter:
+  cmp eax, 0xFF09                 ; Tab
+  jne .not_tab
+  mov eax, 9
+  jmp .char
+.not_tab:
+  mov ecx, eax
+  sub ecx, 0xFFB0                 ; keypad digits
+  cmp ecx, 9
+  ja .printable
+  lea eax, [rcx + '0']
+  jmp .char
+.printable:
+  cmp eax, 0x20
+  jb .done
+  cmp eax, 0x7E
+  jbe .char
+  cmp eax, 0xA0
+  jb .done
+  cmp eax, 0xFF
+  jbe .char
+  sub eax, 0x01000000             ; directly encoded Unicode keysyms
+  jb .done
+  cmp eax, 0x10FFFF
+  ja .done
+.char:
+  mov ecx, eax
+  mov edi, EV_CHAR
+  xor esi, esi
+  xor edx, edx
+  call ev_push
+  jmp .done
+.is_special:
+  add ecx, K_LEFT
+  mov edi, EV_KEY
+  xor esi, esi
+  xor edx, edx
+  call ev_push
+.done:
+  EPILOG
+ENDPROC x_key
+
+; load_keymap(): GetKeyboardMapping for the whole keycode range
+PROC load_keymap
+  mov dword [req], 101 | (2 << 16)
+  mov eax, [min_key]
+  mov ecx, [max_key]
+  sub ecx, eax
+  inc ecx
+  mov [req + 4], al
+  mov [req + 5], cl
+  mov word [req + 6], 0
+  lea rdi, [req]
+  mov esi, 8
+  call x_send
+  call x_wait_reply
+  test eax, eax
+  jz .done
+  movzx eax, byte [pkt + 1]
+  mov [per_key], eax
+  lea rsi, [extra]
+  lea rdi, [keymap]
+  mov ecx, EXTRA_MAX / 4
+  rep movsd
+.done:
+  EPILOG
+ENDPROC load_keymap
+
 ; x_dispatch(edi=packet code): turn the packet in `pkt` into queued events
 PROC x_dispatch
   cmp edi, -1
@@ -229,8 +365,10 @@ PROC x_dispatch
   mov dword [xerror], 1
   jmp .done
 .key:
-  mov edi, EV_KEY
-  jmp .pointer
+  movzx edi, byte [pkt + 1]
+  movzx esi, word [pkt + 28]
+  call x_key
+  jmp .done
 .down:
   mov edi, EV_MOUSEDOWN
   jmp .pointer
@@ -557,6 +695,10 @@ PROC x_connect
   mov [rid_base], eax
   bsf ecx, dword [rbx + 8]
   mov [rid_shift], ecx
+  movzx eax, byte [rbx + 26]
+  mov [min_key], eax
+  movzx eax, byte [rbx + 27]
+  mov [max_key], eax
   movzx eax, word [rbx + 18]
   shl eax, 2
   mov ecx, STAGE_MAX
@@ -871,6 +1013,7 @@ PROC win_open
   mov esi, 28
   call x_send
 
+  call load_keymap
   cmp dword [shm_off], 0
   jne .map
   mov edi, 98                     ; QueryExtension
@@ -1056,6 +1199,55 @@ PROC win_wait_event
 .done:
   EPILOG
 ENDPROC win_wait_event
+
+; win_test_key(edi=character below 0x100, or K_*): a synthetic KeyPress
+; sent through the server (self test)
+PROC win_test_key
+  mov r12d, edi                   ; wanted keysym
+  cmp edi, 0x100
+  jb .search
+  lea rax, [sym_table]
+  mov r12d, [rax + rdi * 4 - K_LEFT * 4]
+.search:
+  mov ebx, [min_key]
+.scan:
+  cmp ebx, [max_key]
+  ja .done
+  mov edi, ebx
+  call key_syms
+  xor r13d, r13d                  ; modifier state
+  cmp eax, r12d
+  je .send
+  mov r13d, 1                     ; needs Shift
+  cmp edx, r12d
+  je .send
+  inc ebx
+  jmp .scan
+.send:
+  mov byte [req], 25              ; SendEvent
+  mov byte [req + 1], 0
+  mov word [req + 2], 11
+  mov eax, [win_id]
+  mov [req + 4], eax
+  mov dword [req + 8], 1          ; KeyPressMask
+  lea rdi, [req + 12]
+  mov ecx, 8
+  xor eax, eax
+  rep stosd
+  mov byte [req + 12], 2          ; KeyPress
+  mov [req + 13], bl
+  mov eax, [root]
+  mov [req + 20], eax
+  mov eax, [win_id]
+  mov [req + 24], eax
+  mov [req + 40], r13w
+  mov byte [req + 42], 1
+  lea rdi, [req]
+  mov esi, 44
+  call x_send
+.done:
+  EPILOG
+ENDPROC win_test_key
 
 ; warp(edi=x, esi=y): WarpPointer relative to our window
 PROC warp

@@ -8,6 +8,7 @@ DestroyWindow
 DispatchMessageW
 EndPaint
 GetDC
+GetKeyState
 GetMessageW
 LoadCursorW
 PostMessageW

@@ -9,3 +9,18 @@ Needs NASM, LLVM lld (or `pip install ziglang`), Python 3, pytest and fonttools.
 
     python build/build.py linux win64   # either OS can build both
     python -m pytest -q                 # builds, then tests the host OS
+
+## Try it
+
+    python build/build.py
+    out/win64/word.exe notes.txt      # Linux: out/linux/word notes.txt
+
+First slice of the word processor: plain UTF-8 text. `Ctrl+S` saves,
+`Ctrl+E` switches the input method (off, Telex, VNI). Leave it off if you use
+an input method of the OS such as Unikey.
+
+No mouse, selection, undo, clipboard or formatting yet. A file that is not
+valid UTF-8 is not opened (the program exits without a window).
+
+The bundled font is Noto Sans, under the SIL Open Font License
+(`assets/fonts/OFL.txt`).

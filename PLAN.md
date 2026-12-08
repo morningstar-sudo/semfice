@@ -355,7 +355,8 @@ Ghi chú:
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
 | 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI |
-| 2 Word · 3 PPT · 4 Excel | Mới có Flat Piece Array (`doc/piece.asm`) |
+| 2 Word | Đã có lát cắt đầu: soạn văn bản thuần UTF-8, ngắt dòng theo từ, Telex/VNI, mở/lưu an toàn. Chưa có chuột, chọn vùng, undo, clipboard, định dạng, trang, PDF |
+| 3 PPT · 4 Excel | Chưa (PPT sẽ dùng lại `doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:
 - X11: display qua TCP (SSH forwarding), visual khác BGRX 24/32-bit, `ShmAttachFd`, clipboard + INCR, chuyển keycode thành ký tự.

@@ -26,3 +26,10 @@ CreateFileW
 GetFileSizeEx
 GetModuleFileNameW
 MapViewOfFile
+DeleteFileW
+GetCommandLineW
+GetLastError
+MoveFileExW
+MultiByteToWideChar
+ReadFile
+WideCharToMultiByte

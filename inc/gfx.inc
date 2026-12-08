@@ -24,3 +24,18 @@
 ; Event: type, x, y, data (4 dwords)
 %define EV_SIZE       16
 %endif
+
+%ifndef KEYS_INC
+%define KEYS_INC
+; EV_KEY: data = one of these or 'A'..'Z' (with MOD_CTRL), x = modifiers
+%define K_LEFT    0x101
+%define K_RIGHT   0x102
+%define K_UP      0x103
+%define K_DOWN    0x104
+%define K_HOME    0x105
+%define K_END     0x106
+%define K_DELETE  0x107
+%define K_BACK    0x108
+%define K_ENTER   0x109
+%define MOD_CTRL  1
+%endif

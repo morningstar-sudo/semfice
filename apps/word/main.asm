@@ -1,0 +1,1014 @@
+; semfice word - first slice: plain UTF-8 editing with Vietnamese input.
+;   word [file]                  edit (Ctrl+S save, Ctrl+E input method)
+;   word --script KEYS FILE      apply a key script without a window, save
+;   word --keytest FILE          window test: inject keys, save
+; Script bytes: 01 left 02 right 03 up 04 down 05 home 06 end 07 delete
+;               08 backspace 0A enter 10 next input method, others typed.
+%include "inc/abi.inc"
+%include "inc/gfx.inc"
+extern heap_alloc
+extern heap_free
+extern heap_realloc
+extern utf8_next
+extern utf8_encode
+extern utf8_count
+extern ime_compose
+extern pt_new
+extern pt_length
+extern pt_insert
+extern pt_delete
+extern pt_read
+extern pal_read_file
+extern pal_write_file
+extern asset_map
+extern text_set_font
+extern text_measure
+extern cmd_new
+extern cmd_reset
+extern cmd_rect
+extern cmd_text
+extern cmd_font_size
+extern gfx_execute
+extern win_open
+extern win_surface
+extern win_present
+extern win_wait_event
+extern win_test_key
+extern win_close
+
+%define FONT_PX     18
+%define LINE_H      26
+%define MARGIN      24
+%define BASELINE    19            ; from the top of a line
+%define STATUS_H    24
+%define MAX_KEYS    32
+%define IME_COUNT   3             ; off, Telex, VNI
+
+%define PAPER       0xFFFFFFFF
+%define INK         0xFF1E1E1E
+%define ACCENT      0xFF2B579A
+
+section .rodata
+title:      db "semfice word", 0
+font_path:  db "assets/fonts/NotoSans-Regular.ttf", 0
+arg_script: db "--script", 0
+arg_keytest: db "--keytest", 0
+; status bar texts: length byte, then text
+s_off:      db "EN  (Ctrl+E)", 0
+s_telex:    db "Telex  (Ctrl+E)", 0
+s_vni:      db "VNI  (Ctrl+E)", 0
+s_saved:    db "Saved", 0
+s_failed:   db "Could not save the file", 0
+s_noname:   db "No file name: start with  word <file>", 0
+s_unsaved:  db "Unsaved changes. Ctrl+S saves, close again to discard", 0
+; keys injected by --keytest (Telex): "tieengs Vieetj" Enter "xy" Backspace
+align 4
+test_keys:  dd 't','i','e','e','n','g','s',' ','V','i','e','e','t','j', K_ENTER, 'x','y', K_BACK
+%define TEST_COUNT 18
+
+section .bss
+alignb 16
+doc:        resq 1
+cursor:     resq 1
+filename:   resq 1
+text:       resq 1                ; flat copy of the document for layout
+text_cap:   resq 1
+text_len:   resq 1
+lines:      resq 1                ; {u32 start, u32 end} per visual line
+line_cap:   resq 1
+line_count: resq 1
+cmds:       resq 1
+top_line:   resq 1
+view_w:     resd 1
+view_h:     resd 1
+message:    resq 1
+dirty:      resd 1
+warned:     resd 1
+crlf:       resd 1
+ime:        resd 1
+nkeys:      resd 1
+syl_start:  resq 1
+syl_len:    resq 1
+keys:       resb MAX_KEYS
+composed:   resb MAX_KEYS * 4 + 8
+
+section .text
+
+; str_eq(rdi, rsi) -> eax=1 when equal
+LEAF str_eq
+.loop:
+  mov al, [rdi]
+  cmp al, [rsi]
+  jne .no
+  inc rdi
+  inc rsi
+  test al, al
+  jnz .loop
+  mov eax, 1
+  ret
+.no:
+  xor eax, eax
+  ret
+
+; cstr_len(rdi) -> rax
+LEAF cstr_len
+  xor eax, eax
+.loop:
+  cmp byte [rdi + rax], 0
+  je .done
+  inc rax
+  jmp .loop
+.done:
+  ret
+
+; sync_text(): copy the document into `text`
+PROC sync_text
+  mov rdi, [doc]
+  call pt_length
+  mov rbx, rax
+  cmp rax, [text_cap]
+  jb .fits
+  lea r12, [rax * 2 + 4096]
+  mov rdi, [text]
+  mov rsi, r12
+  call heap_realloc
+  test rax, rax
+  jz .oom
+  mov [text], rax
+  mov [text_cap], r12
+.fits:
+  mov rdi, [doc]
+  xor esi, esi
+  mov rdx, [text]
+  mov rcx, rbx
+  call pt_read
+  mov [text_len], rbx
+  EPILOG
+.oom:
+  ud2
+ENDPROC sync_text
+
+; add_line(rdi=start, rsi=end)
+PROC add_line
+  mov r12, rdi
+  mov r13, rsi
+  mov rax, [line_count]
+  cmp rax, [line_cap]
+  jb .store
+  lea r14, [rax * 2 + 256]
+  mov rdi, [lines]
+  lea rsi, [r14 * 8]
+  call heap_realloc
+  test rax, rax
+  jz .oom
+  mov [lines], rax
+  mov [line_cap], r14
+.store:
+  mov rax, [line_count]
+  mov rcx, [lines]
+  mov [rcx + rax * 8], r12d
+  mov [rcx + rax * 8 + 4], r13d
+  inc qword [line_count]
+  EPILOG
+.oom:
+  ud2
+ENDPROC add_line
+
+; char_at(rdi=pos) -> eax=codepoint, rdx=bytes
+PROC char_at
+  mov rsi, [text]
+  add rsi, [text_len]
+  add rdi, [text]
+  call utf8_next
+  EPILOG
+ENDPROC char_at
+
+; width_of(rdi=pos, rsi=bytes) -> eax=pixels
+PROC width_of
+  add rdi, [text]
+  mov edx, FONT_PX
+  call text_measure
+  EPILOG
+ENDPROC width_of
+
+; layout(): break `text` into lines no wider than the page
+PROC layout, 16
+  call sync_text
+  mov qword [line_count], 0
+  mov eax, [view_w]
+  sub eax, MARGIN * 2
+  mov ecx, 32
+  cmp eax, ecx
+  cmovl eax, ecx
+  mov [LOC], eax                  ; wrap width
+  xor r12d, r12d                  ; position
+  xor r13d, r13d                  ; line start
+  xor r14d, r14d                  ; x
+  xor r15d, r15d                  ; position after the last space
+.next:
+  cmp r12, [text_len]
+  jae .end
+  mov rdi, r12
+  call char_at
+  cmp eax, 10
+  jne .glyph
+  mov rdi, r13
+  mov rsi, r12
+  call add_line
+  inc r12
+  mov r13, r12
+  xor r14d, r14d
+  xor r15d, r15d
+  jmp .next
+.glyph:
+  mov ebx, eax
+  mov [LOC + 4], edx              ; bytes of this character
+  mov rdi, r12
+  mov rsi, rdx
+  call width_of
+  lea ecx, [r14 + rax]
+  cmp ecx, [LOC]
+  jle .fits
+  cmp r12, r13
+  je .fits                        ; one glyph wider than the page
+  cmp r15, r13
+  jbe .hard
+  mov r12, r15                    ; wrap after the last space
+.hard:
+  mov rdi, r13
+  mov rsi, r12
+  call add_line
+  mov r13, r12
+  xor r14d, r14d
+  xor r15d, r15d
+  jmp .next
+.fits:
+  mov r14d, ecx
+  mov eax, [LOC + 4]
+  add r12, rax
+  cmp ebx, ' '
+  jne .next
+  mov r15, r12
+  jmp .next
+.end:
+  mov rdi, r13
+  mov rsi, [text_len]
+  call add_line
+  EPILOG
+ENDPROC layout
+
+; cursor_line() -> rax=index of the visual line holding the cursor
+LEAF cursor_line
+  mov rcx, [lines]
+  mov rax, [line_count]
+  mov rdx, [cursor]
+.back:
+  dec rax
+  jz .done
+  mov r8d, [rcx + rax * 8]
+  cmp r8, rdx
+  ja .back
+.done:
+  ret
+
+; prev_pos(rdi=pos) -> rax=start of the previous character (text is synced)
+LEAF prev_pos
+  mov rax, rdi
+  mov rcx, [text]
+.back:
+  test rax, rax
+  jz .done
+  dec rax
+  mov dl, [rcx + rax]
+  and dl, 0xC0
+  cmp dl, 0x80
+  je .back
+.done:
+  ret
+
+; next_pos(rdi=pos) -> rax
+PROC next_pos
+  mov rbx, rdi
+  mov rax, rdi
+  cmp rdi, [text_len]
+  jae .done
+  call char_at
+  lea rax, [rbx + rdx]
+.done:
+  EPILOG
+ENDPROC next_pos
+
+; insert_bytes(rdi=data, rsi=length): at the cursor
+PROC insert_bytes
+  mov r12, rdi
+  mov r13, rsi
+  mov rdi, [doc]
+  mov rsi, [cursor]
+  mov rdx, r12
+  mov rcx, r13
+  xor r8d, r8d
+  call pt_insert
+  test eax, eax
+  jz .done
+  add [cursor], r13
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC insert_bytes
+
+; delete_range(rdi=from, rsi=to)
+PROC delete_range
+  mov r12, rdi
+  mov rdx, rsi
+  sub rdx, rdi
+  jbe .done
+  mov rdi, [doc]
+  mov rsi, r12
+  call pt_delete
+  mov [cursor], r12
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC delete_range
+
+; type_char(edi=codepoint)
+PROC type_char, 16
+  mov r12d, edi
+  mov dword [warned], 0
+  mov qword [message], 0
+  ; letters (and VNI digits) join the current syllable
+  cmp dword [ime], 0
+  je .plain
+  mov eax, r12d
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  ja .not_letter
+  cmp r12d, 0x80
+  jb .compose
+.not_letter:
+  cmp dword [ime], 2
+  jne .plain
+  cmp dword [nkeys], 0
+  je .plain
+  mov eax, r12d
+  sub eax, '0'
+  cmp eax, 9
+  ja .plain
+.compose:
+  cmp dword [nkeys], MAX_KEYS
+  jae .plain
+  cmp dword [nkeys], 0
+  jne .extend
+  mov rax, [cursor]
+  mov [syl_start], rax
+  mov qword [syl_len], 0
+.extend:
+  mov eax, [nkeys]
+  lea rcx, [keys]
+  mov [rcx + rax], r12b
+  inc dword [nkeys]
+  lea rdi, [keys]
+  mov esi, [nkeys]
+  mov edx, [ime]
+  lea rcx, [composed]
+  call ime_compose
+  mov r13, rax                    ; new length
+  mov rdi, [syl_start]
+  mov rsi, rdi
+  add rsi, [syl_len]
+  call delete_range
+  mov rax, [syl_start]
+  mov [cursor], rax
+  lea rdi, [composed]
+  mov rsi, r13
+  call insert_bytes
+  mov [syl_len], r13
+  EPILOG
+.plain:
+  mov dword [nkeys], 0
+  mov edi, r12d
+  lea rsi, [LOC]
+  call utf8_encode
+  test eax, eax
+  jz .done
+  lea rdi, [LOC]
+  mov esi, eax
+  call insert_bytes
+.done:
+  EPILOG
+ENDPROC type_char
+
+; move_vertical(edi=-1 or 1): keep the horizontal position
+PROC move_vertical, 16
+  mov r15d, edi
+  call layout
+  call cursor_line
+  mov r12, rax                    ; current line
+  mov rcx, [lines]
+  mov edi, [rcx + r12 * 8]
+  mov rsi, [cursor]
+  sub rsi, rdi
+  call width_of
+  mov [LOC], eax                  ; wanted x
+  movsxd rax, r15d
+  add r12, rax
+  js .done
+  cmp r12, [line_count]
+  jae .done
+  mov rcx, [lines]
+  mov r13d, [rcx + r12 * 8]       ; position
+  mov r14d, [rcx + r12 * 8 + 4]   ; end
+  xor ebx, ebx                    ; x
+.walk:
+  cmp r13, r14
+  jae .place
+  mov rdi, r13
+  call char_at
+  mov r15, rdx
+  mov rdi, r13
+  mov rsi, rdx
+  call width_of
+  mov ecx, eax
+  shr ecx, 1
+  add ecx, ebx
+  cmp ecx, [LOC]
+  jge .place
+  add ebx, eax
+  add r13, r15
+  jmp .walk
+.place:
+  mov [cursor], r13
+.done:
+  EPILOG
+ENDPROC move_vertical
+
+; save(): write the document, restoring CRLF line ends if the file had them
+PROC save
+  mov dword [warned], 0
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .noname
+  call sync_text
+  mov rbx, [text_len]
+  mov rdi, rbx
+  add rdi, rbx
+  inc rdi
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov r12, rax
+  mov rsi, [text]
+  mov rdi, rax
+  mov rcx, rbx
+.copy:
+  test rcx, rcx
+  jz .copied
+  mov al, [rsi]
+  inc rsi
+  dec rcx
+  cmp al, 10
+  jne .put
+  cmp dword [crlf], 0
+  je .put
+  mov byte [rdi], 13
+  inc rdi
+.put:
+  mov [rdi], al
+  inc rdi
+  jmp .copy
+.copied:
+  mov rdx, rdi
+  sub rdx, r12
+  mov rdi, [filename]
+  mov rsi, r12
+  call pal_write_file
+  mov r13d, eax
+  mov rdi, r12
+  call heap_free
+  test r13d, r13d
+  jz .fail
+  mov dword [dirty], 0
+  lea rax, [s_saved]
+  mov [message], rax
+  mov eax, 1
+  EPILOG
+.noname:
+  lea rax, [s_noname]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+.fail:
+  lea rax, [s_failed]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC save
+
+; key(edi=K_* or Ctrl letter, esi=modifiers)
+PROC key
+  mov r12d, edi
+  mov r13d, esi
+  mov dword [nkeys], 0            ; any command ends the syllable
+  mov qword [message], 0
+  test r13d, MOD_CTRL
+  jz .plain
+  cmp r12d, 'S'
+  je .save
+  cmp r12d, 'E'
+  je .ime
+  jmp .done
+.save:
+  call save
+  jmp .done
+.ime:
+  mov eax, [ime]
+  inc eax
+  cmp eax, IME_COUNT
+  jb .set_ime
+  xor eax, eax
+.set_ime:
+  mov [ime], eax
+  jmp .done
+.plain:
+  mov dword [warned], 0
+  call sync_text
+  mov rbx, [cursor]
+  cmp r12d, K_LEFT
+  je .left
+  cmp r12d, K_RIGHT
+  je .right
+  cmp r12d, K_UP
+  je .up
+  cmp r12d, K_DOWN
+  je .down
+  cmp r12d, K_HOME
+  je .home
+  cmp r12d, K_END
+  je .end
+  cmp r12d, K_BACK
+  je .back
+  cmp r12d, K_DELETE
+  je .delete
+  cmp r12d, K_ENTER
+  je .enter
+  jmp .done
+.left:
+  mov rdi, rbx
+  call prev_pos
+  mov [cursor], rax
+  jmp .done
+.right:
+  mov rdi, rbx
+  call next_pos
+  mov [cursor], rax
+  jmp .done
+.up:
+  mov edi, -1
+  call move_vertical
+  jmp .done
+.down:
+  mov edi, 1
+  call move_vertical
+  jmp .done
+.home:
+  call layout
+  call cursor_line
+  mov rcx, [lines]
+  mov eax, [rcx + rax * 8]
+  mov [cursor], rax
+  jmp .done
+.end:
+  call layout
+  call cursor_line
+  mov rcx, [lines]
+  mov edx, [rcx + rax * 8 + 4]
+  inc rax
+  cmp rax, [line_count]
+  jae .end_set
+  cmp [rcx + rax * 8], edx
+  jne .end_set                    ; ends at a newline
+  mov rdi, rdx                    ; wrapped: stay before the break
+  call prev_pos
+  mov rdx, rax
+.end_set:
+  mov [cursor], rdx
+  jmp .done
+.back:
+  mov rdi, rbx
+  call prev_pos
+  mov rdi, rax
+  mov rsi, rbx
+  call delete_range
+  jmp .done
+.delete:
+  mov rdi, rbx
+  call next_pos
+  mov rdi, rbx
+  mov rsi, rax
+  call delete_range
+  jmp .done
+.enter:
+  mov edi, 10
+  call type_char
+.done:
+  EPILOG
+ENDPROC key
+
+; draw_string(rdi=cstr, esi=x, edx=baseline, ecx=colour)
+PROC draw_string, 16
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13d, edx
+  mov r14d, ecx
+  call cstr_len
+  mov rdi, [cmds]
+  mov esi, r12d
+  mov edx, r13d
+  mov rcx, rbx
+  mov r8, rax
+  mov r9d, r14d
+  call cmd_text
+  EPILOG
+ENDPROC draw_string
+
+; redraw(): lay out, keep the cursor visible, paint the whole window
+PROC redraw
+  call win_surface
+  mov ecx, [rax + SF_W]
+  mov [view_w], ecx
+  mov ecx, [rax + SF_H]
+  mov [view_h], ecx
+  call layout
+
+  call cursor_line
+  mov r12, rax                    ; cursor line
+  mov eax, [view_h]
+  sub eax, MARGIN + STATUS_H
+  xor edx, edx
+  mov ecx, LINE_H
+  test eax, eax
+  cmovs eax, edx
+  div ecx
+  mov ecx, 1
+  cmp eax, ecx
+  cmovb eax, ecx
+  mov r13d, eax                   ; rows that fit
+  cmp r12, [top_line]
+  jae .below
+  mov [top_line], r12
+.below:
+  mov rax, [top_line]
+  add rax, r13
+  cmp r12, rax
+  jb .scrolled
+  mov rax, r12
+  sub rax, r13
+  inc rax
+  mov [top_line], rax
+.scrolled:
+
+  mov rdi, [cmds]
+  call cmd_reset
+  mov rdi, [cmds]
+  xor esi, esi
+  xor edx, edx
+  mov ecx, [view_w]
+  mov r8d, [view_h]
+  mov r9d, PAPER
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, FONT_PX
+  call cmd_font_size
+
+  mov r14, [top_line]             ; line
+  mov r15d, MARGIN                ; top of the line
+.line:
+  cmp r14, [line_count]
+  jae .cursor
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r15d, eax
+  jge .cursor
+  mov rax, [lines]
+  mov ecx, [rax + r14 * 8]
+  mov r8d, [rax + r14 * 8 + 4]
+  sub r8, rcx
+  add rcx, [text]
+  mov rdi, [cmds]
+  mov esi, MARGIN
+  lea edx, [r15 + BASELINE]
+  mov r9d, INK
+  call cmd_text
+  add r15d, LINE_H
+  inc r14
+  jmp .line
+
+.cursor:
+  mov rax, [lines]
+  mov edi, [rax + r12 * 8]
+  mov rsi, [cursor]
+  sub rsi, rdi
+  call width_of
+  lea esi, [rax + MARGIN]
+  mov rax, r12
+  sub rax, [top_line]
+  imul eax, eax, LINE_H
+  lea edx, [rax + MARGIN]
+  mov rdi, [cmds]
+  mov ecx, 2
+  mov r8d, LINE_H - 2
+  mov r9d, ACCENT
+  call cmd_rect
+
+  mov rdi, [cmds]
+  xor esi, esi
+  mov edx, [view_h]
+  sub edx, STATUS_H
+  mov ecx, [view_w]
+  mov r8d, STATUS_H
+  mov r9d, ACCENT
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, 14
+  call cmd_font_size
+  lea rdi, [s_off]
+  cmp dword [ime], 1
+  jne .not_telex
+  lea rdi, [s_telex]
+.not_telex:
+  cmp dword [ime], 2
+  jne .not_vni
+  lea rdi, [s_vni]
+.not_vni:
+  mov esi, 12
+  mov edx, [view_h]
+  sub edx, 7
+  mov ecx, PAPER
+  call draw_string
+  mov rdi, [message]
+  test rdi, rdi
+  jz .paint
+  mov esi, 150
+  mov edx, [view_h]
+  sub edx, 7
+  mov ecx, PAPER
+  call draw_string
+.paint:
+  call win_surface
+  mov rsi, rax
+  mov rdi, [cmds]
+  xor edx, edx
+  call gfx_execute
+  xor edi, edi
+  xor esi, esi
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call win_present
+  EPILOG
+ENDPROC redraw
+
+; open_document() -> eax=1; refuses unreadable or non UTF-8 files so that a
+; later save cannot destroy them
+PROC open_document
+  xor r12d, r12d                  ; data
+  xor r13d, r13d                  ; length
+  mov rdi, [filename]
+  cmp byte [rdi], 0
+  je .create
+  call pal_read_file
+  test rax, rax
+  jnz .loaded
+  test rdx, rdx
+  jnz .fail
+  jmp .create                     ; new file
+.loaded:
+  mov r12, rax
+  mov r13, rdx
+  mov rdi, rax
+  mov rsi, rdx
+  call utf8_count
+  cmp rax, -1
+  je .fail
+  ; CRLF -> LF in place
+  xor ecx, ecx                    ; read
+  xor edx, edx                    ; write
+.strip:
+  cmp rcx, r13
+  jae .stripped
+  mov al, [r12 + rcx]
+  inc rcx
+  cmp al, 13
+  jne .keep
+  cmp rcx, r13
+  jae .keep
+  cmp byte [r12 + rcx], 10
+  jne .keep
+  mov dword [crlf], 1
+  jmp .strip
+.keep:
+  mov [r12 + rdx], al
+  inc rdx
+  jmp .strip
+.stripped:
+  mov r13, rdx
+.create:
+  mov rdi, r12                    ; borrowed by the piece table for good
+  mov rsi, r13
+  call pt_new
+  test rax, rax
+  jz .fail
+  mov [doc], rax
+  mov qword [cursor], 0
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC open_document
+
+; run_script(rdi=path of the key script) -> exit code
+PROC run_script
+  call pal_read_file
+  test rax, rax
+  jz .fail
+  mov r12, rax
+  lea r13, [rax + rdx]            ; end
+  call open_document
+  test eax, eax
+  jz .fail
+  mov dword [view_w], 640
+  mov dword [view_h], 480
+.next:
+  cmp r12, r13
+  jae .save
+  mov rdi, r12
+  mov rsi, r13
+  call utf8_next
+  add r12, rdx
+  cmp eax, 0x10
+  je .toggle
+  cmp eax, 10
+  je .enter
+  cmp eax, 8
+  je .back
+  cmp eax, 8
+  jb .motion
+  cmp eax, -1
+  je .fail
+  mov edi, eax
+  call type_char
+  jmp .next
+.motion:
+  test eax, eax
+  jz .next
+  lea edi, [rax + K_LEFT - 1]
+  xor esi, esi
+  call key
+  jmp .next
+.enter:
+  mov edi, K_ENTER
+  xor esi, esi
+  call key
+  jmp .next
+.back:
+  mov edi, K_BACK
+  xor esi, esi
+  call key
+  jmp .next
+.toggle:
+  mov edi, 'E'
+  mov esi, MOD_CTRL
+  call key
+  jmp .next
+.save:
+  call save
+  xor eax, 1
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC run_script
+
+; app_main(rdi, rsi, rdx = arguments) -> exit code
+PROC app_main, 48
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  xor r15d, r15d                  ; keytest state
+  mov [filename], r12
+
+  lea rdi, [font_path]            ; without the font the app still runs
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call text_set_font
+
+  mov rdi, r12
+  lea rsi, [arg_script]
+  call str_eq
+  test eax, eax
+  jz .not_script
+  mov [filename], r14
+  mov rdi, r13
+  call run_script
+  EPILOG
+.not_script:
+  mov rdi, r12
+  lea rsi, [arg_keytest]
+  call str_eq
+  test eax, eax
+  jz .window
+  mov [filename], r13
+  mov dword [ime], 1              ; Telex
+  mov r15d, 1
+.window:
+  call open_document
+  test eax, eax
+  jz .bad_file
+  call cmd_new
+  mov [cmds], rax
+  mov edi, 800
+  mov esi, 600
+  lea rdx, [title]
+  call win_open
+  test eax, eax
+  jnz .no_window
+  xor ebx, ebx                    ; keys received in keytest
+
+.loop:
+  lea rdi, [LOC]
+  call win_wait_event
+  mov eax, [LOC]
+  cmp eax, EV_CLOSE
+  je .close
+  cmp eax, EV_EXPOSE
+  je .draw
+  cmp eax, EV_RESIZE
+  je .draw
+  cmp eax, EV_CHAR
+  je .char
+  cmp eax, EV_KEY
+  je .key
+  jmp .loop
+.draw:
+  call redraw
+  cmp r15d, 1
+  jne .loop
+  mov r15d, 2                     ; inject once, after the first paint
+  xor r12d, r12d
+.inject:
+  lea rax, [test_keys]
+  mov edi, [rax + r12 * 4]
+  call win_test_key
+  inc r12d
+  cmp r12d, TEST_COUNT
+  jb .inject
+  jmp .loop
+.char:
+  mov edi, [LOC + 12]
+  call type_char
+  jmp .after_key
+.key:
+  mov edi, [LOC + 12]
+  mov esi, [LOC + 4]
+  call key
+.after_key:
+  call redraw
+  test r15d, r15d
+  jz .loop
+  inc ebx
+  cmp ebx, TEST_COUNT
+  jb .loop
+  call save
+  mov r12d, eax
+  call win_close
+  mov eax, r12d
+  xor eax, 1
+  EPILOG
+.close:
+  test r15d, r15d
+  jnz .keytest_closed
+  cmp dword [dirty], 0
+  je .quit
+  cmp dword [warned], 0
+  jne .quit
+  mov dword [warned], 1
+  lea rax, [s_unsaved]
+  mov [message], rax
+  call redraw
+  jmp .loop
+.quit:
+  call win_close
+  xor eax, eax
+  EPILOG
+.keytest_closed:
+  mov eax, 4
+  EPILOG
+.bad_file:
+  mov eax, 2
+  EPILOG
+.no_window:
+  mov eax, 3
+  EPILOG
+ENDPROC app_main

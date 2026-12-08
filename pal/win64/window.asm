@@ -7,6 +7,9 @@ extern ev_push
 extern ev_pop
 
 section .rodata
+; virtual keys in the order of K_LEFT .. K_ENTER
+vk_table: db 0x25, 0x27, 0x26, 0x28, 0x24, 0x23, 0x2E, 0x08, 0x0D
+align 8
 class_name: dw 's','e','m','f','i','c','e', 0
 
 section .data
@@ -20,6 +23,7 @@ alignb 8
 global g_surface
 g_surface: resb SF_SIZE
 hwnd:      resq 1
+high_sur:  resd 1
 hinst:     resq 1
 fb_bytes:  resq 1
 msg:       resb 48
@@ -147,14 +151,69 @@ PROC wndproc
   call ev_push
   jmp .zero
 .key:
+  lea rax, [vk_table]
+  xor ecx, ecx
+.vk:
+  cmp [rax + rcx], r13b
+  je .special
+  inc ecx
+  cmp ecx, 9
+  jb .vk
+  cmp r13d, 'A'                   ; Ctrl+letter (not AltGr)
+  jb .default
+  cmp r13d, 'Z'
+  ja .default
+  mov ecx, 0x11                   ; VK_CONTROL
+  WCALL GetKeyState
+  test ax, 0x8000
+  jz .default
+  mov ecx, 0x12                   ; VK_MENU
+  WCALL GetKeyState
+  test ax, 0x8000
+  jnz .default
   mov edi, EV_KEY
-  jmp .keyed
-.char:
-  mov edi, EV_CHAR
-.keyed:
-  xor esi, esi
+  mov esi, MOD_CTRL
   xor edx, edx
   mov ecx, r13d
+  call ev_push
+  jmp .zero
+.special:
+  add ecx, K_LEFT
+  mov edi, EV_KEY
+  xor esi, esi
+  xor edx, edx
+  call ev_push
+  jmp .zero
+.char:                            ; control codes arrive as EV_KEY instead
+  mov eax, r13d
+  cmp eax, 9
+  je .printable
+  cmp eax, 32
+  jb .zero
+  cmp eax, 127
+  je .zero
+  mov ecx, eax
+  sub ecx, 0xD800
+  cmp ecx, 0x400
+  jae .low
+  mov [high_sur], eax
+  jmp .zero
+.low:
+  sub ecx, 0x400
+  cmp ecx, 0x400
+  jae .printable
+  mov edx, [high_sur]
+  mov dword [high_sur], 0
+  test edx, edx
+  jz .zero
+  sub edx, 0xD800
+  shl edx, 10
+  lea eax, [rdx + rcx + 0x10000]
+.printable:
+  mov edi, EV_CHAR
+  xor esi, esi
+  xor edx, edx
+  mov ecx, eax
   call ev_push
   jmp .zero
 .close:
@@ -395,6 +454,22 @@ PROC win_readback
 .done:
   EPILOG
 ENDPROC win_readback
+
+; win_test_key(edi=character below 0x100, or K_*): inject (self test)
+PROC win_test_key
+  mov r9d, 1
+  mov edx, 0x0102                 ; WM_CHAR
+  mov r8d, edi
+  cmp edi, 0x100
+  jb .post
+  lea rax, [vk_table]
+  movzx r8d, byte [rax + rdi - K_LEFT]
+  mov edx, 0x0100                 ; WM_KEYDOWN
+.post:
+  mov rcx, [hwnd]
+  WCALL PostMessageW
+  EPILOG
+ENDPROC win_test_key
 
 ; win_disable_shm(): only meaningful on X11
 LEAF win_disable_shm
