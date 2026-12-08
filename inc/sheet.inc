@@ -1,0 +1,109 @@
+%ifndef SHEET_INC
+%define SHEET_INC
+
+; cell contents
+%define T_EMPTY    0
+%define T_NUMBER   1
+%define T_STRING   2
+%define T_BOOL     3
+%define T_ERROR    4
+%define T_FORMULA  5
+%define T_RANGE    6              ; only on the evaluation stack
+
+%define E_DIV0   1
+%define E_VALUE  2
+%define E_REF    3
+%define E_NAME   4
+%define E_CYCLE  5
+%define E_NUM    6
+%define E_SYNTAX 7
+
+; a cell, 16 bytes (also the entry of a small chunk, sorted by index)
+%define C_INDEX    0              ; (column & 63) << 6 | (row & 63)
+%define C_TYPE     2
+%define C_NUMERIC  3              ; takes part in SUM and friends
+%define C_AUX      4              ; string id, error code or formula number
+%define C_VALUE    8              ; the number, also a formula's result
+%define C_SIZE     16
+
+; sheet
+%define SH_SLOTS    0             ; {key + 1, chunk}[capacity]
+%define SH_CAP      8
+%define SH_CHUNKS   16
+%define SH_FORMULAS 24
+%define SH_FCOUNT   32
+%define SH_FCAP     40
+%define SH_DIRTY    48
+%define SH_BYTES    56            ; held by chunks
+%define SH_SIZE     64
+
+; formula record
+%define F_ROW      0
+%define F_COL      4
+%define F_SOURCE   8              ; interned text, starting with '='
+%define F_RSTRING  12             ; string result, or the error code
+%define F_CODE     16
+%define F_CODELEN  24
+%define F_STATE    28             ; 0 new, 1 on the evaluation path, 2 done
+%define F_RTYPE    29
+%define F_LIVE     30
+%define F_SIZE     32
+
+; chunk forms
+%define K_SMALL    0
+%define K_FULL     1
+%define CH_KIND    0
+%define CH_COUNT   4
+%define CH_SPECIAL 8              ; formula and error cells
+%define CH_SCAP    12             ; small: capacity
+%define SMALL_ENTRIES 16
+%define SMALL_MAX  64
+%define FULL_VALUES  64
+%define FULL_TYPES   (FULL_VALUES + 4096 * 8)
+%define FULL_AUX     (FULL_TYPES + 4096)
+%define FULL_NUMERIC (FULL_AUX + 4096 * 4)     ; one qword per column
+%define FULL_SIZE    (FULL_NUMERIC + 64 * 8)
+
+; accumulator of range functions
+%define A_SUM     0               ; four lanes
+%define A_COMP    32              ; their compensation
+%define A_COUNT   64
+%define A_MIN     72
+%define A_MAX     80
+%define A_ERROR   88              ; first error code met, 0 none
+%define A_SIZE    96
+
+; bytecode
+%define OP_END     0
+%define OP_NUMBER  1              ; f64
+%define OP_STRING  2              ; u32 id
+%define OP_BOOL    3              ; u8
+%define OP_REF     4              ; u32 row, u32 column
+%define OP_RANGE   5              ; u32 row0, col0, row1, col1
+%define OP_ADD     10
+%define OP_SUB     11
+%define OP_MUL     12
+%define OP_DIV     13
+%define OP_POW     14
+%define OP_CONCAT  15
+%define OP_EQ      16
+%define OP_NE      17
+%define OP_LT      18
+%define OP_GT      19
+%define OP_LE      20
+%define OP_GE      21
+%define OP_NEG     22
+%define OP_PERCENT 23
+%define OP_CALL    30             ; u8 function, u8 argument count
+%define OP_ERROR   31             ; u8 code
+
+%define FN_SUM     0
+%define FN_AVERAGE 1
+%define FN_MIN     2
+%define FN_MAX     3
+%define FN_COUNT   4
+%define FN_IF      5
+%define FN_ROUND   6
+%define FN_ABS     7
+%define FN_TOTAL   8
+%endif

@@ -60,12 +60,12 @@ Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + s
 
 | ID | Test | Trạng thái |
 |---|---|---|
-| T4.1 | Chunk 64×64 và nâng cấp | **Chưa** |
-| T4.2 | Toạ độ 32-bit, cột quá `XFD` | **Chưa** |
-| T4.3 | `SUM` / `AVERAGE` AVX2 | **Chưa** |
-| T4.4 | Đồ thị phụ thuộc, tham chiếu vòng | **Chưa** |
-| T4.5 | Dán công thức tương đối | **Chưa** |
-| T4.6 | `excel eval` và CSV | **Chưa** |
+| T4.1 | Chunk 64×64 và nâng cấp | Đạt |
+| T4.2 | Toạ độ 32-bit, cột quá `XFD` | Đạt |
+| T4.3 | `SUM` / `AVERAGE` AVX2 | Một phần (đúng `math.fsum` tới 1e-12; một `SUM` 1 triệu ô ~6 ms bản debug, mục tiêu 5 ms; test cho phép 50 ms) |
+| T4.4 | Đồ thị phụ thuộc, tham chiếu vòng | Đạt (tính lại toàn bộ công thức sau mỗi thay đổi) |
+| T4.5 | Dán công thức tương đối | Đạt |
+| T4.6 | `excel eval` và CSV | **Chưa** (chưa có chương trình `excel`, CSV, `.asht`) |
 
 Đính chính cho T4.2: cột thứ 50.000 có tên **`BUYB`** (`BWRP` là cột 51.184).
 
