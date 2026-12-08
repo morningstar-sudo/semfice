@@ -27,7 +27,8 @@ an input method of the OS such as Unikey.
 
 A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 `Ctrl+P` exports a PDF. Headless commands: `word read FILE`,
-`word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
+`word read FILE --markdown`, `word edit FILE FIND REPLACE`,
+`word export FILE OUT.pdf`.
 
 Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
 files.

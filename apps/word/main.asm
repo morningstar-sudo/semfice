@@ -6,7 +6,7 @@
 ; Paragraphs: Ctrl+L left, Ctrl+M centre, Ctrl+R right, Ctrl+J justify.
 ; Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as.
 ; Headless (no window; result on stdout, errors on stderr, non-zero exit):
-;   word read FILE               print the text
+;   word read FILE [--markdown]  print the text, or as Markdown
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
 ;   word export FILE [-o] OUT.pdf  write a PDF
 ;   word render FILE OUT.bmp     draw the 800x600 window into an image
@@ -169,6 +169,8 @@ c_read:     db "read", 0
 c_edit:     db "edit", 0
 c_export:   db "export", 0
 c_dash_o:   db "-o", 0
+c_markdown: db "--markdown", 0
+md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 plugin_pdf: db "plugins/pdf", 0
 n_abi:      db "sf_abi", 0
@@ -1425,6 +1427,14 @@ PROC cli
   mov eax, 1
   EPILOG
 .read:
+  mov rdi, r14
+  lea rsi, [c_markdown]
+  call str_eq
+  test eax, eax
+  jz .plain_read
+  call print_markdown
+  EPILOG
+.plain_read:
   call sync_text
   mov rdi, [text]
   mov rsi, [text_len]
@@ -2150,6 +2160,225 @@ LEAF page_lines
   inc eax
 .done:
   ret
+
+; ---- Markdown. rdi is the output cursor in these helpers.
+
+; md_marks(edi=style bits) writes the ** and * that open or close them
+LEAF md_marks                     ; rsi=style, rdi=cursor
+  test esi, ST_BOLD
+  jz .italic
+  mov word [rdi], "**"
+  add rdi, 2
+.italic:
+  test esi, ST_ITALIC
+  jz .done
+  mov byte [rdi], '*'
+  inc rdi
+.done:
+  ret
+
+; md_byte(al=byte, rdi=cursor): escape what Markdown would interpret
+LEAF md_byte
+  lea r8, [md_escaped]
+.look:
+  mov cl, [r8]
+  test cl, cl
+  jz .plain
+  cmp cl, al
+  je .escape
+  inc r8
+  jmp .look
+.escape:
+  mov byte [rdi], '\'
+  inc rdi
+.plain:
+  mov [rdi], al
+  inc rdi
+  ret
+
+; md_paragraph(rsi=start, rdx=end, rdi=cursor) -> rdi
+PROC md_paragraph
+  mov r12, rsi                    ; position
+  mov r13, rdx                    ; end
+  ; a leading '#', '-', '+' or "1." would start a block of its own
+  cmp r12, r13
+  jae .runs
+  mov rax, [text]
+  mov al, [rax + r12]
+  cmp al, '#'
+  je .guard
+  cmp al, '-'
+  je .guard
+  cmp al, '+'
+  jne .runs
+.guard:
+  mov byte [rdi], '\'
+  inc rdi
+.runs:
+  cmp r12, r13
+  jae .done
+  mov rax, [styles]
+  movzx ebx, word [rax + r12 * 2]
+  and ebx, ST_BOLD | ST_ITALIC
+  mov r14, r12                    ; end of the run of equal emphasis
+.extend:
+  inc r14
+  cmp r14, r13
+  jae .have
+  mov rax, [styles]
+  movzx ecx, word [rax + r14 * 2]
+  and ecx, ST_BOLD | ST_ITALIC
+  cmp ecx, ebx
+  je .extend
+.have:
+  mov r15, r14                    ; delimiters must hug the words
+  mov rax, [text]
+.lead:
+  cmp r12, r15
+  jae .trail
+  cmp byte [rax + r12], ' '
+  jne .trail
+  mov byte [rdi], ' '
+  inc rdi
+  inc r12
+  jmp .lead
+.trail:
+  cmp r15, r12
+  jbe .body
+  cmp byte [rax + r15 - 1], ' '
+  jne .body
+  dec r15
+  jmp .trail
+.body:
+  cmp r12, r15
+  jae .spaces
+  mov esi, ebx
+  call md_marks
+.byte:
+  mov rax, [text]
+  mov al, [rax + r12]
+  call md_byte
+  inc r12
+  cmp r12, r15
+  jb .byte
+  mov esi, ebx
+  call md_marks
+.spaces:
+  cmp r12, r14
+  jae .runs
+  mov byte [rdi], ' '
+  inc rdi
+  inc r12
+  jmp .spaces
+.done:
+  EPILOG
+ENDPROC md_paragraph
+
+; print_markdown() -> eax=0 on success: headings from large sizes, lists,
+; bold and italic. Colour, alignment and underline have no Markdown form.
+PROC print_markdown, 32
+  call sync_text
+  mov rax, [text_len]
+  shl rax, 4
+  add rax, 64
+  mov rdi, rax
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov [LOC], rax                  ; buffer
+  mov rdi, rax
+  xor r12d, r12d                  ; paragraph start
+  xor r13d, r13d                  ; list kind of the previous paragraph
+  xor r15d, r15d                  ; number in the list
+.paragraph:
+  cmp r12, [text_len]
+  jae .done
+  mov r14, r12                    ; paragraph end
+  mov rax, [text]
+.find:
+  cmp r14, [text_len]
+  jae .found
+  cmp byte [rax + r14], 10
+  je .found
+  inc r14
+  jmp .find
+.found:
+  cmp r14, r12
+  je .skip                        ; empty paragraphs only separate
+  mov rax, [styles]
+  movzx ebx, word [rax + r12 * 2]
+  mov eax, ebx
+  and eax, ST_LIST
+  mov [LOC + 8], eax
+  ; a blank line between blocks, except between items of one list
+  cmp rdi, [LOC]
+  je .prefix
+  test eax, eax
+  jz .blank
+  cmp eax, r13d
+  je .prefix
+.blank:
+  mov byte [rdi], 10
+  inc rdi
+.prefix:
+  mov eax, [LOC + 8]
+  cmp eax, r13d
+  je .same_list
+  xor r15d, r15d
+.same_list:
+  mov r13d, eax
+  cmp eax, 1 << 11
+  jne .numbered
+  mov word [rdi], "- "
+  add rdi, 2
+  jmp .text
+.numbered:
+  cmp eax, 2 << 11
+  jne .heading
+  inc r15d
+  mov [LOC + 16], rdi
+  mov esi, r15d
+  call fmt_dec
+  mov rdi, rax
+  mov word [rdi], ". "
+  add rdi, 2
+  jmp .text
+.heading:
+  mov eax, ebx                    ; 32 px and up: "#", 24 px: "##"
+  and eax, ST_SIZE
+  cmp eax, 2 << 3
+  je .h1
+  cmp eax, 3 << 3
+  je .h1
+  cmp eax, 1 << 3
+  jne .text
+  mov byte [rdi], '#'
+  inc rdi
+.h1:
+  mov word [rdi], "# "
+  add rdi, 2
+.text:
+  mov rsi, r12
+  mov rdx, r14
+  call md_paragraph
+  mov byte [rdi], 10
+  inc rdi
+.skip:
+  lea r12, [r14 + 1]
+  jmp .paragraph
+.done:
+  mov rsi, rdi
+  mov rdi, [LOC]
+  sub rsi, rdi
+  call pal_print
+  mov rdi, [LOC]
+  call heap_free
+  xor eax, eax
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC print_markdown
 
 ; type_char(edi=codepoint)
 PROC type_char, 16

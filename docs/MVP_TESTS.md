@@ -42,10 +42,10 @@ Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, hình bo g�
 | T2.1 | Stress piece table 50.000 thao tác | Một phần | `test_word.py` | Bảng phẳng; **chưa có B-Tree**. Dùng `random` thay cho `hypothesis` |
 | T2.2 | CoW và epoch reclamation | **Chưa** | `test_word.py` | |
 | T2.3 | Undo/redo, xoá theo cụm ký tự | Đạt | `test_word.py` | |
-| T2.4 | 100 trang `.adoc` dưới 100 ms | Một phần | `test_word.py` | Mở + lưu đạt. `word read` ra văn bản thuần, **chưa ra Markdown** |
-| T2.5 | Xuất PDF, subset font | Một phần | `test_word.py` | PDF hợp lệ, trích đúng tiếng Việt; **chưa subset** (~600 KB mỗi kiểu chữ) |
+| T2.4 | 100 trang `.adoc` dưới 100 ms, đọc ra Markdown | Đạt | `test_word.py` | `word read FILE --markdown`: tiêu đề (theo cỡ chữ), danh sách, đậm, nghiêng |
+| T2.5 | Xuất PDF, subset font | Đạt | `test_word.py` | Chỉ giữ glyph được dùng; kiểm checksum và đường nét bằng `fontTools` |
 
-Chức năng còn thiếu: chọn font, thụt lề, phân trang trên màn hình (A4/Letter, lề), JSON/Markdown cho CLI.
+Chức năng còn thiếu: chọn font, thụt lề, phân trang trên màn hình (A4/Letter, lề), JSON cho CLI.
 
 Hiệu năng ghi nhận: vẽ lại cửa sổ với tài liệu 100 trang mất khoảng 35 ms (bản debug), vì dàn trang toàn bộ sau mỗi phím.
 

@@ -1,6 +1,6 @@
 ; PDF export plugin: A4 pages; the TrueType faces that are used are embedded as
 ; CID fonts with a ToUnicode map, so text can be selected and searched.
-; No subsetting or compression yet.
+; Faces are subset to the glyphs used (subset.asm). No compression yet.
 ;
 ; sf_abi() -> 2
 ; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx={file, length}[4] faces
@@ -20,6 +20,7 @@ extern font_open
 extern font_glyph_index
 extern font_advance
 extern fmt_dec
+extern subset_font
 
 %define PAGE_W     595
 %define PAGE_H     842
@@ -49,10 +50,11 @@ t_pages_a:  db "<< /Type /Pages /Count ", 0
 t_pages_b:  db " /Kids [", 0
 t_ref:      db " 0 R ", 0
 t_pages_c:  db "] >>", 0
-t_name0:    db "NotoSans", 0
-t_name1:    db "NotoSans-Bold", 0
-t_name2:    db "NotoSans-Italic", 0
-t_name3:    db "NotoSans-BoldItalic", 0
+; the six letters and "+" mark an embedded subset
+t_name0:    db "SEMFIC+NotoSans", 0
+t_name1:    db "SEMFIC+NotoSans-Bold", 0
+t_name2:    db "SEMFIC+NotoSans-Italic", 0
+t_name3:    db "SEMFIC+NotoSans-BoldItalic", 0
 t_type0_a:  db "<< /Type /Font /Subtype /Type0 /BaseFont /", 0
 t_type0_b:  db " /Encoding /Identity-H /DescendantFonts [", 0
 t_type0_c:  db " 0 R] /ToUnicode ", 0
@@ -1077,6 +1079,19 @@ PROC write_face, 32
   lea rcx, [files]
   mov r13, [rcx + rax]            ; font file
   mov r14, [rcx + rax + 8]
+  mov qword [LOC + 8], 0          ; subset to free afterwards
+  mov eax, [LOC]
+  lea rcx, [fonts]
+  mov rdi, [rcx + rax * 8]
+  lea rcx, [used]
+  mov rsi, [rcx + rax * 8]
+  call subset_font
+  test rax, rax
+  jz .embed                       ; fall back to the whole file
+  mov [LOC + 8], rax
+  mov r13, rax
+  mov r14, rdx
+.embed:
   PUT out, t_file_a
   NUM out, r14
   PUT out, t_file_b
@@ -1088,6 +1103,8 @@ PROC write_face, 32
   call buf_put
   PUT out, t_endstm
   END_OBJECT
+  mov rdi, [LOC + 8]
+  call heap_free
 
   mov eax, [LOC]
   lea rcx, [used]

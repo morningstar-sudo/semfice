@@ -10,6 +10,9 @@ opened now says so instead of closing.
 
 **Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
 
+**Smaller PDFs:** fonts are now subset, typically well under 100 KB.
+**Markdown:** `word read FILE --markdown`.
+
 **Colour, lists, spacing, zoom:** eight text colours, bullet and numbered
 lists and line spacing (Layout tab), zoom 75-200% (View tab), all kept in
 `.adoc` and in the PDF. `word render FILE OUT.bmp` draws the window to an image.
@@ -31,8 +34,7 @@ again (or press `Enter`) to open it; to change drive on Windows, type e.g.
 `Ctrl+U` `Ctrl+G` `Ctrl+K`). It is saved in `.adoc` files; other files are
 saved as plain text.
 
-**PDF export:** `Ctrl+P` writes `<name>.pdf` (A4) with the formatting. Each
-face used is embedded whole, about 600 KB apiece.
+**PDF export:** `Ctrl+P` writes `<name>.pdf` (A4) with the formatting.
 
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.

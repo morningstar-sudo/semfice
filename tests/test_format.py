@@ -131,7 +131,7 @@ def chunks(reader):
     for page in reader.pages:
         def visit(text, cm, tm, font, size):
             if text.strip():
-                found.append((text.strip(), font["/BaseFont"].lstrip("/"), round(size)))
+                found.append((text.strip(), font["/BaseFont"].lstrip("/").split("+")[-1], round(size)))
         page.extract_text(visitor_text=visit)
     return found
 
@@ -149,7 +149,7 @@ def test_pdf_keeps_faces_and_sizes(tmp_path):
 def test_pdf_embeds_only_the_faces_used(tmp_path):
     reader = pdf_of(tmp_path, [("plain only", 0)])
     assert list(reader.pages[0]["/Resources"]["/Font"]) == ["/F0"]
-    assert (tmp_path / "f.pdf").stat().st_size < 700_000
+    assert (tmp_path / "f.pdf").stat().st_size < 120_000
     reader = pdf_of(tmp_path, [("a", 0), ("b", ITALIC)])
     assert list(reader.pages[0]["/Resources"]["/Font"]) == ["/F0", "/F2"]
 

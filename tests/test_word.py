@@ -277,9 +277,27 @@ def test_t2_4_hundred_pages_open_and_save_quickly(tmp_path):
     assert out.stdout.decode() == body.replace("KẾT", "HẾT")
 
 
-@pytest.mark.skip(reason="T2.4: `word read` prints plain text; Markdown output is not implemented")
-def test_t2_4_read_as_markdown():
-    pass
+def test_t2_4_read_as_markdown(tmp_path):
+    from test_format import build
+
+    runs = [("Tiêu đề\n", 2 << 3), ("Mục nhỏ\n", 1 << 3), ("\n", 0),
+            ("Chữ ", 0), ("đậm ", 1), ("và ", 0), ("nghiêng", 2), (", ", 0), ("cả hai", 3), (".\n", 0),
+            ("táo\ncam\n", 1 << 11), ("một\nhai\n", 2 << 11),
+            ("# không phải tiêu đề * [x] <b>_\n", 0), ("cuối", 4 | (1 << 8))]
+    source = tmp_path / "m.adoc"
+    source.write_bytes(build("".join(t for t, _ in runs), runs))
+    p = subprocess.run([EXE, "read", str(source), "--markdown"], cwd=tmp_path, capture_output=True, timeout=30)
+    assert p.returncode == 0
+    assert p.stdout.decode() == (
+        "# Tiêu đề\n\n## Mục nhỏ\n\nChữ **đậm** và *nghiêng*, ***cả hai***.\n\n"
+        "- táo\n- cam\n\n1. một\n2. hai\n\n\\# không phải tiêu đề \\* \\[x\\] \\<b\\>\\_\n\ncuối\n")
+
+
+def test_t2_4_markdown_of_an_empty_document(tmp_path):
+    source = tmp_path / "e.txt"
+    source.write_bytes(b"\n\n")
+    p = subprocess.run([EXE, "read", str(source), "--markdown"], cwd=tmp_path, capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout) == (0, b"")
 
 
 def test_t2_5_export_with_dash_o(tmp_path):
@@ -292,6 +310,42 @@ def test_t2_5_export_with_dash_o(tmp_path):
     assert reader.pages[0].extract_text().strip() == "Tiếng Việt có dấu: đường, nghiêng, ỹ."
 
 
-@pytest.mark.skip(reason="T2.5: fonts are embedded whole; subsetting is not implemented")
-def test_t2_5_font_is_subset():
-    pass
+def test_t2_5_font_is_subset(tmp_path):
+    """Only the glyphs used keep an outline, and those are unchanged."""
+    import io
+
+    pypdf = pytest.importorskip("pypdf")
+    pytest.importorskip("fontTools")
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.ttLib import TTFont
+
+    from conftest import ROOT
+
+    sentence = "Đường đi khó: ắằẳẵặ ỨỪỬỮỰ, Ωμέγα."
+    source = tmp_path / "s.txt"
+    source.write_text(sentence, encoding="utf-8")
+    assert subprocess.run([EXE, "export", str(source), str(tmp_path / "s.pdf")], timeout=30).returncode == 0
+    assert (tmp_path / "s.pdf").stat().st_size < 120_000
+    reader = pypdf.PdfReader(str(tmp_path / "s.pdf"), strict=True)
+    font = reader.pages[0]["/Resources"]["/Font"]["/F0"]
+    assert font["/BaseFont"].startswith("/SEMFIC+")
+    descriptor = font["/DescendantFonts"][0]["/FontDescriptor"]
+    data = descriptor["/FontFile2"].get_data()
+    subset = TTFont(io.BytesIO(data), checkChecksums=2)         # 2: raise on mismatch
+    original = TTFont(os.path.join(ROOT, "assets", "fonts", "NotoSans-Regular.ttf"))
+    assert subset["maxp"].numGlyphs == original["maxp"].numGlyphs
+    cmap = original.getBestCmap()
+    order = original.getGlyphOrder()
+    used = {order.index(cmap[ord(c)]) for c in sentence}
+
+    def outline(font_, gid):
+        glyphs = font_.getGlyphSet()
+        pen = DecomposingRecordingPen(glyphs)
+        glyphs[font_.getGlyphOrder()[gid]].draw(pen)
+        return pen.value
+
+    for gid in used:
+        assert outline(subset, gid) == outline(original, gid), order[gid]
+    emptied = sum(1 for gid in range(subset["maxp"].numGlyphs)
+                  if subset["loca"][gid] == subset["loca"][gid + 1])
+    assert emptied > subset["maxp"].numGlyphs - 100
