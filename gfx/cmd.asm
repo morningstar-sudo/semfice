@@ -10,6 +10,7 @@ extern arena_alloc
 extern arena_reset
 extern arena_destroy
 extern text_walk
+extern gfx_ellipse
 
 %define CB_DATA   0
 %define CB_COUNT  8
@@ -155,6 +156,23 @@ PROC cmd_rect, 32
   EPILOG
 ENDPROC cmd_rect
 
+; cmd_ellipse(rdi=buffer, esi=x, edx=y, ecx=w, r8d=h, r9d=colour)
+PROC cmd_ellipse
+  mov rbx, rdi
+  call cmd_rect
+  mov rax, [rbx + CB_COUNT]
+  test rax, rax
+  jz .done
+  dec rax
+  imul rax, rax, CMD_SIZE
+  add rax, [rbx + CB_DATA]
+  cmp dword [rax], CMD_RECT
+  jne .done
+  mov dword [rax], CMD_ELLIPSE
+.done:
+  EPILOG
+ENDPROC cmd_ellipse
+
 ; cmd_clip_push(rdi=buffer, esi=x, edx=y, ecx=w, r8d=h)
 PROC cmd_clip_push, 32
   mov [LOC], esi
@@ -242,6 +260,18 @@ PROC gfx_execute, (MAX_CLIP + 1) * 16 + 64
   je .pop
   cmp dword [rax], CMD_TEXT
   je .text
+  cmp dword [rax], CMD_ELLIPSE
+  je .ellipse
+  jmp .next
+
+.ellipse:
+  mov rdi, r12
+  lea rsi, [rax + 8]
+  mov edx, [rax + 4]
+  mov eax, r13d
+  shl eax, 4
+  lea rcx, [CLIPS + rax]
+  call gfx_ellipse
   jmp .next
 
 .text:
@@ -315,4 +345,5 @@ EXPORT of_cmd_clip_push, cmd_clip_push
 EXPORT of_cmd_clip_pop, cmd_clip_pop
 EXPORT of_cmd_font_size, cmd_font_size
 EXPORT of_cmd_text, cmd_text
+EXPORT of_cmd_ellipse, cmd_ellipse
 EXPORT of_gfx_execute, gfx_execute

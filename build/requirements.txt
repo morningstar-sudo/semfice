@@ -1,0 +1,5 @@
+# Python tools used to build (Windows) and test. CI caches them by this file.
+pytest==9.2.0
+ziglang==0.17.1
+fonttools==4.69.1
+pypdf==7.3.1

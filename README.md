@@ -5,7 +5,8 @@ assembly, with a self-drawn UI. Windows and Linux. See [PLAN.md](PLAN.md).
 
 ## Build and test
 
-Needs NASM, LLVM lld (or `pip install ziglang`), Python 3, pytest, fonttools
+Needs NASM and LLVM lld, plus Python 3 with `build/requirements.txt` (which
+includes lld via `ziglang`): pytest, fonttools
 and pypdf.
 
     python build/build.py linux win64   # either OS can build both

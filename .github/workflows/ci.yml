@@ -6,6 +6,8 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    env:
+      APT_PACKAGES: nasm lld python3-pytest python3-fonttools python3-pypdf xvfb x11-utils unzip xclip
     steps:
       - name: Checkout (SHA-256 repository, unsupported by actions/checkout)
         run: |
@@ -13,8 +15,27 @@ jobs:
           git remote add origin "https://github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
+      # The .deb files are cached per runner image, so a hit needs neither
+      # "apt-get update" nor any download.
+      - name: Identify the runner image
+        id: image
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: debs
+        with:
+          path: .debs
+          key: debs-${{ steps.image.outputs.id }}-${{ env.APT_PACKAGES }}
       - name: Install tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q nasm lld python3-pytest python3-fonttools python3-pypdf xvfb x11-utils unzip xclip
+        run: |
+          if [ "${{ steps.debs.outputs.cache-hit }}" != true ]; then
+            mkdir -p .debs/partial
+            sudo apt-get update -q
+            sudo apt-get install -y -q --download-only -o Dir::Cache::archives="$PWD/.debs" $APT_PACKAGES
+            sudo rm -rf .debs/partial .debs/lock
+            sudo chown -R "$USER" .debs
+          fi
+          sudo dpkg -i .debs/*.deb >/dev/null
+          nasm -v && ld.lld --version
       - name: Build both targets (cross-compile check)
         run: /usr/bin/python3 build/build.py linux win64
       - name: Test
@@ -31,6 +52,9 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      NASM_VERSION: "2.16.03"
+      PYTHONPATH: ${{ github.workspace }}\.tools\pydeps
     steps:
       - name: Checkout (SHA-256 repository, unsupported by actions/checkout)
         shell: bash
@@ -42,12 +66,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/cache@v4
+        id: tools
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-nasm${{ env.NASM_VERSION }}-py3.12-${{ hashFiles('build/requirements.txt') }}
       - name: Install tools
+        if: steps.tools.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          curl -sSfL --retry 3 -o nasm.zip https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip
+          curl -sSfL --retry 3 -o nasm.zip "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/win64/nasm-$NASM_VERSION-win64.zip"
           unzip -q nasm.zip -d .tools
-          pip install -q pytest ziglang fonttools pypdf
+          pip install -q --target .tools/pydeps -r build/requirements.txt
       - name: Test
         run: python -m pytest -q
       - name: Package and try the package
