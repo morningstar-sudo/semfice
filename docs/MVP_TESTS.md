@@ -30,10 +30,10 @@ Khác với danh sách chức năng đề ra:
 | T1.3 | UAX #14 | Đạt | `test_stage1.py` | Toàn bộ 16.672 ca của `LineBreakTest.txt` 16.0. Word đã dùng; plugin PDF vẫn ngắt theo khoảng trắng |
 | T1.4 | Telex và VNI | Đạt | `test_stage1.py`, `test_ime.py` | |
 | T1.5 | String Interning Pool | Đạt | `test_stage1.py` | |
-| T1.6 | Golden rasterizer + TTF | Một phần | `test_stage1.py` | Chưa có lệnh vẽ path/Bézier riêng (Bézier chỉ qua glyph) |
+| T1.6 | Golden rasterizer + TTF | Đạt | `test_stage1.py`, `test_gfx.py` | Tiếng Việt, ellipse, Bézier bậc 2/3, góc bo, alpha, clip: giống từng byte trên hai OS |
 | T1.7 | Ribbon hai theme, hover | Đạt | `test_stage1.py` | So pixel thay vì hash command buffer |
 
-Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, hình bo góc, đường thẳng, `kern`, quét font hệ thống, split button / combo / gallery / textbox widget.
+Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, `kern`, quét font hệ thống, split button / combo / gallery / textbox widget.
 
 ## Giai đoạn 2: Word
 

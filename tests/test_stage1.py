@@ -195,8 +195,8 @@ def golden(name, data):
 
 
 def test_t1_6_rasteriser_golden(gfx, ui):  # noqa: F811
-    """Text, ellipses, clipping and alpha: identical on both systems.
-    (Bezier curves are only exercised through glyphs: no path command yet.)"""
+    """Vietnamese text, ellipses, Bezier curves, rounded corners, clipping and
+    alpha: identical on both systems."""
     p, i, u = ctypes.c_void_p, ctypes.c_int32, ctypes.c_uint32
     ui.of_cmd_ellipse.argtypes = [p, i, i, i, i, u]
     ui.of_cmd_font_size.argtypes = [p, i]
@@ -211,7 +211,14 @@ def test_t1_6_rasteriser_golden(gfx, ui):  # noqa: F811
         ui.of_cmd_font_size(c, 17)
         ui.of_cmd_text(c, 12, 60, text, len(text), 0xFF000000)
         ui.of_cmd_clip_pop(c)
+        quad = (ctypes.c_int32 * 6)(10, 95, 120, 20, 230, 95)
+        ui.of_cmd_bezier(c, quad, 3, 0xA000803C, 5)
+        cubic = (ctypes.c_int32 * 8)(130, 10, 260, 10, 100, 90, 236, 70)
+        ui.of_cmd_bezier(c, cubic, 4, 0xFFE36C09, 2)
+        ui.of_cmd_round_rect(c, (ctypes.c_int32 * 4)(160, 25, 60, 30), 0x802B579A, 10)
 
+    ui.of_cmd_bezier.argtypes = [p, p, i, u, i]
+    ui.of_cmd_round_rect.argtypes = [p, p, u, i]
     golden("raster.bin", image(ui, 240, 100, paint))
 
 

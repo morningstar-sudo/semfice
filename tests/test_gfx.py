@@ -158,3 +158,44 @@ def test_lines_are_anti_aliased_and_clipped(gfx):
     greens = [v >> 8 & 255 for v in pixels[40 * 15:]]
     assert any(0 < g < 255 for g in greens) and sum(g > 0 for g in greens) >= 26
     gfx.of_cmd_free(buf)
+
+
+def draw(gfx, width, height, paint):
+    pixels = (ctypes.c_uint32 * (width * height))()
+    surface = Surface(ctypes.addressof(pixels), width, height, width)
+    buf = gfx.of_cmd_new()
+    paint(buf)
+    gfx.of_gfx_execute(buf, ctypes.byref(surface), None)
+    gfx.of_cmd_free(buf)
+    return lambda x, y: pixels[y * width + x] >> 16 & 255
+
+
+def test_bezier_curves_pass_where_they_should(gfx):
+    p, i, u = ctypes.c_void_p, ctypes.c_int32, ctypes.c_uint32
+    gfx.of_cmd_bezier.argtypes = [p, p, i, u, i]
+    quad = (ctypes.c_int32 * 6)(0, 90, 50, -10, 100, 90)          # apex (50, 40)
+    red = draw(gfx, 101, 100, lambda b: gfx.of_cmd_bezier(b, quad, 3, 0xFFFF0000, 4))
+    assert red(50, 40) == 255 and red(50, 30) == 0 and red(50, 60) == 0 and red(1, 88) > 200
+    cubic = (ctypes.c_int32 * 8)(0, 10, 33, 90, 66, 90, 100, 10)  # bottom (50, 70)
+    red = draw(gfx, 101, 100, lambda b: gfx.of_cmd_bezier(b, cubic, 4, 0xFFFF0000, 4))
+    assert red(50, 70) == 255 and red(50, 80) == 0 and red(50, 20) == 0
+    # translucent strokes are covered once, also where segments overlap
+    half = draw(gfx, 101, 100, lambda b: gfx.of_cmd_bezier(b, quad, 3, 0x80FF0000, 12))
+    assert max(half(x, y) for x in range(101) for y in range(100)) == 128
+    draw(gfx, 20, 20, lambda b: gfx.of_cmd_bezier(b, quad, 2, 0xFFFF0000, 4))     # refused
+    draw(gfx, 20, 20, lambda b: gfx.of_cmd_bezier(b, quad, 3, 0xFFFF0000, 4))     # clipped
+
+
+def test_rounded_rectangles(gfx):
+    p, i, u = ctypes.c_void_p, ctypes.c_int32, ctypes.c_uint32
+    gfx.of_cmd_round_rect.argtypes = [p, p, u, i]
+    box = (ctypes.c_int32 * 4)(10, 10, 60, 40)
+    red = draw(gfx, 80, 60, lambda b: gfx.of_cmd_round_rect(b, box, 0xFFFF0000, 12))
+    assert red(40, 30) == 255 and red(40, 10) == 255 and red(10, 30) == 255
+    assert [red(x, y) for x, y in ((10, 10), (69, 10), (10, 49), (69, 49))] == [0] * 4
+    assert any(0 < red(x, 11) < 255 for x in range(10, 25))
+    assert red(9, 30) == 0 and red(70, 30) == 0
+    square = draw(gfx, 80, 60, lambda b: gfx.of_cmd_round_rect(b, box, 0xFFFF0000, 0))
+    assert square(10, 10) == 255 and square(69, 49) == 255
+    pill = draw(gfx, 80, 60, lambda b: gfx.of_cmd_round_rect(b, box, 0xFFFF0000, 500))
+    assert pill(40, 10) == 255 and pill(12, 12) == 0 and pill(10, 30) > 200

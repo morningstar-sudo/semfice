@@ -13,6 +13,8 @@
 %define CMD_TEXT       4          ; x, y=baseline, length, size, pointer
 %define CMD_ELLIPSE    5          ; like CMD_RECT
 %define CMD_LINE       6          ; x0 y0 x1 y1 at +8, width at +24
+%define CMD_CURVE      8          ; width at +8, flattened points at +24
+%define CMD_ROUND      9          ; x y w h at +8, corner radius at +24
 %define CMD_IMAGE      7          ; x y w h at +8, image {pixels, w, h} at +24
 %define CMD_SIZE       32         ; type, colour, x, y, w, h, 8 spare
 

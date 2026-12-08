@@ -13,6 +13,9 @@ extern text_walk
 extern gfx_ellipse
 extern gfx_line
 extern gfx_image
+extern gfx_stroke
+extern gfx_round
+extern bezier_flatten
 
 %define CB_DATA   0
 %define CB_COUNT  8
@@ -218,6 +221,62 @@ PROC cmd_image, 32
   EPILOG
 ENDPROC cmd_image
 
+; cmd_bezier(rdi=buffer, rsi=control points (int x, y), edx=3 quadratic or
+;            4 cubic, ecx=colour, r8d=width)
+PROC cmd_bezier
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13d, edx
+  mov r14d, ecx
+  mov r15d, r8d
+  cmp r13d, 3
+  jb .done
+  cmp r13d, 4
+  ja .done
+  mov rdi, [rbx + CB_ARENA]
+  mov esi, 49 * 8                 ; the flattened curve
+  call arena_alloc
+  test rax, rax
+  jz .done
+  mov rdi, r12
+  mov esi, r13d
+  mov rdx, rax
+  mov r12, rax
+  call bezier_flatten
+  mov rdi, rbx
+  call cmd_reserve
+  test rax, rax
+  jz .done
+  mov dword [rax], CMD_CURVE
+  mov [rax + 4], r14d
+  mov [rax + 8], r15d
+  mov [rax + 24], r12
+.done:
+  EPILOG
+ENDPROC cmd_bezier
+
+; cmd_round_rect(rdi=buffer, rsi={x, y, w, h}, edx=colour, ecx=radius)
+PROC cmd_round_rect, 32
+  mov rax, [rsi]
+  mov [LOC], rax
+  mov rax, [rsi + 8]
+  mov [LOC + 8], rax
+  mov r12d, edx
+  mov r13d, ecx
+  call cmd_reserve
+  test rax, rax
+  jz .done
+  mov dword [rax], CMD_ROUND
+  mov [rax + 4], r12d
+  mov rcx, [LOC]
+  mov [rax + 8], rcx
+  mov rcx, [LOC + 8]
+  mov [rax + 16], rcx
+  mov [rax + 24], r13d
+.done:
+  EPILOG
+ENDPROC cmd_round_rect
+
 ; cmd_clip_push(rdi=buffer, esi=x, edx=y, ecx=w, r8d=h)
 PROC cmd_clip_push, 32
   mov [LOC], esi
@@ -311,6 +370,32 @@ PROC gfx_execute, (MAX_CLIP + 1) * 16 + 64
   je .line
   cmp dword [rax], CMD_IMAGE
   je .image
+  cmp dword [rax], CMD_CURVE
+  je .curve
+  cmp dword [rax], CMD_ROUND
+  je .round
+  jmp .next
+
+.curve:
+  mov rdi, r12
+  mov rsi, [rax + 24]
+  mov edx, [rax + 4]
+  mov r8d, [rax + 8]
+  mov eax, r13d
+  shl eax, 4
+  lea rcx, [CLIPS + rax]
+  call gfx_stroke
+  jmp .next
+
+.round:
+  mov rdi, r12
+  lea rsi, [rax + 8]
+  mov edx, [rax + 4]
+  mov r8d, [rax + 24]
+  mov eax, r13d
+  shl eax, 4
+  lea rcx, [CLIPS + rax]
+  call gfx_round
   jmp .next
 
 .image:
@@ -417,4 +502,6 @@ EXPORT of_cmd_font_size, cmd_font_size
 EXPORT of_cmd_text, cmd_text
 EXPORT of_cmd_ellipse, cmd_ellipse
 EXPORT of_cmd_line, cmd_line
+EXPORT of_cmd_bezier, cmd_bezier
+EXPORT of_cmd_round_rect, cmd_round_rect
 EXPORT of_gfx_execute, gfx_execute
