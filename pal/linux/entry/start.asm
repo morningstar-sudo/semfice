@@ -3,6 +3,8 @@
 %include "inc/abi.inc"
 %include "inc/tctx.inc"
 extern app_main
+global g_argc:data hidden
+global g_argv:data hidden
 extern crash_install
 extern tctx_bind
 extern altstack_set
@@ -18,10 +20,23 @@ empty: db 0
 section .bss
 alignb 64
 main_tctx: resb TC_SIZE
+g_argc:    resq 1               ; arguments after the program name
+g_argv:    resq 1               ; pointer to the first of them
 alignb 16
 main_alt:  resb ALT_SZ
 
 section .text
+; pal_arg(rdi=n from 0) -> rax=argument n, or "" past the end
+global pal_arg:function hidden
+pal_arg:
+  lea rax, [empty]
+  cmp rdi, [g_argc]
+  jae .done
+  mov rax, [g_argv]
+  mov rax, [rax + rdi * 8]
+.done:
+  ret
+
 global _start
 _start:
   xor ebp, ebp
@@ -41,6 +56,14 @@ _start:
   mov esi, ALT_SZ
   call altstack_set
   call crash_install
+  mov rax, [rbx]
+  dec rax
+  jns .counted
+  xor eax, eax
+.counted:
+  mov [g_argc], rax
+  lea rax, [rbx + 16]
+  mov [g_argv], rax
   lea rdi, [empty]
   mov rsi, rdi
   mov rdx, rdi

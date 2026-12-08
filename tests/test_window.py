@@ -20,7 +20,7 @@ def test_applications_do_not_stay_on_top_of_other_windows(tmp_path):
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
     enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    for name in ("word.exe", "slides.exe", "demo.exe"):
+    for name in ("word.exe", "excel.exe", "slides.exe", "demo.exe"):
         app = subprocess.Popen([os.path.join(OUT, name)], cwd=tmp_path)
         try:
             found = []
@@ -140,3 +140,49 @@ def test_caret_blinks(tmp_path):
 def test_window_shows_what_was_drawn(mode, tmp_path):
     p = subprocess.run([EXE, mode], cwd=tmp_path, timeout=30)
     assert p.returncode == 0, list(tmp_path.glob("crash-*.log"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drives the window with Win32 messages")
+def test_excel_window_types_asks_and_saves(tmp_path):
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    user32.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    excel = os.path.join(OUT, "excel.exe")
+    path = tmp_path / "w.asht"
+    app = subprocess.Popen([excel, str(path)], cwd=tmp_path)
+    try:
+        found = []
+
+        def visit(hwnd, _):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == app.pid and user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+            return True
+
+        for _ in range(100):
+            user32.EnumWindows(enum_proc(visit), 0)
+            if found:
+                break
+            time.sleep(0.05)
+        assert found
+        window = found[0]
+        for char in "=6*7":
+            user32.PostMessageW(window, 0x0102, ord(char), 0)       # WM_CHAR
+        user32.PostMessageW(window, 0x0100, 0x0D, 0)                # Enter
+        time.sleep(0.2)
+        user32.PostMessageW(window, 0x0010, 0, 0)                   # WM_CLOSE
+        time.sleep(0.3)
+        assert app.poll() is None, "closed without asking to save"
+        user32.PostMessageW(window, 0x0100, 0x0D, 0)                # Save
+        assert app.wait(timeout=10) == 0
+    finally:
+        if app.poll() is None:
+            app.kill()
+            app.wait()
+    shown = subprocess.run([excel, "query", str(path)], capture_output=True, check=True).stdout
+    assert shown == b"42\n"

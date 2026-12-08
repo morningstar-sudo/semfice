@@ -196,8 +196,8 @@ PROC try_ref
   EPILOG
 ENDPROC try_ref
 
-; next_token()
-PROC next_token
+; formula_token()
+PROC formula_token
   mov r12, [src]
   mov r13, [src_end]
 .space:
@@ -406,7 +406,7 @@ PROC next_token
   mov [src], r13
   mov dword [tok_kind], TK_BAD
   EPILOG
-ENDPROC next_token
+ENDPROC formula_token
 
 ; ------------------------------------------------------------------ compiler
 ; emit(rdi=bytes, rsi=count)
@@ -485,11 +485,11 @@ PROC primary, 64
   je .negate
   cmp dword [tok_op], OP_ADD
   jne .syntax
-  call next_token
+  call formula_token
   call primary
   EPILOG
 .negate:
-  call next_token
+  call formula_token
   inc dword [nesting]
   cmp dword [nesting], NEST_MAX
   ja .syntax
@@ -521,7 +521,7 @@ PROC primary, 64
   mov [LOC + 1], eax
   mov eax, [tok_col]
   mov [LOC + 5], eax
-  call next_token
+  call formula_token
   cmp dword [tok_kind], TK_COLON
   je .range
   mov byte [LOC], OP_REF
@@ -530,7 +530,7 @@ PROC primary, 64
   call emit
   jmp .postfix
 .range:
-  call next_token
+  call formula_token
   cmp dword [tok_kind], TK_REF
   jne .syntax
   mov byte [LOC], OP_RANGE
@@ -555,7 +555,7 @@ PROC primary, 64
   call emit
   jmp .advance
 .group:
-  call next_token
+  call formula_token
   xor edi, edi
   inc dword [nesting]
   cmp dword [nesting], NEST_MAX
@@ -635,10 +635,10 @@ PROC primary, 64
   mov dword [failed], E_NAME
   EPILOG
 .call:
-  call next_token
+  call formula_token
   cmp dword [tok_kind], TK_LPAREN
   jne .syntax
-  call next_token
+  call formula_token
   xor ebx, ebx                    ; arguments
   cmp dword [tok_kind], TK_RPAREN
   je .called
@@ -654,7 +654,7 @@ PROC primary, 64
   ja .syntax
   cmp dword [tok_kind], TK_COMMA
   jne .arguments_done
-  call next_token
+  call formula_token
   jmp .argument
 .arguments_done:
   cmp dword [tok_kind], TK_RPAREN
@@ -685,7 +685,7 @@ PROC primary, 64
   mov esi, 3
   call emit
 .advance:
-  call next_token
+  call formula_token
 .postfix:
   cmp dword [tok_kind], TK_OP
   jne .done
@@ -719,7 +719,7 @@ PROC expression
   cmp eax, r12d
   jbe .done                       ; left associative
   mov r14d, eax
-  call next_token
+  call formula_token
   mov edi, r14d
   call expression
   mov edi, r13d
@@ -737,7 +737,7 @@ PROC compile
   mov qword [code_len], 0
   mov dword [nesting], 0
   mov dword [failed], 0
-  call next_token
+  call formula_token
   xor edi, edi
   call expression
   cmp dword [failed], 0
@@ -823,6 +823,7 @@ PROC drop_formula, 16
   mov esi, [LOC + C_AUX]
   call formula_at
   mov byte [rax + F_LIVE], 0
+  inc dword [rbx + SH_DEAD]
   mov r12, rax
   mov rdi, [rax + F_CODE]
   call heap_free
@@ -836,6 +837,9 @@ ENDPROC drop_formula
 PROC new_formula
   mov rbx, rdi
   xor r12d, r12d
+  cmp dword [rbx + SH_DEAD], 0
+  jne .search
+  mov r12, [rbx + SH_FCOUNT]
 .search:
   cmp r12, [rbx + SH_FCOUNT]
   jae .append
@@ -847,6 +851,7 @@ PROC new_formula
   inc r12
   jmp .search
 .reuse:
+  dec dword [rbx + SH_DEAD]
   mov eax, r12d
   EPILOG
 .append:
@@ -869,6 +874,74 @@ PROC new_formula
   mov eax, -1
   EPILOG
 ENDPROC new_formula
+
+; sheet_typed(rdi=sheet, esi=row, edx=column, rcx=out, r8=capacity) -> length
+; What to type to get this cell again: its input, with an apostrophe only when
+; the text alone would be read as something else.
+PROC sheet_typed, 48
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13d, edx
+  mov r14, rcx
+  mov r15, r8
+  test r15, r15
+  jz .none
+  lea rcx, [LOC]
+  call cell_get
+  lea rcx, [r14 + 1]              ; room for the apostrophe
+  lea r8, [r15 - 1]
+  mov rdi, rbx
+  mov esi, r12d
+  mov edx, r13d
+  call sheet_input
+  mov rbx, rax                    ; length
+  cmp byte [LOC + C_TYPE], T_STRING
+  jne .plain
+  test rbx, rbx
+  jz .quote
+  cmp byte [r14 + 1], '='
+  je .quote
+  cmp byte [r14 + 1], 0x27
+  je .quote
+  lea rdi, [r14 + 1]
+  mov rsi, rbx
+  lea rdx, [LOC + 16]
+  call number_parse
+  test eax, eax
+  jnz .quote
+  cmp rbx, 4
+  jne .five
+  mov eax, [r14 + 1]
+  or eax, 0x20202020
+  cmp eax, "true"
+  je .quote
+  jmp .plain
+.five:
+  cmp rbx, 5
+  jne .plain
+  mov eax, [r14 + 1]
+  or eax, 0x20202020
+  cmp eax, "fals"
+  jne .plain
+  mov al, [r14 + 5]
+  or al, 32
+  cmp al, 'e'
+  jne .plain
+.quote:
+  mov byte [r14], 0x27
+  lea rax, [rbx + 1]
+  EPILOG
+.plain:
+  mov rdi, r14
+  lea rsi, [r14 + 1]
+  mov rcx, rbx
+  rep movsb
+  mov rax, rbx
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_typed
 
 ; sheet_set(rdi=sheet, esi=row, edx=column, rcx=text, r8=length) -> eax=1 ok
 ; "=..." is a formula; numbers, TRUE and FALSE are recognised; a leading
@@ -2235,7 +2308,7 @@ PROC shift_formula, 48
   mov [src_end], rsi
   mov r12, rdi                    ; copied up to here
 .token:
-  call next_token
+  call formula_token
   cmp dword [tok_kind], TK_END
   je .tail
   cmp dword [tok_kind], TK_REF
@@ -2378,6 +2451,27 @@ section .rodata
 one: dd 1
 section .text
 
+; sheet_range_total(rdi=sheet, rsi={row0, col0, row1, col1}) -> xmm0=sum of
+; the numbers, rax=how many there are (for the status bar)
+PROC sheet_range_total
+  mov rbx, rdi
+  mov r12, rsi
+  call sheet_recalc
+  lea rdi, [acc]
+  mov ecx, A_SIZE / 8
+  xor eax, eax
+  rep stosq
+  mov rdi, rbx
+  mov rsi, r12
+  lea rdx, [acc]
+  xor ecx, ecx
+  call range_scan
+  call total
+  mov rax, [acc + A_COUNT]
+  EPILOG
+ENDPROC sheet_range_total
+
+EXPORT of_sheet_typed, sheet_typed
 EXPORT of_sheet_set, sheet_set
 EXPORT of_sheet_value, sheet_value
 EXPORT of_sheet_display, sheet_display

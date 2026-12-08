@@ -86,8 +86,12 @@ PROC dlg_native
   mov rax, [extension]
   test rax, rax
   jz .kind_known
-  cmp word [rax + 1], "as"        ; ".asld"
-  sete dl
+  cmp word [rax + 1], "as"        ; ".asld" slides, ".asht" spreadsheet
+  jne .kind_known
+  mov edx, 1
+  cmp byte [rax + 3], 'h'
+  jne .kind_known
+  mov edx, 2
 .kind_known:
   lea rcx, [path]
   mov r8d, PATH_MAX

@@ -46,6 +46,9 @@ g_list:    db "List", 0
 g_colour:  db "Colour", 0
 g_zoom:    db "Zoom", 0
 s_none:    db 0
+s_sum:      db "Sum", 0
+s_fill:     db "Fill down", 0
+g_calc:     db "Calculate", 0
 s_newslide: db "New slide", 0
 s_delslide: db "Delete", 0
 s_up:       db "Up", 0
@@ -94,6 +97,8 @@ tab_items:
   dw home - items, filetab - items, view - items, layout - items
 slide_tab_items:
   dw slide_home - items, slide_file - items, view_slides - items
+sheet_tab_items:
+  dw sheet_home - items, slide_file - items, view_slides - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -121,6 +126,18 @@ filetab:
   ITEM R_BUTTON, CMD_EXPORT, s_export
   ITEM R_GROUP, 0, g_file
   ITEM R_END, 0, s_filetab
+sheet_home:
+  ITEM R_BUTTON, CMD_PASTE, s_paste
+  ITEM R_BUTTON, CMD_CUT, s_cut
+  ITEM R_BUTTON, CMD_COPY, s_copy
+  ITEM R_GROUP, 0, g_clip
+  ITEM R_BUTTON, CMD_UNDO, s_undo
+  ITEM R_BUTTON, CMD_REDO, s_redo
+  ITEM R_GROUP, 0, g_edit
+  ITEM R_BUTTON, CMD_SUM, s_sum
+  ITEM R_BUTTON, CMD_FILL, s_fill
+  ITEM R_GROUP, 0, g_calc
+  ITEM R_END, 0, s_home
 slide_home:
   ITEM R_BUTTON, CMD_SLIDE_NEW, s_newslide
   ITEM R_BUTTON, CMD_SLIDE_DEL, s_delslide
@@ -185,13 +202,15 @@ view:
 
 section .bss
 active_tab: resd 1
-profile:    resd 1                ; 0 word, 1 slides
+profile:    resd 1                ; 0 word, 1 slides, 2 spreadsheet
 
 section .text
 
-; ui_set_profile(edi=0 word, 1 slides): which application's buttons
+; ui_set_profile(edi=0 word, 1 slides, 2 spreadsheet)
 LEAF ui_set_profile
-  and edi, 1
+  mov eax, 2
+  cmp edi, eax
+  cmova edi, eax
   mov [profile], edi
   mov dword [active_tab], 0
   ret
@@ -199,7 +218,10 @@ LEAF ui_set_profile
 ; tab_count() -> eax
 LEAF tab_count
   mov eax, TAB_COUNT
-  sub eax, [profile]              ; slides has no Layout tab
+  cmp dword [profile], 0
+  je .word
+  mov eax, 3                      ; only word has a Layout tab
+.word:
   ret
 
 ; ui_set_tab(edi=tab)
@@ -358,6 +380,9 @@ PROC ui_ribbon, 64
   cmp dword [profile], 0
   je .items_of
   lea rcx, [slide_tab_items]
+  cmp dword [profile], 1
+  je .items_of
+  lea rcx, [sheet_tab_items]
 .items_of:
   movzx eax, word [rcx + rax * 2]
   lea r13, [items]

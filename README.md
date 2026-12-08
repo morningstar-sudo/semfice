@@ -39,6 +39,23 @@ valid UTF-8 is not opened and is never overwritten.
 The bundled fonts are Noto Sans, under the SIL Open Font License
 (`assets/fonts/OFL.txt`).
 
+## Spreadsheet
+
+    out/win64/excel.exe budget.asht      # Linux: out/linux/excel budget.asht
+
+Type to replace a cell, `Ctrl+U` or double click to edit it, `Enter` / `Tab`
+to commit, `Ctrl+C` `Ctrl+X` `Ctrl+V` (copied formulas follow their new
+position), `Ctrl+D` fill down. Formulas: `+ - * / ^ & % = <> < > <= >=`,
+`SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, relative and `$` absolute
+references. Files: `.asht`, `.csv`, `.tsv` (CSV keeps only shown values).
+
+Headless:
+
+    excel eval FILE --set B2=500 --get C10    # recalculates, does not save
+    excel query FILE A1:C10                   # CSV on standard output
+    excel convert in.csv out.asht
+    excel render FILE OUT.bmp
+
 ## Slides
 
     out/win64/slides.exe talk.asld       # Linux: out/linux/slides talk.asld

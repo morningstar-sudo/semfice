@@ -1,10 +1,13 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
-**Changes:** on Windows, Open and Save as use the system file dialog (Linux
-keeps the built-in chooser). The text cursor blinks. Typing in long documents
-is much faster: only the paragraph that changed is laid out again.
+**New: `excel`**, a first slice of the spreadsheet: a grid far larger than
+Excel's, formulas (`SUM AVERAGE MIN MAX COUNT IF ROUND ABS` and the usual
+operators), cycle detection, copy / paste with relative references, fill down,
+undo, `.asht` / `.csv` / `.tsv` files, and `excel eval`, `query`, `convert`,
+`render` without a window. No column resizing, cell formatting, multiple
+sheets or PDF export yet.
 
-**New: `slides`**, a first slice of the presentation program: slides with
+**`slides`**, a first slice of the presentation program: slides with
 thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,
 colour, order), Vietnamese typing, undo, full screen presentation
 (`Ctrl+R`, `Esc`), `.asld` files, `slides outline` and `slides render`.
@@ -52,7 +55,7 @@ saved as plain text.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** font choice, page view, spreadsheet.
+**Not yet:** font choice, page view.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).

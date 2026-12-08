@@ -44,6 +44,9 @@
 %define CMD_FRONT      47
 %define CMD_BACKWARD   48
 %define CMD_PRESENT    49
+; spreadsheet
+%define CMD_SUM        50
+%define CMD_FILL       51
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

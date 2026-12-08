@@ -34,6 +34,7 @@
 %define SH_FCOUNT   32
 %define SH_FCAP     40
 %define SH_DIRTY    48
+%define SH_DEAD     52            ; retired formula records
 %define SH_BYTES    56            ; held by chunks
 %define SH_SIZE     64
 

@@ -14,6 +14,10 @@ filter_doc:
 filter_deck:
   dw __utf16__("Presentations (*.asld)"), 0, __utf16__("*.asld"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
+filter_sheet:
+  dw __utf16__("Spreadsheets (*.asht, *.csv)"), 0, __utf16__("*.asht;*.csv"), 0
+  dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
+ext_sheet: dw __utf16__("asht"), 0
 ext_doc:  dw __utf16__("adoc"), 0
 ext_deck: dw __utf16__("asld"), 0
 
@@ -27,7 +31,7 @@ wdir:   resw PATH_CHARS
 section .text
 
 ; pal_file_dialog(edi=1 save / 0 open, rsi=current path or "",
-;                 edx=1 presentation / 0 document, rcx=out, r8=capacity)
+;                 edx=0 document, 1 presentation, 2 sheet; rcx=out, r8=capacity)
 ;   -> eax: 1 chosen (UTF-8 path in out), 0 cancelled, -1 not available
 PROC pal_file_dialog, 16
   mov r12d, edi                   ; save?
@@ -91,6 +95,10 @@ PROC pal_file_dialog, 16
   jz .filter
   lea rax, [filter_deck]
   lea rcx, [ext_deck]
+  cmp r14d, 2
+  jne .filter
+  lea rax, [filter_sheet]
+  lea rcx, [ext_sheet]
 .filter:
   mov [ofn + 24], rax
   mov [ofn + 104], rcx            ; added to a name without extension

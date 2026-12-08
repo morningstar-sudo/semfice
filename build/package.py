@@ -12,7 +12,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OS_NAME = {"win64": "windows", "linux": "linux"}
 ARCH = "x86_64"
-APPS = ["word", "slides"]          # demo and crashtest are test tools
+APPS = ["word", "excel", "slides"]          # demo and crashtest are test tools
 
 
 def version():

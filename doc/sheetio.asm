@@ -1,0 +1,679 @@
+; Sheet files: the native .asht and CSV.
+; .asht: "SFSHT1\0\0", u64 cells, then per cell
+;        u32 row, u32 column, u32 kind, u32 length, payload
+;        kind 1: a double; kind 2: the text as typed
+%include "inc/abi.inc"
+%include "inc/sheet.inc"
+extern heap_alloc
+extern heap_free
+extern heap_realloc
+extern utf8_count
+extern sheet_new
+extern sheet_free
+extern sheet_set
+extern sheet_input
+extern sheet_display
+extern sheet_recalc
+extern cell_get
+extern cell_put
+
+%define TEXT_MAX 8192
+
+section .rodata
+magic: db "SFSHT1", 0, 0
+
+section .bss
+alignb 16
+keys:      resq 1                 ; row << 32 | column of every cell, sorted
+key_count: resq 1
+out_ptr:   resq 1                 ; growable output
+out_len:   resq 1
+out_cap:   resq 1
+failed:    resd 1
+cellbuf:   resb TEXT_MAX + 16
+
+section .text
+
+; put(rdi=bytes, rsi=count): append to the output
+PROC put
+  mov r12, rdi
+  mov r13, rsi
+  mov rax, [out_len]
+  add rax, r13
+  cmp rax, [out_cap]
+  jbe .fits
+  lea rbx, [rax * 2 + 4096]
+  mov rdi, [out_ptr]
+  mov rsi, rbx
+  call heap_realloc
+  test rax, rax
+  jz .fail
+  mov [out_ptr], rax
+  mov [out_cap], rbx
+.fits:
+  mov rdi, [out_ptr]
+  add rdi, [out_len]
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+  add [out_len], r13
+  EPILOG
+.fail:
+  mov dword [failed], 1
+  EPILOG
+ENDPROC put
+
+PROC put_byte, 16                 ; edi=byte
+  mov [LOC], dil
+  lea rdi, [LOC]
+  mov esi, 1
+  call put
+  EPILOG
+ENDPROC put_byte
+
+; sift(rdi=array, rsi=start, rdx=end): restore the heap below start
+LEAF sift
+.down:
+  lea rax, [rsi * 2 + 1]          ; child
+  cmp rax, rdx
+  jae .done
+  lea rcx, [rax + 1]
+  cmp rcx, rdx
+  jae .chosen
+  mov r8, [rdi + rax * 8]
+  cmp r8, [rdi + rcx * 8]
+  cmovb rax, rcx
+.chosen:
+  mov r8, [rdi + rsi * 8]
+  mov r9, [rdi + rax * 8]
+  cmp r8, r9
+  jae .done
+  mov [rdi + rsi * 8], r9
+  mov [rdi + rax * 8], r8
+  mov rsi, rax
+  jmp .down
+.done:
+  ret
+
+; collect(rdi=sheet) -> eax=1: all non-empty cells into `keys`, in row order
+PROC collect, 32
+  mov rbx, rdi
+  ; count
+  xor r12d, r12d                  ; slot
+  xor r13d, r13d                  ; cells
+.count:
+  cmp r12, [rbx + SH_CAP]
+  jae .allocate
+  mov rax, r12
+  shl rax, 4
+  add rax, [rbx + SH_SLOTS]
+  inc r12
+  cmp qword [rax], 0
+  je .count
+  mov rax, [rax + 8]
+  mov eax, [rax + CH_COUNT]
+  add r13, rax
+  jmp .count
+.allocate:
+  mov rdi, [keys]
+  call heap_free
+  lea rdi, [r13 * 8 + 8]
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov [keys], rax
+  mov r14, rax                    ; next key
+  xor r12d, r12d
+.slot:
+  cmp r12, [rbx + SH_CAP]
+  jae .sort
+  mov rax, r12
+  shl rax, 4
+  add rax, [rbx + SH_SLOTS]
+  inc r12
+  mov rcx, [rax]
+  test rcx, rcx
+  jz .slot
+  mov r15, [rax + 8]              ; chunk
+  dec rcx
+  mov rax, rcx
+  shr rax, 32
+  shl eax, 6
+  mov [LOC], eax                  ; first row
+  shl ecx, 6
+  mov [LOC + 4], ecx              ; first column
+  xor r8d, r8d                    ; entry or index
+  cmp dword [r15 + CH_KIND], K_FULL
+  je .full
+.small:
+  cmp r8d, [r15 + CH_COUNT]
+  jae .slot
+  mov rax, r8
+  shl rax, 4
+  movzx eax, word [r15 + rax + SMALL_ENTRIES + C_INDEX]
+  inc r8d
+  call .add
+  jmp .small
+.full:
+  cmp r8d, 4096
+  jae .slot
+  cmp byte [r15 + FULL_TYPES + r8], T_EMPTY
+  je .next
+  mov eax, r8d
+  call .add
+.next:
+  inc r8d
+  jmp .full
+; .add: eax = index inside the chunk
+.add:
+  mov ecx, eax
+  and ecx, 63
+  add ecx, [rsp + 8 + OUTGOING]   ; +8: return address
+  shl rcx, 32
+  shr eax, 6
+  add eax, [rsp + 8 + OUTGOING + 4]
+  or rcx, rax
+  mov [r14], rcx
+  add r14, 8
+  ret
+.sort:
+  mov r15, r14
+  sub r15, [keys]
+  shr r15, 3                      ; count
+  mov [key_count], r15
+  cmp r15, 2
+  jb .done
+  mov r12, r15
+  shr r12, 1
+.heapify:
+  dec r12
+  mov rdi, [keys]
+  mov rsi, r12
+  mov rdx, r15
+  call sift
+  test r12, r12
+  jnz .heapify
+  mov r12, r15
+.extract:
+  dec r12
+  mov rdi, [keys]
+  mov rax, [rdi]
+  mov rcx, [rdi + r12 * 8]
+  mov [rdi], rcx
+  mov [rdi + r12 * 8], rax
+  xor esi, esi
+  mov rdx, r12
+  call sift
+  cmp r12, 1
+  ja .extract
+.done:
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC collect
+
+LEAF begin_output
+  mov qword [out_len], 0
+  mov dword [failed], 0
+  ret
+
+; end_output() -> rax=the buffer (now the caller's), rdx=length; 0 on failure
+PROC end_output
+  cmp dword [failed], 0
+  jne .fail
+  cmp qword [out_ptr], 0
+  jne .have
+  mov edi, 1
+  call heap_alloc
+  mov [out_ptr], rax
+.have:
+  mov rax, [out_ptr]
+  mov rdx, [out_len]
+  mov qword [out_ptr], 0
+  mov qword [out_cap], 0
+  EPILOG
+.fail:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC end_output
+
+; sheet_serialize(rdi=sheet) -> rax=file image or 0, rdx=length
+PROC sheet_serialize, 64
+  mov rbx, rdi
+  call collect
+  test eax, eax
+  jz .fail
+  call begin_output
+  lea rdi, [magic]
+  mov esi, 8
+  call put
+  lea rdi, [key_count]
+  mov esi, 8
+  call put
+  xor r12d, r12d
+.cell:
+  cmp r12, [key_count]
+  jae .done
+  mov rax, [keys]
+  mov r13, [rax + r12 * 8]
+  inc r12
+  mov eax, r13d
+  mov [LOC + 4], eax              ; column
+  mov rax, r13
+  shr rax, 32
+  mov [LOC], eax                  ; row
+  mov rdi, rbx
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  lea rcx, [LOC + 16]
+  call cell_get
+  cmp byte [LOC + 16 + C_TYPE], T_NUMBER
+  jne .text
+  mov dword [LOC + 8], 1
+  mov dword [LOC + 12], 8
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  lea rdi, [LOC + 16 + C_VALUE]
+  mov esi, 8
+  call put
+  jmp .cell
+.text:
+  mov r14d, 0                     ; bytes in front of the input
+  cmp byte [LOC + 16 + C_TYPE], T_STRING
+  jne .read
+  mov byte [cellbuf], 0x27        ; keep text as text when read back
+  mov r14d, 1
+.read:
+  mov rdi, rbx
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  lea rcx, [cellbuf]
+  add rcx, r14
+  mov r8d, TEXT_MAX
+  call sheet_input
+  add rax, r14
+  mov r15, rax
+  mov dword [LOC + 8], 2
+  mov [LOC + 12], eax
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  lea rdi, [cellbuf]
+  mov rsi, r15
+  call put
+  jmp .cell
+.done:
+  call end_output
+  EPILOG
+.fail:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC sheet_serialize
+
+; sheet_deserialize(rdi=data, rsi=length) -> rax=new sheet, or 0 if damaged
+PROC sheet_deserialize, 48
+  cmp rsi, 16
+  jb .bad
+  mov r12, rdi
+  lea r13, [rdi + rsi]            ; end
+  lea rax, [magic]
+  mov rax, [rax]
+  cmp [r12], rax
+  jne .bad
+  mov r15, [r12 + 8]              ; cells
+  add r12, 16
+  call sheet_new
+  test rax, rax
+  jz .bad
+  mov rbx, rax
+.cell:
+  test r15, r15
+  jz .finished
+  dec r15
+  lea rax, [r12 + 16]
+  cmp rax, r13
+  ja .damaged
+  mov r14d, [r12 + 12]            ; length
+  cmp r14, TEXT_MAX + 1
+  ja .damaged
+  lea rax, [r12 + r14 + 16]
+  cmp rax, r13
+  ja .damaged
+  cmp dword [r12 + 8], 1
+  jne .text
+  cmp r14d, 8
+  jne .damaged
+  mov dword [LOC + C_AUX], 0
+  mov byte [LOC + C_TYPE], T_NUMBER
+  mov byte [LOC + C_NUMERIC], 1
+  mov rax, [r12 + 16]
+  mov [LOC + C_VALUE], rax
+  mov rdi, rbx
+  mov esi, [r12]
+  mov edx, [r12 + 4]
+  lea rcx, [LOC]
+  call cell_put
+  mov dword [rbx + SH_DIRTY], 1
+  jmp .next
+.text:
+  cmp dword [r12 + 8], 2
+  jne .damaged
+  lea rdi, [r12 + 16]
+  mov rsi, r14
+  call utf8_count
+  cmp rax, -1
+  je .damaged
+  mov rdi, rbx
+  mov esi, [r12]
+  mov edx, [r12 + 4]
+  lea rcx, [r12 + 16]
+  mov r8, r14
+  cmp r14, TEXT_MAX
+  ja .damaged
+  call sheet_set
+  test eax, eax
+  jz .damaged
+.next:
+  lea r12, [r12 + r14 + 16]
+  jmp .cell
+.finished:
+  cmp r12, r13
+  jne .damaged
+  mov rax, rbx
+  EPILOG
+.damaged:
+  mov rdi, rbx
+  call sheet_free
+.bad:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_deserialize
+
+; csv_import(rdi=sheet, rsi=text, rdx=length, ecx=field separator, r8d=row,
+;            r9d=column) -> eax=1 ; places the table with its corner there
+PROC csv_import, 64
+  %define CI_SEP   LOC
+  %define CI_ROW   LOC + 4
+  %define CI_COL   LOC + 8
+  %define CI_BASE  LOC + 12
+  mov rbx, rdi
+  mov r12, rsi                    ; cursor
+  lea r13, [rsi + rdx]            ; end
+  mov [CI_SEP], ecx
+  mov [CI_ROW], r8d
+  mov [CI_COL], r9d
+  mov [CI_BASE], r9d
+  mov rdi, rsi
+  mov rsi, rdx
+  call utf8_count
+  cmp rax, -1
+  je .fail
+  lea rax, [r12 + 3]
+  cmp rax, r13
+  ja .field
+  cmp word [r12], 0xBBEF          ; byte order mark
+  jne .field
+  cmp byte [r12 + 2], 0xBF
+  jne .field
+  add r12, 3
+.field:
+  cmp r12, r13
+  jae .ok
+  xor r14d, r14d                  ; bytes in the field
+  lea r15, [cellbuf]
+  cmp byte [r12], '"'
+  jne .plain
+  inc r12
+.quoted:
+  cmp r12, r13
+  jae .ended
+  mov al, [r12]
+  inc r12
+  cmp al, '"'
+  jne .keep_quoted
+  cmp r12, r13
+  jae .ended
+  cmp byte [r12], '"'
+  jne .plain                      ; closing quote
+  inc r12
+.keep_quoted:
+  cmp r14d, TEXT_MAX
+  jae .fail
+  mov [r15 + r14], al
+  inc r14d
+  jmp .quoted
+.plain:
+  cmp r12, r13
+  jae .ended
+  movzx eax, byte [r12]
+  cmp eax, [CI_SEP]
+  je .ended
+  cmp eax, 10
+  je .ended
+  cmp eax, 13
+  je .ended
+  cmp r14d, TEXT_MAX
+  jae .fail
+  mov [r15 + r14], al
+  inc r14d
+  inc r12
+  jmp .plain
+.ended:
+  test r14d, r14d
+  jz .separator
+  mov rdi, rbx
+  mov esi, [CI_ROW]
+  mov edx, [CI_COL]
+  mov rcx, r15
+  mov r8, r14
+  call sheet_set
+  test eax, eax
+  jz .fail
+.separator:
+  cmp r12, r13
+  jae .ok
+  movzx eax, byte [r12]
+  inc r12
+  cmp eax, [CI_SEP]
+  jne .newline
+  inc dword [CI_COL]
+  cmp r12, r13
+  jb .field
+  jmp .ok
+.newline:
+  cmp eax, 13
+  jne .row
+  cmp r12, r13
+  jae .row
+  cmp byte [r12], 10
+  jne .row
+  inc r12
+.row:
+  inc dword [CI_ROW]
+  mov eax, [CI_BASE]
+  mov [CI_COL], eax
+  jmp .field
+.ok:
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC csv_import
+
+; put_field(rdi=bytes, rsi=length, edx=separator): quoted when needed
+PROC put_field
+  mov r12, rdi
+  mov r13, rsi
+  mov r14d, edx
+  xor ecx, ecx
+.look:
+  cmp rcx, r13
+  jae .plain
+  movzx eax, byte [r12 + rcx]
+  inc rcx
+  cmp eax, r14d
+  je .quoted
+  cmp eax, '"'
+  je .quoted
+  cmp eax, 10
+  je .quoted
+  cmp eax, 13
+  je .quoted
+  jmp .look
+.plain:
+  mov rdi, r12
+  mov rsi, r13
+  call put
+  EPILOG
+.quoted:
+  mov edi, '"'
+  call put_byte
+  xor r15d, r15d
+.char:
+  cmp r15, r13
+  jae .close
+  movzx edi, byte [r12 + r15]
+  mov ebx, edi
+  call put_byte
+  cmp ebx, '"'
+  jne .step
+  mov edi, '"'
+  call put_byte
+.step:
+  inc r15
+  jmp .char
+.close:
+  mov edi, '"'
+  call put_byte
+  EPILOG
+ENDPROC put_field
+
+; csv_export(rdi=sheet, rsi=range {row0, col0, row1, col1} or 0 for all,
+;            edx=separator) -> rax=text or 0, rdx=length
+; Shown values, from the top-left of the range (or A1).
+PROC csv_export, 64
+  %define CE_SEP  LOC
+  %define CE_ROW  LOC + 4
+  %define CE_COL  LOC + 8
+  %define CE_R0   LOC + 12
+  %define CE_C0   LOC + 16
+  %define CE_R1   LOC + 20
+  %define CE_C1   LOC + 24
+  mov rbx, rdi
+  mov [CE_SEP], edx
+  mov qword [CE_R0], 0
+  mov dword [CE_R1], -1
+  mov dword [CE_C1], -1
+  test rsi, rsi
+  jz .all
+  movups xmm0, [rsi]
+  movups [CE_R0], xmm0
+.all:
+  call sheet_recalc
+  mov rdi, rbx
+  call collect
+  test eax, eax
+  jz .fail
+  call begin_output
+  mov eax, [CE_R0]
+  mov [CE_ROW], eax
+  mov eax, [CE_C0]
+  mov [CE_COL], eax
+  xor r12d, r12d                  ; key
+  xor r13d, r13d                  ; anything written?
+.cell:
+  cmp r12, [key_count]
+  jae .finish
+  mov rax, [keys]
+  mov r14, [rax + r12 * 8]
+  inc r12
+  mov r15d, r14d                  ; column
+  shr r14, 32                     ; row
+  cmp r14d, [CE_R0]
+  jb .cell
+  cmp r14d, [CE_R1]
+  ja .finish
+  cmp r15d, [CE_C0]
+  jb .cell
+  cmp r15d, [CE_C1]
+  ja .cell
+  mov eax, r14d
+  sub eax, [CE_ROW]
+  cmp eax, 1000000                ; refuse to write a mostly empty giant
+  ja .fail
+.lines:
+  cmp [CE_ROW], r14d
+  jae .columns
+  mov edi, 10
+  call put_byte
+  inc dword [CE_ROW]
+  mov eax, [CE_C0]
+  mov [CE_COL], eax
+  jmp .lines
+.columns:
+  mov eax, r15d
+  sub eax, [CE_COL]
+  cmp eax, 100000
+  ja .fail
+.commas:
+  cmp [CE_COL], r15d
+  jae .value
+  mov edi, [CE_SEP]
+  call put_byte
+  inc dword [CE_COL]
+  jmp .commas
+.value:
+  mov rdi, rbx
+  mov esi, r14d
+  mov edx, r15d
+  lea rcx, [cellbuf]
+  mov r8d, TEXT_MAX
+  call sheet_display
+  lea rdi, [cellbuf]
+  mov rsi, rax
+  mov edx, [CE_SEP]
+  call put_field
+  mov r13d, 1
+  jmp .cell
+.finish:
+  test r13d, r13d
+  jz .done
+  mov edi, 10
+  call put_byte
+.done:
+  call end_output
+  EPILOG
+.fail:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC csv_export
+
+; used_bounds(rdi=sheet, rsi=out {last row, last column}) -> eax=cells
+PROC used_bounds
+  mov rbx, rsi
+  mov qword [rbx], 0
+  call collect
+  xor eax, eax
+  xor ecx, ecx                    ; widest column
+.next:
+  cmp rax, [key_count]
+  jae .done
+  mov rdx, [keys]
+  mov rdx, [rdx + rax * 8]
+  cmp edx, ecx
+  cmova ecx, edx
+  shr rdx, 32
+  mov [rbx], edx                  ; sorted: the last row wins
+  inc rax
+  jmp .next
+.done:
+  mov [rbx + 4], ecx
+  EPILOG
+ENDPROC used_bounds

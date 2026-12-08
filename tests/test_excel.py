@@ -1,11 +1,19 @@
 """MVP matrix, stage 4: the spreadsheet engine (see docs/MVP_TESTS.md)."""
+import csv
 import ctypes
+import io
 import math
+import os
 import random
 import re
+import struct
+import subprocess
 import time
 
 import pytest
+
+from conftest import OUT
+from test_ui import buttons, ui  # noqa: F401
 
 EMPTY, NUMBER, STRING, BOOL, ERROR = range(5)
 
@@ -216,6 +224,19 @@ def lib_copy(sheet, source, target):
     return sheet.lib.of_sheet_copy(sheet.handle, *ref(source), *ref(target))
 
 
+def test_typed_text_recreates_the_cell(sheet, lib):
+    lib.of_sheet_typed.restype = ctypes.c_size_t
+    lib.of_sheet_typed.argtypes = lib.of_sheet_input.argtypes
+    for text, want in [("abc", "abc"), ("'007", "'007"), ("'=1", "'=1"), ("''x", "''x"), ("'True", "'True"),
+                       ("'false", "'false"), ("falsy", "falsy"), ("'50%", "'50%"), ("'abc", "abc"),
+                       ("12", "12"), ("=1+1", "=1+1")]:
+        sheet["A1"] = text
+        assert sheet._read(lib.of_sheet_typed, "A1") == want, text
+        kind, shown = sheet.value("A1")[0], sheet["A1"]
+        sheet["B1"] = want
+        assert (sheet.value("B1")[0], sheet["B1"]) == (kind, shown), text
+
+
 def test_copying_constants(sheet):
     sheet["A1"], sheet["A2"] = "'007", "2.5"
     lib_copy(sheet, "A1", "B1")
@@ -257,6 +278,171 @@ def test_random_edits_match_a_model(sheet, seed):
                 assert sheet.value(key) == (NUMBER, want), (seed, step, key, content)
 
 
-@pytest.mark.skip(reason="T4.6 not implemented: there is no excel program, CSV or .asht yet")
-def test_t4_6_headless_eval_and_csv():
-    pass
+# ------------------------------------------------------------- the program
+EXE = os.path.join(OUT, "excel.exe" if os.name == "nt" else "excel")
+LEFT, RIGHT, UP, DOWN, HOME, END, DEL, BACK = (chr(i) for i in range(1, 9))
+ENTER, TAB, ESC = "\n", "\t", "\x1f"
+
+
+def ctrl(letter):
+    return "\x1b" + letter
+
+
+def shift(key):
+    return "\x1c" + key
+
+
+def excel(*args, code=0):
+    done = subprocess.run([EXE, *map(str, args)], capture_output=True, timeout=60)
+    assert done.returncode == code, (done.returncode, done.stderr)
+    return done.stdout.decode()
+
+
+def script(tmp_path, keys, name="s.asht"):
+    path = tmp_path / name
+    (tmp_path / "keys").write_bytes(keys.encode())
+    excel("--script", tmp_path / "keys", path)
+    return path
+
+
+def table(path, area=None):
+    out = excel("query", path, *([area] if area else []))
+    return list(csv.reader(io.StringIO(out)))
+
+
+def test_t4_6_headless_eval_and_csv(tmp_path):
+    source = tmp_path / "big.csv"
+    rows = [f"{i},{i * 2},=A{i}+B{i}" for i in range(1, 100_001)]
+    source.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    native = tmp_path / "big.asht"
+    start = time.perf_counter()
+    excel("convert", source, native)
+    assert native.read_bytes()[:8] == b"SFSHT1\0\0"
+    before = native.read_bytes()
+    assert excel("eval", native, "--set", "B2=500", "--get", "C2", "--get", "C10").split() == ["502", "30"]
+    assert excel("eval", native, "--set", "B10=500", "--get", "C10") == "510\n"
+    assert native.read_bytes() == before                 # eval does not save
+    assert time.perf_counter() - start < 30
+
+
+def test_csv_quoting_and_round_trip(tmp_path):
+    source = tmp_path / "in.csv"
+    rows = [["tên", "ghi chú", "số"], ["a,b", 'he said "x"', "1.5"], ["", "hai\ndòng", "007"], [], ["cuối"]]
+    with open(source, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows(rows)                    # BOM and CRLF
+    excel("convert", source, tmp_path / "a.asht")
+    excel("convert", tmp_path / "a.asht", tmp_path / "out.csv")
+    with open(tmp_path / "out.csv", encoding="utf-8", newline="") as f:
+        got = list(csv.reader(f))
+    want = [r for r in rows]
+    want[2] = ["", "hai\ndòng", "7"]
+    assert got == want
+    assert table(tmp_path / "a.asht", "B2:C3") == [['he said "x"', "1.5"], ["hai\ndòng", "7"]]
+    excel("convert", source, tmp_path / "t.tsv")
+    assert (tmp_path / "t.tsv").read_bytes().startswith("tên\tghi chú\tsố\n".encode())
+
+
+def test_native_file_keeps_types_and_formulas(tmp_path):
+    keys = "007" + ENTER + "'007" + ENTER + "=A1&A2" + ENTER + "'=1+1" + ENTER + "true" + ENTER + "0.1" + ENTER
+    path = script(tmp_path, keys)
+    assert [r[0] for r in table(path)] == ["7", "007", "7007", "=1+1", "TRUE", "0.1"]
+    again = script(tmp_path, "")                         # load and save again
+    assert again.read_bytes() == path.read_bytes()
+    assert excel("eval", path, "--set", "A1=8", "--get", "A3") == "8007\n"
+
+
+def test_command_line_errors(tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("1\n")
+    excel("eval", tmp_path / "none.asht", "--get", "A1", code=1)
+    excel("eval", path, "--get", "11", code=1)
+    excel("eval", path, "--set", "A1", code=1)
+    excel("eval", path, "--bogus", code=1)
+    excel("query", path, "B2:A1", code=1)
+    excel("convert", path, code=1)
+    (tmp_path / "bad.asht").write_bytes(b"SFSHT1\0\0" + b"\xff" * 20)
+    excel("query", tmp_path / "bad.asht", code=1)
+    (tmp_path / "bad.csv").write_bytes(b"\xff\xfe\n")
+    excel("query", tmp_path / "bad.csv", code=1)
+    assert excel("eval", path, "--set", "B1==A1*3", "--get", "b1") == "3\n"
+
+
+def test_many_arguments(tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("1,2,3\n")
+    args = []
+    for i in range(5):
+        args += ["--set", f"A{i + 2}={i}", "--get", f"A{i + 2}"]
+    assert excel("eval", path, *args).split() == ["0", "1", "2", "3", "4"]
+
+
+def test_typing_moving_and_editing(tmp_path):
+    keys = "12" + TAB + "30" + TAB + "=A1+B1" + ENTER
+    keys += HOME + "abc" + BACK + "d" + ESC                 # Escape discards
+    keys += "x" + LEFT + "y" + ENTER                        # caret inside the cell
+    keys += UP + ctrl("u") + "z" + ENTER                    # edit keeps the content
+    path = script(tmp_path, keys)
+    assert table(path) == [["12", "30", "42"], ["yxz"]]
+
+
+def test_delete_undo_redo(tmp_path):
+    base = "1" + TAB + "2" + ENTER + HOME + UP
+    assert table(script(tmp_path, base + shift(RIGHT) + DEL)) == []
+    assert table(script(tmp_path, ctrl("a") + DEL + ctrl("z"), "t.asht")) == []
+    (tmp_path / "s.asht").unlink()
+    assert table(script(tmp_path, base + shift(RIGHT) + DEL + ctrl("z"))) == [["1", "2"]]
+    (tmp_path / "s.asht").unlink()
+    keys = "5" + ENTER + "6" + ENTER + ctrl("z") + ctrl("z") + ctrl("y")
+    assert table(script(tmp_path, keys)) == [["5"]]
+    (tmp_path / "s.asht").unlink()
+    keys = "5" + ENTER + ctrl("z") + "7" + ENTER + ctrl("y")   # a new edit drops redo
+    assert table(script(tmp_path, keys)) == [["7"]]
+
+
+def test_copy_paste_shifts_references(tmp_path):
+    keys = "1" + TAB + "2" + TAB + "=A1+B1" + ENTER + HOME + "10" + TAB + "20" + ENTER
+    keys += UP + UP + RIGHT + ctrl("c") + DOWN + ctrl("v")
+    path = script(tmp_path, keys)
+    assert table(path) == [["1", "2", "3"], ["10", "20", "30"]]
+
+
+def test_cut_keeps_the_formula_text(tmp_path):
+    keys = "4" + TAB + "=A1*2" + ENTER + HOME + UP + RIGHT + ctrl("x") + DOWN + DOWN + ctrl("v")
+    path = script(tmp_path, keys)
+    assert table(path) == [["4"], [], ["", "8"]]
+
+
+def test_fill_down(tmp_path):
+    keys = "1" + ENTER + "2" + ENTER + "3" + ENTER + HOME + UP + UP + UP
+    keys += RIGHT + "=A1*10" + ENTER + UP + shift(DOWN) + shift(DOWN) + ctrl("d")
+    assert table(script(tmp_path, keys)) == [["1", "10"], ["2", "20"], ["3", "30"]]
+
+
+def test_sum_button(ui, tmp_path):  # noqa: F811
+    ui.of_ui_set_profile(2)
+    ui.of_ui_set_tab(0)
+    x, y = buttons(ui)[50]                              # CMD_SUM
+    ui.of_ui_set_profile(0)
+    click = "\x1d" + chr((x + 4) // 8) + chr((y + 4) // 8) + "\x16"
+    keys = "1" + ENTER + "2" + ENTER + HOME + UP + UP + shift(DOWN) + click
+    path = script(tmp_path, keys)
+    assert table(path) == [["1"], ["2"], ["3"]]
+    assert excel("eval", path, "--set", "A1=10", "--get", "A3") == "12\n"
+
+
+def test_save_as_through_the_dialog(tmp_path):
+    (tmp_path / "keys").write_bytes(("5" + ENTER + "\x12" + "tên khác" + ENTER).encode())
+    done = subprocess.run([EXE, "--script", str(tmp_path / "keys")], cwd=tmp_path, capture_output=True)
+    assert done.returncode == 0
+    assert table(tmp_path / "tên khác.asht") == [["5"]]
+
+
+def test_render_draws_the_grid(tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("Tên,Giá\nbút,5\ntổng,=SUM(B2:B2)\n", encoding="utf-8")
+    excel("render", path, tmp_path / "a.bmp")
+    data = (tmp_path / "a.bmp").read_bytes()
+    assert data[:2] == b"BM"
+    width, height = struct.unpack_from("<ii", data, 18)
+    assert (width, abs(height)) == (960, 640)
+    assert len(set(data[54 + i:54 + i + 4] for i in range(0, len(data) - 54, 4))) > 8

@@ -1,0 +1,3089 @@
+; semfice excel - first slice of the spreadsheet.
+;   excel [file]                       edit (.asht, .csv, .tsv)
+;   excel eval FILE [--set A1=VALUE]... [--get A1]...
+;                                      apply, recalculate, print (no save)
+;   excel query FILE [A1:C10]          shown values as CSV
+;   excel convert IN OUT               by the extension of OUT
+;   excel render FILE OUT.bmp          picture of the window
+;   excel --script KEYS FILE           apply a key script, save
+; Keys: typing replaces a cell, Ctrl+U or double click edits it, Enter/Tab
+; commit and move, arrows (with Shift to select), Delete clears, Ctrl+C/X/V,
+; Ctrl+D fill down, Ctrl+A select all, Ctrl+Z/Y, Ctrl+N/O/S/Shift+S.
+; Script bytes are those of slides.
+%include "inc/abi.inc"
+%include "inc/gfx.inc"
+%include "inc/ui.inc"
+%include "inc/sheet.inc"
+extern heap_alloc
+extern heap_free
+extern heap_realloc
+extern utf8_next
+extern utf8_encode
+extern fmt_dec
+extern number_format
+extern ime_compose
+extern grapheme_set_table
+extern grapheme_next
+extern grapheme_prev
+extern asset_map
+extern text_set_font
+extern text_measure
+extern cmd_new
+extern cmd_reset
+extern cmd_rect
+extern cmd_text
+extern cmd_font_size
+extern cmd_clip_push
+extern cmd_clip_pop
+extern gfx_execute
+extern gfx_bmp_encode
+extern pal_read_file
+extern pal_write_file
+extern pal_print
+extern pal_eprint
+extern pal_arg
+extern pal_ticks
+extern sheet_new
+extern sheet_free
+extern sheet_set
+extern sheet_typed
+extern sheet_display
+extern sheet_copy
+extern sheet_recalc
+extern sheet_range_total
+extern sheet_serialize
+extern sheet_deserialize
+extern csv_import
+extern csv_export
+extern used_bounds
+extern cell_get
+extern put_column
+extern win_open
+extern win_surface
+extern win_present
+extern win_wait_event
+extern win_set_title
+extern win_set_timer
+extern win_close
+extern clip_set
+extern clip_get
+extern ui_ribbon
+extern ui_set_tab
+extern ui_set_profile
+extern ui_set_theme
+extern ui_theme
+extern dlg_open
+extern dlg_native
+extern dlg_active
+extern dlg_path
+extern dlg_char
+extern dlg_key
+extern dlg_click
+extern dlg_wheel
+extern dlg_draw
+extern dlg_set_view
+extern dlg_set_extension
+extern g_tokens
+
+%define BAR_H     28              ; formula bar
+%define HEAD_H    22              ; column letters
+%define GRID_Y    (RIBBON_H + BAR_H + HEAD_H)
+%define HEAD_W    64              ; row numbers
+%define COL_W     96
+%define ROW_H     22
+%define STATUS_H  24
+%define FONT      14
+%define TEXT_MAX  8192
+%define MAX_ROW   0xFFFFFFFE
+%define MAX_KEYS  32
+%define CLIP_CELLS 100000         ; most cells moved by one clipboard action
+
+; undo record: row, column, old text, old length, new text, new length
+%define U_ROW     0
+%define U_COL     4
+%define U_OLD     8
+%define U_OLDLEN  16
+%define U_NEW     24
+%define U_NEWLEN  32
+%define U_SIZE    40
+%define ACTIONS   1000
+
+%define ACT_NONE   0
+%define ACT_NEW    1
+%define ACT_OPEN   2
+%define ACT_CLOSE  3
+
+section .rodata
+app_suffix:  db " - semfice excel", 0
+s_untitled:  db "Untitled", 0
+s_saved:     db "Saved", 0
+s_savedcsv:  db "Saved as CSV: only the shown values are kept", 0
+s_failed:    db "Could not save the file", 0
+s_cannot:    db "Cannot open that file (damaged, or not UTF-8)", 0
+s_toomuch:   db "Too many cells for one operation", 0
+s_sum:       db "Sum: ", 0
+s_count:     db "   Count: ", 0
+s_empty:     db 0
+s_sumopen:   db "=SUM(", 0
+ext_asht:    db ".asht", 0
+font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
+graph_path:  db "assets/unicode/grapheme.bin", 0
+c_eval:      db "eval", 0
+c_query:     db "query", 0
+c_convert:   db "convert", 0
+c_render:    db "render", 0
+c_script:    db "--script", 0
+c_set:       db "--set", 0
+c_get:       db "--get", 0
+e_open:      db "excel: cannot read that file", 10, 0
+e_write:     db "excel: cannot write the file", 10, 0
+e_ref:       db "excel: not a cell reference", 10, 0
+e_usage:     db "usage: excel eval FILE [--set A1=V]... [--get A1]... | query FILE [A1:C3] | convert IN OUT", 10, 0
+newline:     db 10, 0
+
+section .bss
+alignb 16
+sheet:       resq 1
+cur_row:     resd 1
+cur_col:     resd 1
+anc_row:     resd 1               ; other corner of the selection
+anc_col:     resd 1
+top_row:     resd 1
+left_col:    resd 1
+editing:     resd 1
+dirty:       resd 1
+quitting:    resd 1
+pending:     resd 1
+view_w:      resd 1
+view_h:      resd 1
+offscreen:   resd 1
+caret_off:   resd 1
+dragging:    resd 1
+ime:         resd 1
+nkeys:       resd 1
+copied:      resd 1               ; a copy (not a cut) is on the clipboard
+copy_range:  resd 4
+canvas:      resb 24
+alignb 8
+cmds:        resq 1
+filename:    resq 1
+message:     resq 1
+edit_len:    resq 1
+caret:       resq 1
+syl_start:   resq 1
+syl_len:     resq 1
+click_time:  resq 1
+click_cell:  resq 1
+copy_text:   resq 1
+copy_len:    resq 1
+changes:     resq 1               ; undo records
+change_cap:  resq 1
+change_len:  resq 1               ; records in use (done and undone)
+action_at:   resq ACTIONS + 1     ; first record of each action
+action_n:    resq 1               ; actions done
+action_top:  resq 1               ; actions that can be redone up to
+keys:        resb MAX_KEYS
+composed:    resb MAX_KEYS * 4 + 8
+number:      resb 128
+name_buf:    resb 4200
+title_now:   resb 512
+title_new:   resb 512
+edit_buf:    resb TEXT_MAX + 64
+cell_buf:    resb TEXT_MAX + 64
+out_buf:     resb TEXT_MAX + 64
+
+section .text
+
+; ------------------------------------------------------------------ strings
+LEAF cstr_len
+  xor eax, eax
+.loop:
+  cmp byte [rdi + rax], 0
+  je .done
+  inc rax
+  jmp .loop
+.done:
+  ret
+
+LEAF str_eq
+.loop:
+  mov al, [rdi]
+  cmp al, [rsi]
+  jne .no
+  inc rdi
+  inc rsi
+  test al, al
+  jnz .loop
+  mov eax, 1
+  ret
+.no:
+  xor eax, eax
+  ret
+
+LEAF str_append                   ; rdi=cursor, rsi=cstr -> rax
+.loop:
+  mov al, [rsi]
+  test al, al
+  jz .done
+  mov [rdi], al
+  inc rdi
+  inc rsi
+  jmp .loop
+.done:
+  mov rax, rdi
+  ret
+
+PROC print_str                    ; rdi=cstr to stdout
+  mov rbx, rdi
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_print
+  EPILOG
+ENDPROC print_str
+
+PROC fail_with                    ; rdi=cstr to stderr -> eax=1
+  mov rbx, rdi
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_eprint
+  mov eax, 1
+  EPILOG
+ENDPROC fail_with
+
+; parse_ref(rdi=text) -> rax=end of "A1" or 0; edx=row, ecx=column
+LEAF parse_ref
+  xor r8d, r8d                    ; column, 1-based
+  xor r9d, r9d                    ; row
+  xor r10d, r10d
+.letter:
+  movzx eax, byte [rdi]
+  cmp eax, '$'
+  jne .l2
+  inc rdi
+  jmp .letter
+.l2:
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  ja .digits
+  imul r8, r8, 26
+  lea r8, [r8 + rax + 1]
+  inc rdi
+  inc r10d
+  cmp r10d, 6
+  ja .bad
+  jmp .letter
+.digits:
+  test r10d, r10d
+  jz .bad
+  xor r10d, r10d
+.digit:
+  movzx eax, byte [rdi]
+  cmp eax, '$'
+  jne .d2
+  inc rdi
+  jmp .digit
+.d2:
+  sub eax, '0'
+  cmp eax, 9
+  ja .end
+  imul r9, r9, 10
+  add r9, rax
+  inc rdi
+  inc r10d
+  cmp r10d, 10
+  ja .bad
+  jmp .digit
+.end:
+  test r9, r9
+  jz .bad
+  mov eax, MAX_ROW
+  cmp r9, rax
+  ja .bad
+  lea edx, [r9 - 1]
+  lea ecx, [r8 - 1]
+  mov rax, rdi
+  ret
+.bad:
+  xor eax, eax
+  ret
+
+; ref_name(rdi=out, esi=row, edx=column) -> rax=end
+PROC ref_name
+  mov r12d, esi
+  mov esi, edx
+  call put_column
+  mov rdi, rax
+  mov eax, r12d
+  inc rax
+  mov rsi, rax
+  call fmt_dec
+  EPILOG
+ENDPROC ref_name
+
+; ---------------------------------------------------------------- selection
+; selection() -> fills copy of {row0, col0, row1, col1} at rdi
+LEAF selection
+  mov eax, [cur_row]
+  mov ecx, [anc_row]
+  mov edx, eax
+  cmp eax, ecx
+  cmova eax, ecx
+  cmovb edx, ecx
+  mov [rdi], eax
+  mov [rdi + 8], edx
+  mov eax, [cur_col]
+  mov ecx, [anc_col]
+  mov edx, eax
+  cmp eax, ecx
+  cmova eax, ecx
+  cmovb edx, ecx
+  mov [rdi + 4], eax
+  mov [rdi + 12], edx
+  ret
+
+; cells_in(rdi=range) -> rax, capped well above CLIP_CELLS
+LEAF cells_in
+  mov eax, [rdi + 8]
+  sub eax, [rdi]
+  inc rax
+  mov ecx, [rdi + 12]
+  sub ecx, [rdi + 4]
+  inc rcx
+  mul rcx
+  test rdx, rdx
+  jz .done
+  mov rax, -1
+.done:
+  ret
+
+; visible(): grid size in whole cells
+LEAF grid_rows
+  mov eax, [view_h]
+  sub eax, GRID_Y + STATUS_H
+  jns .ok
+  xor eax, eax
+.ok:
+  xor edx, edx
+  mov ecx, ROW_H
+  div ecx
+  test eax, eax
+  jnz .done
+  inc eax
+.done:
+  ret
+
+LEAF grid_cols
+  mov eax, [view_w]
+  sub eax, HEAD_W
+  jns .ok
+  xor eax, eax
+.ok:
+  xor edx, edx
+  mov ecx, COL_W
+  div ecx
+  test eax, eax
+  jnz .done
+  inc eax
+.done:
+  ret
+
+; show_cursor(): scroll so the current cell is visible
+PROC show_cursor
+  mov eax, [cur_row]
+  cmp eax, [top_row]
+  jae .down
+  mov [top_row], eax
+.down:
+  call grid_rows
+  mov ecx, [cur_row]
+  sub ecx, eax
+  jb .across                      ; near the top of the sheet
+  inc ecx
+  cmp ecx, [top_row]
+  jbe .across
+  mov [top_row], ecx
+.across:
+  mov eax, [cur_col]
+  cmp eax, [left_col]
+  jae .right
+  mov [left_col], eax
+.right:
+  call grid_cols
+  mov ecx, [cur_col]
+  sub ecx, eax
+  jb .done
+  inc ecx
+  cmp ecx, [left_col]
+  jbe .done
+  mov [left_col], ecx
+.done:
+  EPILOG
+ENDPROC show_cursor
+
+; move_to(edi=row, esi=column, edx=extend the selection)
+PROC move_to
+  mov [cur_row], edi
+  mov [cur_col], esi
+  test edx, edx
+  jnz .done
+  mov [anc_row], edi
+  mov [anc_col], esi
+.done:
+  call show_cursor
+  EPILOG
+ENDPROC move_to
+
+; step_by(edi=rows, esi=columns, edx=extend): clamped to the sheet
+PROC step_by
+  movsxd rax, edi
+  mov ecx, [cur_row]
+  add rax, rcx
+  xor ecx, ecx
+  test rax, rax
+  cmovs rax, rcx
+  mov ecx, MAX_ROW
+  cmp rax, rcx
+  cmova rax, rcx
+  mov edi, eax
+  movsxd rax, esi
+  mov ecx, [cur_col]
+  add rax, rcx
+  xor ecx, ecx
+  test rax, rax
+  cmovs rax, rcx
+  mov ecx, MAX_ROW
+  cmp rax, rcx
+  cmova rax, rcx
+  mov esi, eax
+  call move_to
+  EPILOG
+ENDPROC step_by
+
+; ------------------------------------------------------------------- history
+; typed(edi=row, esi=column, rdx=out) -> rax=length of what would recreate it
+PROC typed
+  mov rcx, rdx
+  mov edx, esi
+  mov esi, edi
+  mov rdi, [sheet]
+  mov r8d, TEXT_MAX
+  call sheet_typed
+  EPILOG
+ENDPROC typed
+
+; keep(rdi=bytes, rsi=length) -> rax=heap copy
+PROC keep
+  mov r12, rdi
+  mov r13, rsi
+  lea rdi, [rsi + 1]
+  call heap_alloc
+  test rax, rax
+  jz .oom
+  mov rbx, rax
+  mov rdi, rax
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+  mov rax, rbx
+  EPILOG
+.oom:
+  ud2
+ENDPROC keep
+
+; forget_from(rdi=record): free records from there to the end
+PROC forget_from
+  mov rbx, rdi
+.next:
+  cmp rbx, [change_len]
+  jae .done
+  imul r12, rbx, U_SIZE
+  add r12, [changes]
+  mov rdi, [r12 + U_OLD]
+  call heap_free
+  mov rdi, [r12 + U_NEW]
+  call heap_free
+  inc rbx
+  jmp .next
+.done:
+  EPILOG
+ENDPROC forget_from
+
+; begin_action(): everything changed until the next one is a single step
+PROC begin_action
+  mov rax, [action_n]
+  lea rcx, [action_at]
+  mov rdi, [change_len]
+  cmp rax, [action_top]
+  jae .no_redo
+  mov rdi, [rcx + rax * 8]        ; drop what could be redone
+.no_redo:
+  mov rbx, rdi
+  call forget_from
+  mov [change_len], rbx
+  mov rax, [action_n]
+  cmp rax, ACTIONS
+  jb .room
+  lea rdi, [action_at]            ; forget the oldest action's index
+  lea rsi, [action_at + 8]
+  mov ecx, ACTIONS
+  rep movsq
+  dec rax
+  mov [action_n], rax
+.room:
+  lea rcx, [action_at]
+  mov [rcx + rax * 8], rbx
+  mov [rcx + rax * 8 + 8], rbx
+  inc rax
+  mov [action_n], rax
+  mov [action_top], rax
+  EPILOG
+ENDPROC begin_action
+
+; record(edi=row, esi=column) -> rax=new record with the current content as old
+PROC record
+  mov r12d, edi
+  mov r13d, esi
+  mov rax, [change_len]
+  cmp rax, [change_cap]
+  jb .room
+  lea r14, [rax * 2 + 64]
+  mov rdi, [changes]
+  imul rsi, r14, U_SIZE
+  call heap_realloc
+  test rax, rax
+  jz .oom
+  mov [changes], rax
+  mov [change_cap], r14
+.room:
+  imul rbx, [change_len], U_SIZE
+  add rbx, [changes]
+  mov [rbx + U_ROW], r12d
+  mov [rbx + U_COL], r13d
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [cell_buf]
+  call typed
+  mov r14, rax
+  lea rdi, [cell_buf]
+  mov rsi, rax
+  call keep
+  mov [rbx + U_OLD], rax
+  mov [rbx + U_OLDLEN], r14
+  xor eax, eax
+  mov [rbx + U_NEW], rax
+  mov [rbx + U_NEWLEN], rax
+  inc qword [change_len]
+  mov rax, [action_n]
+  lea rcx, [action_at]
+  mov rdx, [change_len]
+  mov [rcx + rax * 8], rdx        ; end of the current action
+  mov rax, rbx
+  EPILOG
+.oom:
+  ud2
+ENDPROC record
+
+; recorded(rdi=record): note what the cell holds now
+PROC recorded
+  mov rbx, rdi
+  mov edi, [rbx + U_ROW]
+  mov esi, [rbx + U_COL]
+  lea rdx, [cell_buf]
+  call typed
+  mov r12, rax
+  lea rdi, [cell_buf]
+  mov rsi, rax
+  call keep
+  mov [rbx + U_NEW], rax
+  mov [rbx + U_NEWLEN], r12
+  mov dword [dirty], 1
+  EPILOG
+ENDPROC recorded
+
+; set_cell(edi=row, esi=column, rdx=text, rcx=length) inside an action
+PROC set_cell
+  mov r12d, edi
+  mov r13d, esi
+  mov r14, rdx
+  mov r15, rcx
+  call record
+  mov rbx, rax
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  mov rcx, r14
+  mov r8, r15
+  call sheet_set
+  mov rdi, rbx
+  call recorded
+  EPILOG
+ENDPROC set_cell
+
+; replay(rdi=record, esi=1 new / 0 old)
+PROC replay
+  mov rbx, rdi
+  mov r12d, esi
+  mov rcx, [rbx + U_OLD]
+  mov r8, [rbx + U_OLDLEN]
+  test r12d, r12d
+  jz .set
+  mov rcx, [rbx + U_NEW]
+  mov r8, [rbx + U_NEWLEN]
+.set:
+  mov rdi, [sheet]
+  mov esi, [rbx + U_ROW]
+  mov edx, [rbx + U_COL]
+  call sheet_set
+  mov edi, [rbx + U_ROW]
+  mov esi, [rbx + U_COL]
+  xor edx, edx
+  call move_to
+  mov dword [dirty], 1
+  EPILOG
+ENDPROC replay
+
+PROC undo
+  cmp qword [action_n], 0
+  je .done
+  mov rax, [action_n]
+  lea rcx, [action_at]
+  mov r12, [rcx + rax * 8]        ; end
+  mov r13, [rcx + rax * 8 - 8]    ; start
+  dec qword [action_n]
+.back:
+  cmp r12, r13
+  jbe .done
+  dec r12
+  imul rdi, r12, U_SIZE
+  add rdi, [changes]
+  xor esi, esi
+  call replay
+  jmp .back
+.done:
+  EPILOG
+ENDPROC undo
+
+PROC redo
+  mov rax, [action_n]
+  cmp rax, [action_top]
+  jae .done
+  lea rcx, [action_at]
+  mov r12, [rcx + rax * 8]        ; start
+  mov r13, [rcx + rax * 8 + 8]    ; end
+  inc qword [action_n]
+.next:
+  cmp r12, r13
+  jae .done
+  imul rdi, r12, U_SIZE
+  add rdi, [changes]
+  mov esi, 1
+  call replay
+  inc r12
+  jmp .next
+.done:
+  EPILOG
+ENDPROC redo
+
+PROC history_clear
+  xor edi, edi
+  call forget_from
+  xor eax, eax
+  mov [change_len], rax
+  mov [action_n], rax
+  mov [action_top], rax
+  mov [action_at], rax
+  EPILOG
+ENDPROC history_clear
+
+; ------------------------------------------------------------------- editing
+; start_edit(edi=1 keep the content, 0 start empty)
+PROC start_edit
+  mov ebx, edi
+  mov qword [edit_len], 0
+  test ebx, ebx
+  jz .ready
+  mov edi, [cur_row]
+  mov esi, [cur_col]
+  lea rdx, [edit_buf]
+  call typed
+  mov [edit_len], rax
+.ready:
+  mov rax, [edit_len]
+  mov [caret], rax
+  mov dword [editing], 1
+  mov dword [nkeys], 0
+  mov eax, [cur_row]
+  mov [anc_row], eax
+  mov eax, [cur_col]
+  mov [anc_col], eax
+  EPILOG
+ENDPROC start_edit
+
+PROC commit
+  cmp dword [editing], 0
+  je .done
+  mov dword [editing], 0
+  mov dword [nkeys], 0
+  mov edi, [cur_row]
+  mov esi, [cur_col]
+  lea rdx, [cell_buf]
+  call typed
+  cmp rax, [edit_len]
+  jne .changed
+  lea rsi, [cell_buf]
+  lea rdi, [edit_buf]
+  mov rcx, rax
+  test rcx, rcx
+  jz .done
+  repe cmpsb
+  je .done                        ; nothing changed: no undo step
+.changed:
+  call begin_action
+  mov edi, [cur_row]
+  mov esi, [cur_col]
+  lea rdx, [edit_buf]
+  mov rcx, [edit_len]
+  call set_cell
+.done:
+  EPILOG
+ENDPROC commit
+
+; edit_replace(rdi=at, rsi=remove, rdx=bytes, rcx=insert) in the edit buffer
+PROC edit_replace
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  mov r15, rcx
+  mov rax, [edit_len]
+  sub rax, r13
+  add rax, r15
+  cmp rax, TEXT_MAX - 8
+  ja .done
+  mov rbx, [edit_len]
+  sub rbx, r12
+  sub rbx, r13                    ; bytes after the removed part
+  lea rsi, [edit_buf]
+  add rsi, r12
+  add rsi, r13
+  lea rdi, [edit_buf]
+  add rdi, r12
+  add rdi, r15
+  mov rcx, rbx
+  cmp rdi, rsi
+  jbe .forward
+  lea rsi, [rsi + rcx - 1]
+  lea rdi, [rdi + rcx - 1]
+  std
+  rep movsb
+  cld
+  jmp .insert
+.forward:
+  rep movsb
+.insert:
+  lea rdi, [edit_buf]
+  add rdi, r12
+  mov rsi, r14
+  mov rcx, r15
+  rep movsb
+  mov rax, [edit_len]
+  sub rax, r13
+  add rax, r15
+  mov [edit_len], rax
+  lea rax, [r12 + r15]
+  mov [caret], rax
+.done:
+  EPILOG
+ENDPROC edit_replace
+
+; clear_selection(): Delete
+PROC clear_selection, 32
+  lea rdi, [LOC]
+  call selection
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, CLIP_CELLS
+  ja .too_big
+  call begin_action
+  mov r12d, [LOC]
+.row:
+  mov r13d, [LOC + 4]
+.column:
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [cell_buf]
+  call typed
+  test rax, rax
+  jz .next
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [s_empty]
+  xor ecx, ecx
+  call set_cell
+.next:
+  inc r13d
+  cmp r13d, [LOC + 12]
+  jbe .column
+  inc r12d
+  cmp r12d, [LOC + 8]
+  jbe .row
+  EPILOG
+.too_big:
+  lea rax, [s_toomuch]
+  mov [message], rax
+  EPILOG
+ENDPROC clear_selection
+
+; type_char(edi=code point)
+PROC type_char, 16
+  mov r12d, edi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  mov edi, r12d
+  call dlg_char
+  EPILOG
+.no_dialog:
+  mov qword [message], 0
+  cmp r12d, 9
+  jne .not_tab
+  call commit
+  xor edi, edi
+  mov esi, 1
+  xor edx, edx
+  call step_by
+  EPILOG
+.not_tab:
+  cmp dword [editing], 0
+  jne .editing
+  xor edi, edi                    ; typing replaces the cell
+  call start_edit
+.editing:
+  cmp dword [ime], 0
+  je .plain
+  mov eax, r12d
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  ja .digit
+  cmp r12d, 0x80
+  jb .compose
+.digit:
+  cmp dword [ime], 2
+  jne .plain
+  cmp dword [nkeys], 0
+  je .plain
+  mov eax, r12d
+  sub eax, '0'
+  cmp eax, 9
+  ja .plain
+.compose:
+  cmp byte [edit_buf], '='        ; formulas are typed as they are
+  jne .syllable
+  cmp qword [edit_len], 0
+  jne .plain
+.syllable:
+  cmp dword [nkeys], MAX_KEYS
+  jae .plain
+  cmp dword [nkeys], 0
+  jne .extend
+  mov rax, [caret]
+  mov [syl_start], rax
+  mov qword [syl_len], 0
+.extend:
+  mov eax, [nkeys]
+  lea rcx, [keys]
+  mov [rcx + rax], r12b
+  inc dword [nkeys]
+  lea rdi, [keys]
+  mov esi, [nkeys]
+  mov edx, [ime]
+  lea rcx, [composed]
+  call ime_compose
+  mov rbx, rax
+  mov rdi, [syl_start]
+  mov rsi, [syl_len]
+  lea rdx, [composed]
+  mov rcx, rbx
+  call edit_replace
+  mov [syl_len], rbx
+  EPILOG
+.plain:
+  mov dword [nkeys], 0
+  mov edi, r12d
+  lea rsi, [LOC]
+  call utf8_encode
+  test eax, eax
+  jz .done
+  mov rdi, [caret]
+  xor esi, esi
+  lea rdx, [LOC]
+  mov ecx, eax
+  call edit_replace
+.done:
+  EPILOG
+ENDPROC type_char
+
+; ----------------------------------------------------------------- clipboard
+; copy_selection(edi=1 cut): shown values (copy) or typed text (cut), TSV
+PROC copy_selection, 64
+  mov [LOC + 32], edi
+  lea rdi, [LOC]
+  call selection
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, CLIP_CELLS
+  ja .too_big
+  mov rdi, [copy_text]
+  call heap_free
+  mov qword [copy_text], 0
+  mov qword [copy_len], 0
+  mov qword [LOC + 40], 0         ; capacity
+  mov rdi, [sheet]
+  call sheet_recalc
+  mov r12d, [LOC]
+.row:
+  mov r13d, [LOC + 4]
+.column:
+  cmp dword [LOC + 32], 0
+  jne .typed
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [cell_buf]
+  mov r8d, TEXT_MAX
+  call sheet_display
+  jmp .got
+.typed:
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [cell_buf]
+  call typed
+.got:
+  mov r14, rax                    ; length
+  mov rax, [copy_len]
+  lea rax, [rax + r14 + 2]
+  cmp rax, [LOC + 40]
+  jbe .fits
+  lea r15, [rax * 2 + 1024]
+  mov rdi, [copy_text]
+  mov rsi, r15
+  call heap_realloc
+  test rax, rax
+  jz .too_big
+  mov [copy_text], rax
+  mov [LOC + 40], r15
+.fits:
+  mov rdi, [copy_text]
+  add rdi, [copy_len]
+  lea rsi, [cell_buf]
+  mov rcx, r14
+  rep movsb
+  add [copy_len], r14
+  cmp r13d, [LOC + 12]
+  jae .row_end
+  mov byte [rdi], 9
+  inc qword [copy_len]
+  inc r13d
+  jmp .column
+.row_end:
+  cmp r12d, [LOC + 8]
+  jae .store
+  mov byte [rdi], 10
+  inc qword [copy_len]
+  inc r12d
+  jmp .row
+.store:
+  cmp dword [offscreen], 0
+  jne .remember
+  mov rdi, [copy_text]
+  mov rsi, [copy_len]
+  call clip_set
+.remember:
+  mov dword [copied], 0
+  cmp dword [LOC + 32], 0
+  jne .cut
+  mov dword [copied], 1           ; paste moves the references along
+  movups xmm0, [LOC]
+  movups [copy_range], xmm0
+  EPILOG
+.cut:
+  call clear_selection
+  EPILOG
+.too_big:
+  lea rax, [s_toomuch]
+  mov [message], rax
+  EPILOG
+ENDPROC copy_selection
+
+; paste_cells(): relative copy of what we copied
+PROC paste_cells, 64
+  lea rdi, [LOC]
+  call selection                  ; target
+  mov eax, [copy_range + 8]
+  sub eax, [copy_range]
+  mov [LOC + 32], eax             ; source height - 1
+  mov eax, [copy_range + 12]
+  sub eax, [copy_range + 4]
+  mov [LOC + 36], eax             ; source width - 1
+  ; a single copied cell fills the whole selection
+  mov eax, [LOC + 32]
+  or eax, [LOC + 36]
+  jz .sized
+  mov eax, [LOC]
+  add eax, [LOC + 32]
+  mov [LOC + 8], eax
+  mov eax, [LOC + 4]
+  add eax, [LOC + 36]
+  mov [LOC + 12], eax
+.sized:
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, CLIP_CELLS
+  ja .too_big
+  call begin_action
+  mov r12d, [LOC]
+.row:
+  mov r13d, [LOC + 4]
+.column:
+  mov edi, r12d
+  mov esi, r13d
+  call record
+  mov rbx, rax
+  ; the source cell for this position
+  mov eax, r12d
+  sub eax, [LOC]
+  xor edx, edx
+  mov ecx, [LOC + 32]
+  inc ecx
+  div ecx
+  add edx, [copy_range]
+  mov r14d, edx
+  mov eax, r13d
+  sub eax, [LOC + 4]
+  xor edx, edx
+  mov ecx, [LOC + 36]
+  inc ecx
+  div ecx
+  add edx, [copy_range + 4]
+  mov rdi, [sheet]
+  mov esi, r14d
+  mov ecx, r12d
+  mov r8d, r13d
+  call sheet_copy
+  mov rdi, rbx
+  call recorded
+  inc r13d
+  cmp r13d, [LOC + 12]
+  jbe .column
+  inc r12d
+  cmp r12d, [LOC + 8]
+  jbe .row
+  mov eax, [LOC + 8]              ; show what was filled
+  mov [anc_row], eax
+  mov eax, [LOC + 12]
+  mov [anc_col], eax
+  EPILOG
+.too_big:
+  lea rax, [s_toomuch]
+  mov [message], rax
+  EPILOG
+ENDPROC paste_cells
+
+; paste_text(rdi=tab separated text, rsi=length): verbatim, from the cursor
+PROC paste_text, 48
+  mov r12, rdi
+  lea r13, [rdi + rsi]
+  call begin_action
+  mov eax, [cur_row]
+  mov [LOC], eax                  ; row
+  mov eax, [cur_col]
+  mov [LOC + 4], eax              ; column
+  mov dword [LOC + 8], 0          ; cells done
+.cell:
+  cmp r12, r13
+  jae .done
+  mov r14, r12
+.find:
+  cmp r14, r13
+  jae .found
+  cmp byte [r14], 9
+  je .found
+  cmp byte [r14], 10
+  je .found
+  inc r14
+  jmp .find
+.found:
+  mov r15, r14
+  sub r15, r12
+  test r15, r15
+  jz .set
+  cmp byte [r14 - 1], 13          ; CRLF from Windows
+  jne .set
+  dec r15
+.set:
+  cmp r15, TEXT_MAX
+  ja .done
+  inc dword [LOC + 8]
+  cmp dword [LOC + 8], CLIP_CELLS
+  ja .done
+  mov edi, [LOC]
+  mov esi, [LOC + 4]
+  mov rdx, r12
+  mov rcx, r15
+  call set_cell
+  cmp r14, r13
+  jae .done
+  lea r12, [r14 + 1]
+  cmp byte [r14], 9
+  jne .next_row
+  inc dword [LOC + 4]
+  jmp .cell
+.next_row:
+  inc dword [LOC]
+  mov eax, [cur_col]
+  mov [LOC + 4], eax
+  jmp .cell
+.done:
+  EPILOG
+ENDPROC paste_text
+
+PROC paste
+  call commit
+  cmp dword [offscreen], 0
+  jne .headless
+  call clip_get
+  mov r12, rax
+  mov r13, rdx
+  test r12, r12
+  jz .done
+  ; is it still what we copied?
+  cmp dword [copied], 0
+  je .foreign
+  cmp r13, [copy_len]
+  jne .foreign
+  mov rsi, [copy_text]
+  mov rdi, r12
+  mov rcx, r13
+  repe cmpsb
+  jne .foreign
+  mov rdi, r12
+  call heap_free
+  call paste_cells
+  EPILOG
+.foreign:
+  mov rdi, r12
+  mov rsi, r13
+  call paste_text
+  mov rdi, r12
+  call heap_free
+  EPILOG
+.headless:
+  cmp dword [copied], 0
+  je .own_text
+  call paste_cells
+  EPILOG
+.own_text:
+  mov rdi, [copy_text]
+  test rdi, rdi
+  jz .done
+  mov rsi, [copy_len]
+  call paste_text
+.done:
+  EPILOG
+ENDPROC paste
+
+; fill_down(): the first selected row into the rows below it
+PROC fill_down, 32
+  lea rdi, [LOC]
+  call selection
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, CLIP_CELLS
+  ja .done
+  mov eax, [LOC]
+  cmp eax, [LOC + 8]
+  je .done
+  call begin_action
+  mov r13d, [LOC + 4]
+.column:
+  mov r12d, [LOC]
+.row:
+  inc r12d
+  cmp r12d, [LOC + 8]
+  ja .next_column
+  mov edi, r12d
+  mov esi, r13d
+  call record
+  mov rbx, rax
+  mov rdi, [sheet]
+  mov esi, [LOC]
+  mov edx, r13d
+  mov ecx, r12d
+  mov r8d, r13d
+  call sheet_copy
+  mov rdi, rbx
+  call recorded
+  jmp .row
+.next_column:
+  inc r13d
+  cmp r13d, [LOC + 12]
+  jbe .column
+.done:
+  EPILOG
+ENDPROC fill_down
+
+; auto_sum(): a selected column gets its total underneath, else "=SUM("
+PROC auto_sum, 32
+  call commit
+  lea rdi, [LOC]
+  call selection
+  mov eax, [LOC]
+  cmp eax, [LOC + 8]
+  je .type
+  mov eax, [LOC + 4]
+  cmp eax, [LOC + 12]
+  jne .type
+  lea rdi, [number]
+  lea rsi, [s_sumopen]
+  call str_append
+  mov rdi, rax
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  call ref_name
+  mov byte [rax], ':'
+  lea rdi, [rax + 1]
+  mov esi, [LOC + 8]
+  mov edx, [LOC + 4]
+  call ref_name
+  mov byte [rax], ')'
+  lea rbx, [rax + 1]
+  mov edi, [LOC + 8]
+  inc edi
+  mov esi, [LOC + 4]
+  xor edx, edx
+  call move_to
+  call begin_action
+  mov edi, [cur_row]
+  mov esi, [cur_col]
+  lea rdx, [number]
+  mov rcx, rbx
+  sub rcx, rdx
+  call set_cell
+  EPILOG
+.type:
+  xor edi, edi
+  call start_edit
+  mov rdi, [caret]
+  xor esi, esi
+  lea rdx, [s_sumopen]
+  mov ecx, 5
+  call edit_replace
+  EPILOG
+ENDPROC auto_sum
+
+; --------------------------------------------------------------------- files
+LEAF set_filename
+  lea rdx, [name_buf]
+  mov [filename], rdx
+  mov ecx, 4199
+.copy:
+  mov al, [rdi]
+  test al, al
+  jz .done
+  mov [rdx], al
+  inc rdi
+  inc rdx
+  dec ecx
+  jnz .copy
+.done:
+  mov byte [rdx], 0
+  ret
+
+; separator_for(rdi=path) -> eax=',' for .csv, 9 for .tsv, 0 otherwise
+PROC separator_for
+  mov rbx, rdi
+  call cstr_len
+  cmp rax, 4
+  jb .none
+  mov eax, [rbx + rax - 4]
+  or eax, 0x20202000
+  cmp eax, ".csv"
+  je .comma
+  cmp eax, ".tsv"
+  je .tab
+.none:
+  xor eax, eax
+  EPILOG
+.comma:
+  mov eax, ','
+  EPILOG
+.tab:
+  mov eax, 9
+  EPILOG
+ENDPROC separator_for
+
+; read_sheet(rdi=path) -> rax=sheet, or 0 with rdx=0 for a missing file and
+; rdx=1 for one that cannot be read or is damaged
+PROC read_sheet
+  mov r12, rdi
+  call pal_read_file
+  test rax, rax
+  jnz .read
+  EPILOG
+.read:
+  mov r13, rax
+  mov r14, rdx
+  cmp r14, 8
+  jb .csv
+  cmp dword [r13], "SFSH"
+  jne .csv
+  mov rdi, r13
+  mov rsi, r14
+  call sheet_deserialize
+  mov rbx, rax
+  jmp .release
+.csv:
+  mov rdi, r12
+  call separator_for
+  mov r15d, eax
+  test eax, eax
+  jnz .import
+  mov r15d, ','
+  test r14, r14
+  jz .import                      ; an empty file is an empty sheet
+  xor ebx, ebx                    ; not a name we import
+  jmp .release
+.import:
+  call sheet_new
+  mov rbx, rax
+  test rax, rax
+  jz .release
+  mov rdi, rax
+  mov rsi, r13
+  mov rdx, r14
+  mov ecx, r15d
+  xor r8d, r8d
+  xor r9d, r9d
+  call csv_import
+  test eax, eax
+  jnz .release
+  mov rdi, rbx
+  call sheet_free
+  xor ebx, ebx
+.release:
+  mov rdi, r13
+  call heap_free
+  mov rax, rbx
+  mov edx, 1
+  EPILOG
+ENDPROC read_sheet
+
+; write_sheet(rdi=sheet, rsi=path) -> eax=1
+PROC write_sheet
+  mov r12, rdi
+  mov r13, rsi
+  mov rdi, rsi
+  call separator_for
+  mov r14d, eax
+  mov rdi, r12
+  test eax, eax
+  jz .native
+  xor esi, esi
+  mov edx, r14d
+  call csv_export
+  jmp .write
+.native:
+  call sheet_serialize
+.write:
+  test rax, rax
+  jz .fail
+  mov rbx, rax
+  mov rdi, r13
+  mov rsi, rax
+  call pal_write_file             ; rdx already holds the length
+  mov r12d, eax
+  mov rdi, rbx
+  call heap_free
+  mov eax, r12d
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC write_sheet
+
+PROC reset_state
+  call history_clear
+  xor eax, eax
+  mov [cur_row], eax
+  mov [cur_col], eax
+  mov [anc_row], eax
+  mov [anc_col], eax
+  mov [top_row], eax
+  mov [left_col], eax
+  mov [editing], eax
+  mov [dirty], eax
+  mov [copied], eax
+  mov [message], rax
+  EPILOG
+ENDPROC reset_state
+
+; load(rdi=path or "") -> eax=1; on failure the current sheet stays
+PROC load
+  mov r12, rdi
+  cmp byte [r12], 0
+  je .new
+  call read_sheet
+  test rax, rax
+  jnz .loaded
+  test rdx, rdx
+  jnz .failed
+.new:
+  call sheet_new
+  test rax, rax
+  jz .failed
+.loaded:
+  mov rbx, rax
+  mov rdi, [sheet]
+  test rdi, rdi
+  jz .replace
+  call sheet_free
+.replace:
+  mov [sheet], rbx
+  mov rdi, r12
+  call set_filename
+  call reset_state
+  mov eax, 1
+  EPILOG
+.failed:
+  lea rax, [s_cannot]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC load
+
+PROC save
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .fail
+  mov rdi, [sheet]
+  mov rsi, rax
+  call write_sheet
+  test eax, eax
+  jz .fail
+  mov dword [dirty], 0
+  mov rdi, [filename]
+  call separator_for
+  lea rcx, [s_saved]
+  test eax, eax
+  jz .shown
+  lea rcx, [s_savedcsv]
+.shown:
+  mov [message], rcx
+  mov eax, 1
+  EPILOG
+.fail:
+  lea rax, [s_failed]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC save
+
+PROC open_dialog                  ; edi=DLG_*
+  mov ebx, edi
+  cmp ebx, DLG_SAVE
+  ja .drawn
+  cmp dword [offscreen], 0
+  jne .drawn
+  mov edi, ebx
+  mov rsi, [filename]
+  call dlg_native
+  cmp eax, -1
+  je .drawn
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.drawn:
+  mov edi, [view_w]
+  mov esi, [view_h]
+  call dlg_set_view
+  mov edi, ebx
+  mov rsi, [filename]
+  call dlg_open
+  EPILOG
+ENDPROC open_dialog
+
+PROC proceed
+  mov ebx, [pending]
+  mov dword [pending], ACT_NONE
+  cmp ebx, ACT_NEW
+  jne .not_new
+  lea rdi, [s_empty]
+  call load
+  EPILOG
+.not_new:
+  cmp ebx, ACT_OPEN
+  jne .not_open
+  mov edi, DLG_OPEN
+  call open_dialog
+  EPILOG
+.not_open:
+  cmp ebx, ACT_CLOSE
+  jne .done
+  mov dword [quitting], 1
+.done:
+  EPILOG
+ENDPROC proceed
+
+PROC request                      ; edi=ACT_*
+  mov ebx, edi
+  call commit
+  mov [pending], ebx
+  cmp dword [dirty], 0
+  je .now
+  mov edi, DLG_UNSAVED
+  call open_dialog
+  EPILOG
+.now:
+  call proceed
+  EPILOG
+ENDPROC request
+
+PROC save_command                 ; edi=1 for "save as"
+  mov ebx, edi
+  call commit
+  test ebx, ebx
+  jnz .ask
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .ask
+  call save
+  EPILOG
+.ask:
+  mov edi, DLG_SAVE
+  call open_dialog
+  EPILOG
+ENDPROC save_command
+
+PROC dialog_done                  ; edi=dialog, esi=result
+  mov r12d, edi
+  mov r13d, esi
+  cmp r13d, DLG_PENDING
+  je .done
+  cmp r13d, DLG_CANCEL
+  jne .answered
+  mov dword [pending], ACT_NONE
+  EPILOG
+.answered:
+  cmp r12d, DLG_UNSAVED
+  jne .file
+  cmp r13d, DLG_OTHER
+  jne .save_first
+  mov dword [dirty], 0
+  call proceed
+  EPILOG
+.save_first:
+  mov rax, [filename]
+  cmp byte [rax], 0
+  jne .save_named
+  mov edi, DLG_SAVE
+  call open_dialog
+  EPILOG
+.save_named:
+  call save
+  test eax, eax
+  jz .abandon
+  call proceed
+  EPILOG
+.file:
+  cmp r12d, DLG_OPEN
+  jne .saved_as
+  call dlg_path
+  mov rdi, rax
+  call load
+  EPILOG
+.saved_as:
+  call dlg_path
+  mov rdi, rax
+  call set_filename
+  call save
+  test eax, eax
+  jz .abandon
+  call proceed
+  EPILOG
+.abandon:
+  mov dword [pending], ACT_NONE
+.done:
+  EPILOG
+ENDPROC dialog_done
+
+; ------------------------------------------------------------------ commands
+PROC command                      ; edi=CMD_* or tab
+  mov ebx, edi
+  mov qword [message], 0
+  cmp ebx, UI_TAB_BASE
+  jb .command
+  lea edi, [rbx - UI_TAB_BASE]
+  call ui_set_tab
+  EPILOG
+.command:
+  %macro ON 2
+    cmp ebx, %1
+    je %2
+  %endmacro
+  ON CMD_COPY, .copy
+  ON CMD_CUT, .cut
+  ON CMD_PASTE, .paste
+  ON CMD_UNDO, .undo
+  ON CMD_REDO, .redo
+  ON CMD_SUM, .sum
+  ON CMD_FILL, .fill
+  ON CMD_NEW, .new
+  ON CMD_OPEN, .open
+  ON CMD_SAVE, .save
+  ON CMD_SAVEAS, .saveas
+  ON CMD_THEME, .theme
+  ON CMD_IME, .ime
+  EPILOG
+.copy:
+  call commit
+  xor edi, edi
+  call copy_selection
+  EPILOG
+.cut:
+  call commit
+  mov edi, 1
+  call copy_selection
+  EPILOG
+.paste:
+  call paste
+  EPILOG
+.undo:
+  call commit
+  call undo
+  EPILOG
+.redo:
+  call commit
+  call redo
+  EPILOG
+.sum:
+  call auto_sum
+  EPILOG
+.fill:
+  call commit
+  call fill_down
+  EPILOG
+.new:
+  mov edi, ACT_NEW
+  call request
+  EPILOG
+.open:
+  mov edi, ACT_OPEN
+  call request
+  EPILOG
+.save:
+  xor edi, edi
+  call save_command
+  EPILOG
+.saveas:
+  mov edi, 1
+  call save_command
+  EPILOG
+.theme:
+  call ui_theme
+  mov edi, eax
+  xor edi, 1
+  call ui_set_theme
+  EPILOG
+.ime:
+  mov eax, [ime]
+  inc eax
+  cmp eax, 3
+  jb .set_ime
+  xor eax, eax
+.set_ime:
+  mov [ime], eax
+  mov dword [nkeys], 0
+  EPILOG
+ENDPROC command
+
+PROC select_all, 16
+  call commit
+  mov rdi, [sheet]
+  lea rsi, [LOC]
+  call used_bounds
+  xor eax, eax
+  mov [anc_row], eax
+  mov [anc_col], eax
+  mov eax, [LOC]
+  mov [cur_row], eax
+  mov eax, [LOC + 4]
+  mov [cur_col], eax
+  EPILOG
+ENDPROC select_all
+
+section .rodata
+shortcut_letters:  db "NOSZYCXVTE", 0
+shortcut_commands: db CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO
+                   db CMD_COPY, CMD_CUT, CMD_PASTE, CMD_THEME, CMD_IME
+section .text
+
+; key(edi=K_* or letter, esi=modifiers)
+PROC key
+  mov r12d, edi
+  mov r13d, esi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  test r13d, MOD_CTRL
+  jnz .done
+  mov ebx, eax
+  mov edi, r12d
+  call dlg_key
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.no_dialog:
+  mov dword [nkeys], 0
+  mov qword [message], 0
+  mov r14d, r13d
+  shr r14d, 1
+  and r14d, 1                     ; Shift extends
+  cmp r12d, 0x100
+  jae .special
+  test r13d, MOD_CTRL
+  jz .done
+  cmp r12d, 'A'
+  jne .not_all
+  call select_all
+  EPILOG
+.not_all:
+  cmp r12d, 'D'
+  jne .not_fill
+  mov edi, CMD_FILL
+  call command
+  EPILOG
+.not_fill:
+  cmp r12d, 'U'
+  jne .not_edit
+  mov edi, 1
+  call start_edit
+  EPILOG
+.not_edit:
+  cmp r12d, 'S'
+  jne .letter
+  test r13d, MOD_SHIFT
+  jz .letter
+  mov edi, CMD_SAVEAS
+  call command
+  EPILOG
+.letter:
+  lea rax, [shortcut_letters]
+  xor ecx, ecx
+.find:
+  cmp byte [rax + rcx], 0
+  je .done
+  cmp [rax + rcx], r12b
+  je .found
+  inc ecx
+  jmp .find
+.found:
+  lea rax, [shortcut_commands]
+  movzx edi, byte [rax + rcx]
+  call command
+  EPILOG
+
+.special:
+  cmp dword [editing], 0
+  je .navigate
+  cmp r12d, K_ESCAPE
+  jne .e1
+  mov dword [editing], 0
+  EPILOG
+.e1:
+  cmp r12d, K_LEFT
+  je .caret_left
+  cmp r12d, K_RIGHT
+  je .caret_right
+  cmp r12d, K_HOME
+  jne .e2
+  mov qword [caret], 0
+  EPILOG
+.e2:
+  cmp r12d, K_END
+  jne .e3
+  mov rax, [edit_len]
+  mov [caret], rax
+  EPILOG
+.e3:
+  cmp r12d, K_BACK
+  je .erase_back
+  cmp r12d, K_DELETE
+  je .erase
+  call commit                     ; Enter, Up, Down ... leave the cell
+  cmp r12d, K_ENTER
+  je .down
+  jmp .navigate
+.caret_left:
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+  mov rdx, [caret]
+  call grapheme_prev
+  mov [caret], rax
+  EPILOG
+.caret_right:
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+  mov rdx, [caret]
+  call grapheme_next
+  mov [caret], rax
+  EPILOG
+.erase_back:
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+  mov rdx, [caret]
+  call grapheme_prev
+  mov rdi, rax
+  mov rsi, [caret]
+  sub rsi, rax
+  xor edx, edx
+  xor ecx, ecx
+  call edit_replace
+  EPILOG
+.erase:
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+  mov rdx, [caret]
+  call grapheme_next
+  mov rsi, rax
+  sub rsi, [caret]
+  mov rdi, [caret]
+  xor edx, edx
+  xor ecx, ecx
+  call edit_replace
+  EPILOG
+
+.navigate:
+  xor edi, edi                    ; rows
+  xor esi, esi                    ; columns
+  cmp r12d, K_UP
+  jne .n1
+  mov edi, -1
+.n1:
+  cmp r12d, K_DOWN
+  jne .n2
+  mov edi, 1
+.n2:
+  cmp r12d, K_LEFT
+  jne .n3
+  mov esi, -1
+.n3:
+  cmp r12d, K_RIGHT
+  jne .n4
+  mov esi, 1
+.n4:
+  mov eax, edi
+  or eax, esi
+  jz .other
+  mov edx, r14d
+  call step_by
+  EPILOG
+.other:
+  cmp r12d, K_ENTER
+  je .down
+  cmp r12d, K_DELETE
+  je .clear
+  cmp r12d, K_BACK
+  je .clear
+  cmp r12d, K_PGUP
+  je .page_up
+  cmp r12d, K_PGDN
+  je .page_down
+  cmp r12d, K_HOME
+  jne .done
+  mov edi, [cur_row]
+  test r13d, MOD_CTRL
+  jz .home
+  xor edi, edi
+.home:
+  xor esi, esi
+  mov edx, r14d
+  call move_to
+  EPILOG
+.down:
+  mov edi, 1
+  xor esi, esi
+  xor edx, edx
+  call step_by
+  EPILOG
+.clear:
+  call clear_selection
+  EPILOG
+.page_up:
+  call grid_rows
+  neg eax
+  mov edi, eax
+  xor esi, esi
+  mov edx, r14d
+  call step_by
+  EPILOG
+.page_down:
+  call grid_rows
+  mov edi, eax
+  xor esi, esi
+  mov edx, r14d
+  call step_by
+.done:
+  EPILOG
+ENDPROC key
+
+; cell_at(edi=x, esi=y) -> eax=row, edx=column (clamped into the grid)
+LEAF cell_at
+  mov eax, edi
+  sub eax, HEAD_W
+  jns .x
+  xor eax, eax
+.x:
+  xor edx, edx
+  mov ecx, COL_W
+  div ecx
+  add eax, [left_col]
+  mov r8d, eax
+  mov eax, esi
+  sub eax, GRID_Y
+  jns .y
+  xor eax, eax
+.y:
+  xor edx, edx
+  mov ecx, ROW_H
+  div ecx
+  add eax, [top_row]
+  mov edx, r8d
+  ret
+
+; pointer_down(edi=x, esi=y)
+PROC pointer_down
+  mov r12d, edi
+  mov r13d, esi
+  mov dword [dragging], 0
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  mov ebx, eax
+  mov edi, r12d
+  mov esi, r13d
+  call dlg_click
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.no_dialog:
+  mov qword [message], 0
+  cmp r13d, RIBBON_H
+  jge .below
+  xor edi, edi
+  mov esi, [view_w]
+  mov edx, r12d
+  mov ecx, r13d
+  call ui_ribbon
+  test eax, eax
+  jz .done
+  mov edi, eax
+  call command
+  EPILOG
+.below:
+  cmp r13d, RIBBON_H + BAR_H
+  jge .grid
+  cmp r12d, HEAD_W                ; the formula bar edits the cell
+  jl .done
+  cmp dword [editing], 0
+  jne .done
+  mov edi, 1
+  call start_edit
+  EPILOG
+.grid:
+  cmp r13d, GRID_Y
+  jl .done
+  cmp r12d, HEAD_W
+  jl .done
+  mov edi, r12d
+  mov esi, r13d
+  call cell_at
+  mov r14d, eax                   ; row
+  mov r15d, edx                   ; column
+  call commit
+  mov edi, r14d
+  mov esi, r15d
+  xor edx, edx
+  call move_to
+  mov dword [dragging], 1
+  mov rax, r14
+  shl rax, 32
+  or rax, r15
+  mov rbx, rax
+  call pal_ticks
+  mov rcx, rax
+  sub rcx, [click_time]
+  mov [click_time], rax
+  cmp rcx, 500
+  ja .single
+  cmp rbx, [click_cell]
+  jne .single
+  mov qword [click_time], 0
+  mov dword [dragging], 0
+  mov edi, 1
+  call start_edit
+  EPILOG
+.single:
+  mov [click_cell], rbx
+.done:
+  EPILOG
+ENDPROC pointer_down
+
+PROC drag_to
+  cmp dword [dragging], 0
+  je .done
+  call cell_at
+  mov esi, edx
+  mov edi, eax
+  mov edx, 1
+  call move_to
+.done:
+  EPILOG
+ENDPROC drag_to
+
+LEAF release
+  mov dword [dragging], 0
+  ret
+
+; ------------------------------------------------------------------- drawing
+%macro RECT 5                     ; x, y, w, h, colour
+  mov r9d, %5
+  mov esi, %1
+  mov edx, %2
+  mov ecx, %3
+  mov r8d, %4
+  mov rdi, [cmds]
+  call cmd_rect
+%endmacro
+
+; draw_str(rdi=bytes, rsi=length, edx=x, ecx=baseline, r8d=colour)
+PROC draw_str
+  mov r12, rdi
+  mov r13, rsi
+  mov rdi, [cmds]
+  mov esi, edx
+  mov edx, ecx
+  mov r9d, r8d
+  mov rcx, r12
+  mov r8, r13
+  call cmd_text
+  EPILOG
+ENDPROC draw_str
+
+; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+PROC draw_cell, 48
+  mov r12d, edi
+  mov r13d, esi
+  mov r14d, edx
+  mov r15d, ecx
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [LOC]
+  call cell_get
+  cmp byte [LOC + C_TYPE], T_EMPTY
+  je .done
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [cell_buf]
+  mov r8d, 400
+  call sheet_display
+  mov rbx, rax                    ; length
+  mov rdi, [cmds]
+  lea esi, [r14 + 1]
+  mov edx, r15d
+  mov ecx, COL_W - 2
+  mov r8d, ROW_H
+  call cmd_clip_push
+  lea eax, [r14 + 4]
+  mov [LOC + 32], eax             ; x
+  cmp byte [LOC + C_NUMERIC], 0   ; numbers to the right
+  je .draw
+  lea rdi, [cell_buf]
+  mov rsi, rbx
+  mov edx, FONT
+  call text_measure
+  mov ecx, r14d
+  add ecx, COL_W - 5
+  sub ecx, eax
+  cmp ecx, [LOC + 32]
+  jl .draw
+  mov [LOC + 32], ecx
+.draw:
+  lea rdi, [cell_buf]
+  mov rsi, rbx
+  mov edx, [LOC + 32]
+  lea ecx, [r15 + 16]
+  mov r8d, [g_tokens + TK_INK * 4]
+  call draw_str
+  mov rdi, [cmds]
+  call cmd_clip_pop
+.done:
+  EPILOG
+ENDPROC draw_cell
+
+; draw_editor(edi=x, esi=y, edx=width): the text being typed, with the caret
+PROC draw_editor, 32
+  mov r12d, edi
+  mov r13d, esi
+  mov r14d, edx
+  RECT r12d, r13d, r14d, ROW_H, [g_tokens + TK_PAPER * 4]
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+  lea edx, [r12 + 4]
+  lea ecx, [r13 + 16]
+  mov r8d, [g_tokens + TK_INK * 4]
+  call draw_str
+  cmp dword [caret_off], 0
+  jne .done
+  lea rdi, [edit_buf]
+  mov rsi, [caret]
+  mov edx, FONT
+  call text_measure
+  lea ebx, [r12 + 4]
+  add ebx, eax
+  mov r15d, r13d
+  add r15d, 3
+  RECT ebx, r15d, 2, ROW_H - 6, [g_tokens + TK_ACCENT * 4]
+.done:
+  EPILOG
+ENDPROC draw_editor
+
+PROC draw_grid, 96
+  %define G_R0   LOC              ; selection
+  %define G_X    LOC + 16
+  %define G_Y    LOC + 20
+  %define G_R    LOC + 24
+  %define G_C    LOC + 28
+  %define G_ROWS LOC + 32
+  %define G_COLS LOC + 36
+  mov rdi, [sheet]
+  call sheet_recalc
+  lea rdi, [G_R0]
+  call selection
+  call grid_rows
+  inc eax
+  mov [G_ROWS], eax
+  call grid_cols
+  inc eax
+  mov [G_COLS], eax
+  mov eax, [view_h]
+  sub eax, RIBBON_H
+  mov ebx, eax
+  RECT 0, RIBBON_H, [view_w], ebx, [g_tokens + TK_PAPER * 4]
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
+  ; selection background
+  xor r12d, r12d                  ; visible row
+.sel_row:
+  mov r13d, [top_row]
+  add r13d, r12d
+  cmp r13d, [G_R0]
+  jb .sel_next
+  cmp r13d, [G_R0 + 8]
+  ja .sel_next
+  xor r14d, r14d
+.sel_col:
+  mov eax, [left_col]
+  add eax, r14d
+  cmp eax, [G_R0 + 4]
+  jb .sel_col_next
+  cmp eax, [G_R0 + 12]
+  ja .sel_col_next
+  imul r15d, r14d, COL_W
+  add r15d, HEAD_W
+  imul ebx, r12d, ROW_H
+  add ebx, GRID_Y
+  RECT r15d, ebx, COL_W, ROW_H, [g_tokens + TK_SELECTION * 4]
+.sel_col_next:
+  inc r14d
+  cmp r14d, [G_COLS]
+  jb .sel_col
+.sel_next:
+  inc r12d
+  cmp r12d, [G_ROWS]
+  jb .sel_row
+
+  ; cells
+  xor r12d, r12d
+.row:
+  xor r13d, r13d
+.column:
+  mov edi, [top_row]
+  add edi, r12d
+  mov esi, [left_col]
+  add esi, r13d
+  imul edx, r13d, COL_W
+  add edx, HEAD_W
+  imul ecx, r12d, ROW_H
+  add ecx, GRID_Y
+  call draw_cell
+  inc r13d
+  cmp r13d, [G_COLS]
+  jb .column
+  inc r12d
+  cmp r12d, [G_ROWS]
+  jb .row
+
+  ; grid lines and headers
+  mov rdi, [cmds]
+  mov esi, 13
+  call cmd_font_size
+  RECT 0, RIBBON_H + BAR_H, [view_w], HEAD_H, [g_tokens + TK_RIBBON * 4]
+  mov ebx, [view_h]
+  sub ebx, GRID_Y
+  RECT 0, GRID_Y, HEAD_W, ebx, [g_tokens + TK_RIBBON * 4]
+  xor r12d, r12d
+.hline:
+  imul r13d, r12d, ROW_H
+  add r13d, GRID_Y
+  RECT 0, r13d, [view_w], 1, [g_tokens + TK_BORDER * 4]
+  mov eax, [top_row]
+  add eax, r12d
+  inc rax
+  mov rsi, rax
+  lea rdi, [number]
+  call fmt_dec
+  mov rbx, rax
+  lea rdi, [number]
+  sub rbx, rdi
+  lea ecx, [r13 + 16]
+  mov rsi, rbx
+  mov edx, 6
+  mov r8d, [g_tokens + TK_MUTED * 4]
+  call draw_str
+  inc r12d
+  cmp r12d, [G_ROWS]
+  jbe .hline
+  xor r12d, r12d
+.vline:
+  imul r13d, r12d, COL_W
+  add r13d, HEAD_W
+  mov ebx, [view_h]
+  sub ebx, RIBBON_H + BAR_H
+  RECT r13d, RIBBON_H + BAR_H, 1, ebx, [g_tokens + TK_BORDER * 4]
+  lea rdi, [number]
+  mov esi, [left_col]
+  add esi, r12d
+  call put_column
+  mov rbx, rax
+  lea rdi, [number]
+  sub rbx, rdi
+  mov rsi, rbx
+  lea edx, [r13 + COL_W / 2 - 5]
+  mov ecx, RIBBON_H + BAR_H + 16
+  mov r8d, [g_tokens + TK_MUTED * 4]
+  call draw_str
+  inc r12d
+  cmp r12d, [G_COLS]
+  jbe .vline
+
+  ; frame around the current cell, then the editor over it
+  mov eax, [cur_col]
+  sub eax, [left_col]
+  jb .done
+  cmp eax, [G_COLS]
+  jae .done
+  imul eax, eax, COL_W
+  add eax, HEAD_W
+  mov [G_X], eax
+  mov eax, [cur_row]
+  sub eax, [top_row]
+  jb .done
+  cmp eax, [G_ROWS]
+  jae .done
+  imul eax, eax, ROW_H
+  add eax, GRID_Y
+  mov [G_Y], eax
+  mov ebx, [G_Y]
+  add ebx, ROW_H - 1
+  mov r12d, [G_X]
+  add r12d, COL_W - 1
+  RECT [G_X], [G_Y], COL_W, 2, [g_tokens + TK_ACCENT * 4]
+  RECT [G_X], ebx, COL_W, 2, [g_tokens + TK_ACCENT * 4]
+  RECT [G_X], [G_Y], 2, ROW_H, [g_tokens + TK_ACCENT * 4]
+  RECT r12d, [G_Y], 2, ROW_H, [g_tokens + TK_ACCENT * 4]
+  cmp dword [editing], 0
+  je .done
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+  mov edx, FONT
+  call text_measure
+  add eax, 16
+  mov ecx, COL_W
+  cmp eax, ecx
+  cmovl eax, ecx
+  mov edx, eax
+  mov edi, [G_X]
+  mov esi, [G_Y]
+  call draw_editor
+.done:
+  EPILOG
+ENDPROC draw_grid
+
+; formula bar: cell name and what it contains
+PROC draw_bar, 16
+  RECT 0, RIBBON_H, [view_w], BAR_H, [g_tokens + TK_RIBBON * 4]
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
+  lea rdi, [number]
+  mov esi, [cur_row]
+  mov edx, [cur_col]
+  call ref_name
+  lea rdi, [number]
+  mov rsi, rax
+  sub rsi, rdi
+  mov edx, 8
+  mov ecx, RIBBON_H + 19
+  mov r8d, [g_tokens + TK_RIBBON_INK * 4]
+  call draw_str
+  mov ebx, [view_w]
+  sub ebx, HEAD_W + 8
+  RECT HEAD_W, RIBBON_H + 3, ebx, BAR_H - 6, [g_tokens + TK_PAPER * 4]
+  cmp dword [editing], 0
+  jne .editing
+  mov edi, [cur_row]
+  mov esi, [cur_col]
+  lea rdx, [out_buf]
+  call typed
+  lea rdi, [out_buf]
+  mov rsi, rax
+  jmp .show
+.editing:
+  lea rdi, [edit_buf]
+  mov rsi, [edit_len]
+.show:
+  mov rcx, 1000
+  cmp rsi, rcx
+  cmova rsi, rcx
+  mov edx, HEAD_W + 6
+  mov ecx, RIBBON_H + 19
+  mov r8d, [g_tokens + TK_INK * 4]
+  call draw_str
+  EPILOG
+ENDPROC draw_bar
+
+PROC draw_status, 48
+  mov ebx, [view_h]
+  sub ebx, STATUS_H
+  RECT 0, ebx, [view_w], STATUS_H, [g_tokens + TK_STATUS * 4]
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
+  mov r12, [message]
+  test r12, r12
+  jz .total
+  mov rdi, r12
+  call cstr_len
+  mov rsi, rax
+  mov rdi, r12
+  mov edx, 12
+  mov ecx, [view_h]
+  sub ecx, 7
+  mov r8d, [g_tokens + TK_STATUS_INK * 4]
+  call draw_str
+.total:
+  lea rdi, [LOC]
+  call selection
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, 1
+  jbe .done
+  mov rdi, [sheet]
+  lea rsi, [LOC]
+  call sheet_range_total
+  mov r12, rax                    ; numbers
+  test r12, r12
+  jz .done
+  movsd [LOC + 32], xmm0
+  lea rdi, [number]
+  lea rsi, [s_sum]
+  call str_append
+  mov r13, rax
+  lea rdi, [LOC + 32]
+  mov rsi, rax
+  call number_format
+  lea rdi, [r13 + rax]
+  lea rsi, [s_count]
+  call str_append
+  mov rdi, rax
+  mov rsi, r12
+  call fmt_dec
+  lea rdi, [number]
+  mov rsi, rax
+  sub rsi, rdi
+  mov edx, [view_w]
+  sub edx, 300
+  mov ecx, [view_h]
+  sub ecx, 7
+  mov r8d, [g_tokens + TK_STATUS_INK * 4]
+  call draw_str
+.done:
+  EPILOG
+ENDPROC draw_status
+
+PROC update_title
+  lea rbx, [title_new]
+  cmp dword [dirty], 0
+  je .clean
+  mov byte [rbx], '*'
+  inc rbx
+.clean:
+  mov rsi, [filename]
+  cmp byte [rsi], 0
+  jne .base
+  lea rsi, [s_untitled]
+.base:
+  mov rax, rsi
+.scan:
+  mov cl, [rax]
+  test cl, cl
+  jz .copy
+  inc rax
+  cmp cl, '/'
+  je .mark
+  cmp cl, '\'
+  jne .scan
+.mark:
+  mov rsi, rax
+  jmp .scan
+.copy:
+  mov ecx, 120
+.name:
+  mov al, [rsi]
+  test al, al
+  jz .suffix
+  mov [rbx], al
+  inc rsi
+  inc rbx
+  dec ecx
+  jnz .name
+.suffix:
+  mov rdi, rbx
+  lea rsi, [app_suffix]
+  call str_append
+  mov byte [rax], 0
+  lea rdi, [title_new]
+  lea rsi, [title_now]
+  call str_eq
+  test eax, eax
+  jnz .done
+  lea rdi, [title_now]
+  lea rsi, [title_new]
+  mov ecx, 512
+  rep movsb
+  lea rdi, [title_now]
+  call win_set_title
+.done:
+  EPILOG
+ENDPROC update_title
+
+PROC surface_now
+  cmp dword [offscreen], 0
+  jne .image
+  call win_surface
+  EPILOG
+.image:
+  lea rax, [canvas]
+  EPILOG
+ENDPROC surface_now
+
+PROC redraw
+  call surface_now
+  mov ecx, [rax + SF_W]
+  mov [view_w], ecx
+  mov ecx, [rax + SF_H]
+  mov [view_h], ecx
+  mov rdi, [cmds]
+  call cmd_reset
+  call draw_grid
+  call draw_bar
+  call draw_status
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, -1
+  mov ecx, -1
+  call ui_ribbon
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
+  call dlg_draw
+  call surface_now
+  mov rsi, rax
+  mov rdi, [cmds]
+  xor edx, edx
+  call gfx_execute
+  cmp dword [offscreen], 0
+  jne .done
+  call update_title
+  xor edi, edi
+  xor esi, esi
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call win_present
+.done:
+  EPILOG
+ENDPROC redraw
+
+; ------------------------------------------------------------------ headless
+; load_existing(rdi=path) -> eax=1 ; a missing file is an error here
+PROC load_existing
+  mov rbx, rdi
+  call pal_read_file
+  test rax, rax
+  jz .no
+  mov rdi, rax
+  call heap_free
+  mov rdi, rbx
+  call load
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC load_existing
+
+; eval_command(): excel eval FILE [--set A1=V]... [--get A1]...
+PROC eval_command, 32
+  mov r12d, 2                     ; argument index
+.argument:
+  mov rdi, r12
+  call pal_arg
+  mov r13, rax
+  cmp byte [r13], 0
+  je .done
+  mov rdi, r13
+  lea rsi, [c_set]
+  call str_eq
+  test eax, eax
+  jnz .set
+  mov rdi, r13
+  lea rsi, [c_get]
+  call str_eq
+  test eax, eax
+  jz .usage
+  lea rdi, [r12 + 1]
+  call pal_arg
+  mov rdi, rax
+  call parse_ref
+  test rax, rax
+  jz .bad_ref
+  cmp byte [rax], 0
+  jne .bad_ref
+  mov esi, edx
+  mov edx, ecx
+  mov rdi, [sheet]
+  lea rcx, [out_buf]
+  mov r8d, TEXT_MAX
+  call sheet_display
+  lea rdi, [out_buf]
+  mov rsi, rax
+  call pal_print
+  lea rdi, [newline]
+  call print_str
+  add r12d, 2
+  jmp .argument
+.set:
+  lea rdi, [r12 + 1]
+  call pal_arg
+  mov r13, rax
+  mov rdi, rax
+  call parse_ref
+  test rax, rax
+  jz .bad_ref
+  cmp byte [rax], '='
+  jne .bad_ref
+  mov r14d, edx
+  mov r15d, ecx
+  lea rbx, [rax + 1]              ; the value
+  mov rdi, rbx
+  call cstr_len
+  mov rdi, [sheet]
+  mov esi, r14d
+  mov edx, r15d
+  mov rcx, rbx
+  mov r8, rax
+  call sheet_set
+  test eax, eax
+  jz .bad_ref
+  add r12d, 2
+  jmp .argument
+.done:
+  xor eax, eax
+  EPILOG
+.bad_ref:
+  lea rdi, [e_ref]
+  call fail_with
+  EPILOG
+.usage:
+  lea rdi, [e_usage]
+  call fail_with
+  EPILOG
+ENDPROC eval_command
+
+; query_command(rdi=range text or "") -> exit code
+PROC query_command, 32
+  mov r12, rdi
+  xor r13d, r13d                  ; range pointer
+  cmp byte [r12], 0
+  je .export
+  mov rdi, r12
+  call parse_ref
+  test rax, rax
+  jz .bad
+  mov [LOC], edx
+  mov [LOC + 4], ecx
+  mov [LOC + 8], edx
+  mov [LOC + 12], ecx
+  lea r13, [LOC]
+  cmp byte [rax], 0
+  je .export
+  cmp byte [rax], ':'
+  jne .bad
+  lea rdi, [rax + 1]
+  call parse_ref
+  test rax, rax
+  jz .bad
+  cmp byte [rax], 0
+  jne .bad
+  cmp edx, [LOC]
+  jb .bad
+  cmp ecx, [LOC + 4]
+  jb .bad
+  mov [LOC + 8], edx
+  mov [LOC + 12], ecx
+.export:
+  mov rdi, [sheet]
+  mov rsi, r13
+  mov edx, ','
+  call csv_export
+  test rax, rax
+  jz .bad
+  mov rbx, rax
+  mov rdi, rax
+  mov rsi, rdx
+  call pal_print
+  mov rdi, rbx
+  call heap_free
+  xor eax, eax
+  EPILOG
+.bad:
+  lea rdi, [e_ref]
+  call fail_with
+  EPILOG
+ENDPROC query_command
+
+PROC render                       ; rdi=path -> exit code
+  mov r12, rdi
+  mov edi, 960 * 640 * 4
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov [canvas + SF_PIXELS], rax
+  mov dword [canvas + SF_W], 960
+  mov dword [canvas + SF_H], 640
+  mov dword [canvas + SF_STRIDE], 960
+  mov dword [offscreen], 1
+  call redraw
+  mov edi, 960 * 640 * 4 + 54
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov r13, rax
+  lea rdi, [canvas]
+  mov rsi, rax
+  call gfx_bmp_encode
+  mov rdx, rax
+  mov rdi, r12
+  mov rsi, r13
+  call pal_write_file
+  xor eax, 1
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC render
+
+; run_script(rdi=key file) -> exit code
+PROC run_script
+  call pal_read_file
+  test rax, rax
+  jz .fail
+  mov r12, rax
+  lea r13, [rax + rdx]
+  mov dword [view_w], 960
+  mov dword [view_h], 640
+.next:
+  cmp dword [quitting], 0
+  jne .closed
+  cmp r12, r13
+  jae .finish
+  mov rdi, r12
+  mov rsi, r13
+  call utf8_next
+  add r12, rdx
+  cmp eax, -1
+  je .fail
+  cmp eax, 9
+  je .char
+  cmp eax, 0x10
+  jne .not_ime
+  mov edi, CMD_IME
+  call command
+  jmp .next
+.not_ime:
+  cmp eax, 0x11
+  jne .not_close
+  mov edi, ACT_CLOSE
+  call request
+  jmp .next
+.not_close:
+  cmp eax, 0x12
+  jne .not_saveas
+  mov edi, CMD_SAVEAS
+  call command
+  jmp .next
+.not_saveas:
+  cmp eax, 0x13
+  jne .not_ctrl_motion
+  cmp r12, r13
+  jae .finish
+  movzx edi, byte [r12]
+  inc r12
+  add edi, K_LEFT - 1
+  mov esi, MOD_CTRL
+  call key
+  jmp .next
+.not_ctrl_motion:
+  cmp eax, 0x14
+  je .page
+  cmp eax, 0x15
+  je .page
+  cmp eax, 0x16
+  jne .not_release
+  call release
+  jmp .next
+.not_release:
+  cmp eax, 0x1B
+  jne .not_ctrl
+  cmp r12, r13
+  jae .finish
+  movzx edi, byte [r12]
+  inc r12
+  and edi, ~32
+  mov esi, MOD_CTRL
+  call key
+  jmp .next
+.not_ctrl:
+  cmp eax, 0x1C
+  jne .not_shift
+  cmp r12, r13
+  jae .finish
+  movzx edi, byte [r12]
+  inc r12
+  add edi, K_LEFT - 1
+  mov esi, MOD_SHIFT
+  call key
+  jmp .next
+.not_shift:
+  cmp eax, 0x1D
+  je .mouse
+  cmp eax, 0x1E
+  je .mouse
+  cmp eax, 0x1F
+  jne .not_escape
+  mov edi, K_ESCAPE
+  xor esi, esi
+  call key
+  jmp .next
+.not_escape:
+  cmp eax, 10
+  jne .not_enter
+  mov edi, K_ENTER
+  xor esi, esi
+  call key
+  jmp .next
+.not_enter:
+  cmp eax, 8
+  ja .char
+  test eax, eax
+  jz .next
+  lea edi, [rax + K_LEFT - 1]
+  xor esi, esi
+  call key
+  jmp .next
+.char:
+  mov edi, eax
+  call type_char
+  jmp .next
+.page:
+  lea edi, [rax + K_PGUP - 0x14]
+  xor esi, esi
+  call key
+  jmp .next
+.mouse:
+  lea rcx, [r12 + 2]
+  cmp rcx, r13
+  ja .finish
+  movzx edi, byte [r12]
+  movzx esi, byte [r12 + 1]
+  shl edi, 3
+  shl esi, 3
+  add r12, 2
+  cmp eax, 0x1E
+  je .drag
+  call pointer_down
+  jmp .next
+.drag:
+  call drag_to
+  jmp .next
+.finish:
+  call commit
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .closed
+  call save
+  xor eax, 1
+  EPILOG
+.closed:
+  xor eax, eax
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC run_script
+
+; app_main(rdi, rsi, rdx, rcx = first arguments) -> exit code
+PROC app_main, 32
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  mov edi, 2
+  call ui_set_profile
+  lea rdi, [ext_asht]
+  call dlg_set_extension
+  lea rax, [s_empty]
+  mov [filename], rax
+  lea rdi, [graph_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call grapheme_set_table
+  lea rdi, [font_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call text_set_font
+  call cmd_new
+  mov [cmds], rax
+
+  %macro COMMAND_WORD 2
+    mov rdi, r12
+    lea rsi, [%1]
+    call str_eq
+    test eax, eax
+    jnz %2
+  %endmacro
+  COMMAND_WORD c_eval, .eval
+  COMMAND_WORD c_query, .query
+  COMMAND_WORD c_convert, .convert
+  COMMAND_WORD c_render, .render
+  COMMAND_WORD c_script, .script
+
+  mov rdi, r12
+  call load
+  test eax, eax
+  jnz .opened
+  lea rdi, [s_empty]
+  call load
+  lea rax, [s_cannot]
+  mov [message], rax
+.opened:
+  mov edi, 960
+  mov esi, 640
+  lea rdx, [app_suffix + 3]
+  call win_open
+  test eax, eax
+  jnz .no_window
+  mov edi, BLINK_MS
+  call win_set_timer
+  xor ebx, ebx                    ; button held
+.loop:
+  cmp dword [quitting], 0
+  jne .quit
+  lea rdi, [LOC]
+  call win_wait_event
+  mov eax, [LOC]
+  cmp eax, EV_TIMER
+  jne .not_timer
+  cmp dword [editing], 0
+  je .loop
+  xor dword [caret_off], 1
+  jmp .draw
+.not_timer:
+  cmp eax, EV_MOUSEMOVE
+  je .input_done
+  mov dword [caret_off], 0
+.input_done:
+  cmp eax, EV_CLOSE
+  je .close
+  cmp eax, EV_EXPOSE
+  je .draw
+  cmp eax, EV_RESIZE
+  je .draw
+  cmp eax, EV_CHAR
+  jne .not_char
+  mov edi, [LOC + 12]
+  call type_char
+  jmp .draw
+.not_char:
+  cmp eax, EV_KEY
+  jne .not_key
+  mov edi, [LOC + 12]
+  mov esi, [LOC + 4]
+  call key
+  jmp .draw
+.not_key:
+  cmp eax, EV_MOUSEDOWN
+  jne .not_down
+  cmp dword [LOC + 12], 1
+  jne .loop
+  mov ebx, 1
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call pointer_down
+  jmp .draw
+.not_down:
+  cmp eax, EV_MOUSEUP
+  jne .not_up
+  xor ebx, ebx
+  call release
+  jmp .loop
+.not_up:
+  cmp eax, EV_MOUSEMOVE
+  jne .not_move
+  test ebx, ebx
+  jz .loop
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call drag_to
+  jmp .draw
+.not_move:
+  cmp eax, EV_WHEEL
+  jne .loop
+  call dlg_active
+  test eax, eax
+  jz .scroll
+  mov edi, [LOC + 8]
+  call dlg_wheel
+  jmp .draw
+.scroll:
+  mov eax, [LOC + 8]
+  imul eax, eax, -3
+  movsxd rax, eax
+  mov ecx, [top_row]
+  add rax, rcx
+  xor ecx, ecx
+  test rax, rax
+  cmovs rax, rcx
+  mov [top_row], eax
+.draw:
+  call redraw
+  jmp .loop
+.close:
+  call dlg_active
+  test eax, eax
+  jnz .loop
+  mov edi, ACT_CLOSE
+  call request
+  cmp dword [quitting], 0
+  jne .quit
+  jmp .draw
+.quit:
+  call win_close
+  xor eax, eax
+  EPILOG
+.no_window:
+  mov eax, 3
+  EPILOG
+
+.eval:
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  call eval_command
+  EPILOG
+.query:
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  mov rdi, r14
+  call query_command
+  EPILOG
+.convert:
+  cmp byte [r14], 0
+  je .usage
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  mov rdi, [sheet]
+  mov rsi, r14
+  call write_sheet
+  xor eax, 1
+  test eax, eax
+  jz .ok
+  lea rdi, [e_write]
+  call fail_with
+.ok:
+  EPILOG
+.render:
+  cmp byte [r14], 0
+  je .usage
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  mov rdi, r14
+  call render
+  EPILOG
+.script:
+  mov dword [offscreen], 1
+  mov rdi, r14
+  call load
+  test eax, eax
+  jz .cannot
+  mov rdi, r13
+  call run_script
+  EPILOG
+.cannot:
+  lea rdi, [e_open]
+  call fail_with
+  EPILOG
+.usage:
+  lea rdi, [e_usage]
+  call fail_with
+  EPILOG
+ENDPROC app_main
