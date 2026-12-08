@@ -13,6 +13,9 @@ and pypdf.
     python build/build.py linux win64   # either OS can build both
     python -m pytest -q                 # builds, then tests the host OS
 
+Damaged files and random input are fuzzed by `tests/test_fuzz.py`; run more
+with `SEMFICE_FUZZ_ROUNDS=5000 SEMFICE_FUZZ_SEED=7`.
+
 ## Try it
 
     python build/build.py
