@@ -1,0 +1,6 @@
+.tools/
+.claude/
+out/
+__pycache__/
+.pytest_cache/
+*.log
