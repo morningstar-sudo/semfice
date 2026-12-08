@@ -101,7 +101,7 @@ tab_items:
 slide_tab_items:
   dw slide_home - items, deck_file - items, view_slides - items
 sheet_tab_items:
-  dw sheet_home - items, slide_file - items, view_slides - items
+  dw sheet_home - items, deck_file - items, view_slides - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste

@@ -120,6 +120,66 @@ PROC sheet_new
   EPILOG
 ENDPROC sheet_new
 
+; sheet_width(rdi=sheet, esi=column) -> eax=width in pixels
+LEAF sheet_width
+  mov rdx, [rdi + SH_WIDTHS]
+  mov ecx, [rdi + SH_NWIDTHS]
+.next:
+  sub ecx, 1
+  jc .usual
+  cmp [rdx + rcx * 8], esi
+  jne .next
+  mov eax, [rdx + rcx * 8 + 4]
+  ret
+.usual:
+  mov eax, DEFAULT_WIDTH
+  ret
+
+; sheet_set_width(rdi=sheet, esi=column, edx=width) -> eax=1 if remembered
+PROC sheet_set_width
+  mov rbx, rdi
+  mov r12d, esi
+  mov eax, MIN_WIDTH
+  cmp edx, eax
+  cmovl edx, eax
+  mov eax, MAX_WIDTH_PX
+  cmp edx, eax
+  cmovg edx, eax
+  mov r13d, edx
+  cmp qword [rbx + SH_WIDTHS], 0
+  jne .have
+  mov edi, MAX_WIDTHS * 8
+  call heap_alloc
+  test rax, rax
+  jz .no
+  mov [rbx + SH_WIDTHS], rax
+.have:
+  mov rdx, [rbx + SH_WIDTHS]
+  mov ecx, [rbx + SH_NWIDTHS]
+.find:
+  sub ecx, 1
+  jc .new
+  cmp [rdx + rcx * 8], r12d
+  jne .find
+  mov [rdx + rcx * 8 + 4], r13d
+  jmp .ok
+.new:
+  cmp r13d, DEFAULT_WIDTH
+  je .ok
+  mov ecx, [rbx + SH_NWIDTHS]
+  cmp ecx, MAX_WIDTHS
+  jae .no
+  mov [rdx + rcx * 8], r12d
+  mov [rdx + rcx * 8 + 4], r13d
+  inc dword [rbx + SH_NWIDTHS]
+.ok:
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_set_width
+
 ; sheet_free(rdi=sheet)
 PROC sheet_free
   mov rbx, rdi
@@ -150,6 +210,8 @@ PROC sheet_free
   mov rdi, [rbx + SH_FORMULAS]
   call heap_free
   mov rdi, [rbx + SH_SLOTS]
+  call heap_free
+  mov rdi, [rbx + SH_WIDTHS]
   call heap_free
   mov rdi, rbx
   call heap_free
@@ -816,5 +878,7 @@ section .text
 
 EXPORT of_sheet_new, sheet_new
 EXPORT of_sheet_free, sheet_free
+EXPORT of_sheet_width, sheet_width
+EXPORT of_sheet_set_width, sheet_set_width
 EXPORT of_sheet_chunk_kind, sheet_chunk_kind
 EXPORT of_sheet_chunk_bytes, sheet_chunk_bytes

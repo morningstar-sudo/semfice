@@ -36,7 +36,13 @@
 %define SH_DIRTY    48
 %define SH_DEAD     52            ; retired formula records
 %define SH_BYTES    56            ; held by chunks
-%define SH_SIZE     64
+%define SH_WIDTHS   64            ; {u32 column, u32 width}[MAX_WIDTHS] or 0
+%define SH_NWIDTHS  72
+%define SH_SIZE     80
+%define MAX_WIDTHS  1024
+%define DEFAULT_WIDTH 96
+%define MIN_WIDTH     24
+%define MAX_WIDTH_PX  600
 
 ; formula record
 %define F_ROW      0

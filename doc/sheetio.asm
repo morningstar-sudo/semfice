@@ -1,7 +1,8 @@
 ; Sheet files: the native .asht and CSV.
 ; .asht: "SFSHT1\0\0", u64 cells, then per cell
 ;        u32 row, u32 column, u32 kind, u32 length, payload
-;        kind 1: a double; kind 2: the text as typed
+;        kind 1: a double; kind 2: the text as typed;
+;        kind 3: u32 width of a column (row 0)
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern heap_alloc
@@ -16,6 +17,7 @@ extern sheet_display
 extern sheet_recalc
 extern cell_get
 extern cell_put
+extern sheet_set_width
 
 %define TEXT_MAX 8192
 
@@ -250,7 +252,10 @@ PROC sheet_serialize, 64
   lea rdi, [magic]
   mov esi, 8
   call put
-  lea rdi, [key_count]
+  mov eax, [rbx + SH_NWIDTHS]
+  add rax, [key_count]
+  mov [LOC + 32], rax
+  lea rdi, [LOC + 32]
   mov esi, 8
   call put
   xor r12d, r12d
@@ -307,6 +312,24 @@ PROC sheet_serialize, 64
   call put
   jmp .cell
 .done:
+  xor r12d, r12d
+.width:
+  cmp r12d, [rbx + SH_NWIDTHS]
+  jae .widths_done
+  mov rax, [rbx + SH_WIDTHS]
+  mov rax, [rax + r12 * 8]        ; column, width
+  inc r12d
+  mov dword [LOC], 0
+  mov [LOC + 4], eax
+  mov dword [LOC + 8], 3
+  mov dword [LOC + 12], 4
+  shr rax, 32
+  mov [LOC + 16], eax
+  lea rdi, [LOC]
+  mov esi, 20
+  call put
+  jmp .width
+.widths_done:
   call end_output
   EPILOG
 .fail:
@@ -361,6 +384,18 @@ PROC sheet_deserialize, 48
   mov dword [rbx + SH_DIRTY], 1
   jmp .next
 .text:
+  cmp dword [r12 + 8], 3
+  jne .words
+  cmp r14d, 4
+  jne .damaged
+  mov rdi, rbx
+  mov esi, [r12 + 4]
+  mov edx, [r12 + 16]
+  call sheet_set_width
+  test eax, eax
+  jz .damaged
+  jmp .next
+.words:
   cmp dword [r12 + 8], 2
   jne .damaged
   lea rdi, [r12 + 16]

@@ -58,6 +58,10 @@ extern csv_export
 extern used_bounds
 extern cell_get
 extern put_column
+extern sheet_width
+extern sheet_set_width
+extern export_pages
+extern pdf_beside
 extern win_open
 extern win_surface
 extern win_present
@@ -89,7 +93,10 @@ extern g_tokens
 %define HEAD_H    22              ; column letters
 %define GRID_Y    (RIBBON_H + BAR_H + HEAD_H)
 %define HEAD_W    64              ; row numbers
-%define COL_W     96
+%define PAGE_W    842             ; A4 landscape, one point per pixel
+%define PAGE_H    595
+%define MARGIN    36
+%define MAX_PAGES 2000
 %define ROW_H     22
 %define STATUS_H  24
 %define FONT      14
@@ -129,6 +136,10 @@ ext_asht:    db ".asht", 0
 font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
+c_export:    db "export", 0
+s_exported:  db "Exported the PDF next to the file", 0
+s_savefirst: db "Save the sheet first", 0
+s_pages:     db "Too large for a PDF (more than 2000 pages)", 0
 c_query:     db "query", 0
 c_convert:   db "convert", 0
 c_render:    db "render", 0
@@ -159,11 +170,18 @@ view_h:      resd 1
 offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
+sizing:      resd 1               ; column being resized + 1
+size_left:   resd 1               ; its left edge
 ime:         resd 1
 nkeys:       resd 1
 copied:      resd 1               ; a copy (not a cut) is on the clipboard
 copy_range:  resd 4
 canvas:      resb 24
+alignb 8
+face_files:  resq 8               ; {pointer, length} of the faces
+page_ends:   resd MAX_PAGES
+page_count:  resd 1
+pdf_name:    resb 4200
 alignb 8
 cmds:        resq 1
 filename:    resq 1
@@ -375,20 +393,54 @@ LEAF grid_rows
 .done:
   ret
 
-LEAF grid_cols
-  mov eax, [view_w]
-  sub eax, HEAD_W
-  jns .ok
-  xor eax, eax
-.ok:
-  xor edx, edx
-  mov ecx, COL_W
-  div ecx
-  test eax, eax
-  jnz .done
-  inc eax
+PROC grid_cols                    ; -> eax: whole columns that fit (>= 1)
+  mov r12d, [left_col]
+  mov ebx, HEAD_W
+  xor r13d, r13d
+.next:
+  mov edi, r12d
+  call width_of
+  add ebx, eax
+  cmp ebx, [view_w]
+  jg .done
+  inc r12d
+  inc r13d
+  jmp .next
 .done:
-  ret
+  mov eax, 1
+  cmp r13d, eax
+  cmovg eax, r13d
+  EPILOG
+ENDPROC grid_cols
+
+; width_of(edi=column) -> eax
+PROC width_of
+  mov esi, edi
+  mov rdi, [sheet]
+  call sheet_width
+  EPILOG
+ENDPROC width_of
+
+; column_x(edi=column >= left_col) -> eax=its left edge on screen; stops once
+; past the window
+PROC column_x
+  mov r12d, edi
+  mov r13d, [left_col]
+  mov ebx, HEAD_W
+.next:
+  cmp r13d, r12d
+  jae .done
+  cmp ebx, [view_w]
+  jg .done
+  mov edi, r13d
+  call width_of
+  add ebx, eax
+  inc r13d
+  jmp .next
+.done:
+  mov eax, ebx
+  EPILOG
+ENDPROC column_x
 
 ; show_cursor(): scroll so the current cell is visible
 PROC show_cursor
@@ -411,14 +463,27 @@ PROC show_cursor
   jae .right
   mov [left_col], eax
 .right:
-  call grid_cols
-  mov ecx, [cur_col]
-  sub ecx, eax
-  jb .done
-  inc ecx
-  cmp ecx, [left_col]
-  jbe .done
-  mov [left_col], ecx
+  mov eax, [cur_col]              ; far away: jump close first
+  sub eax, [left_col]
+  cmp eax, 200
+  jb .fit
+  mov eax, [cur_col]
+  sub eax, 4
+  mov [left_col], eax
+.fit:
+  mov eax, [left_col]
+  cmp eax, [cur_col]
+  jae .done
+  mov edi, [cur_col]
+  call column_x
+  mov ebx, eax
+  mov edi, [cur_col]
+  call width_of
+  add eax, ebx
+  cmp eax, [view_w]
+  jle .done
+  inc dword [left_col]
+  jmp .fit
 .done:
   EPILOG
 ENDPROC show_cursor
@@ -1640,6 +1705,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_UNDO, .undo
   ON CMD_REDO, .redo
   ON CMD_SUM, .sum
+  ON CMD_EXPORT, .export
   ON CMD_FILL, .fill
   ON CMD_NEW, .new
   ON CMD_OPEN, .open
@@ -1668,6 +1734,9 @@ PROC command                      ; edi=CMD_* or tab
 .redo:
   call commit
   call redo
+  EPILOG
+.export:
+  call export_beside
   EPILOG
 .sum:
   call auto_sum
@@ -1726,9 +1795,9 @@ PROC select_all, 16
 ENDPROC select_all
 
 section .rodata
-shortcut_letters:  db "NOSZYCXVTE", 0
+shortcut_letters:  db "NOSZYCXVTEP", 0
 shortcut_commands: db CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO
-                   db CMD_COPY, CMD_CUT, CMD_PASTE, CMD_THEME, CMD_IME
+                   db CMD_COPY, CMD_CUT, CMD_PASTE, CMD_THEME, CMD_IME, CMD_EXPORT
 section .text
 
 ; key(edi=K_* or letter, esi=modifiers)
@@ -1942,18 +2011,21 @@ PROC key
 ENDPROC key
 
 ; cell_at(edi=x, esi=y) -> eax=row, edx=column (clamped into the grid)
-LEAF cell_at
-  mov eax, edi
-  sub eax, HEAD_W
-  jns .x
-  xor eax, eax
-.x:
-  xor edx, edx
-  mov ecx, COL_W
-  div ecx
-  add eax, [left_col]
-  mov r8d, eax
-  mov eax, esi
+PROC cell_at
+  mov r12d, edi
+  mov r13d, esi
+  mov r14d, [left_col]
+  mov ebx, HEAD_W
+.column:
+  mov edi, r14d
+  call width_of
+  add ebx, eax
+  cmp r12d, ebx
+  jl .found
+  inc r14d
+  jmp .column
+.found:
+  mov eax, r13d
   sub eax, GRID_Y
   jns .y
   xor eax, eax
@@ -1962,8 +2034,37 @@ LEAF cell_at
   mov ecx, ROW_H
   div ecx
   add eax, [top_row]
-  mov edx, r8d
-  ret
+  mov edx, r14d
+  EPILOG
+ENDPROC cell_at
+
+; edge_at(edi=x) -> eax=column whose right edge is under x, or -1;
+;     edx=that column's left edge
+PROC edge_at
+  mov r12d, edi
+  mov r13d, [left_col]
+  mov ebx, HEAD_W
+.column:
+  mov edi, r13d
+  call width_of
+  mov edx, ebx
+  add ebx, eax
+  mov ecx, r12d
+  sub ecx, ebx
+  add ecx, 5
+  cmp ecx, 10
+  jbe .found
+  cmp ebx, r12d
+  jg .none
+  inc r13d
+  jmp .column
+.found:
+  mov eax, r13d
+  EPILOG
+.none:
+  mov eax, -1
+  EPILOG
+ENDPROC edge_at
 
 ; pointer_down(edi=x, esi=y)
 PROC pointer_down
@@ -2007,7 +2108,16 @@ PROC pointer_down
   EPILOG
 .grid:
   cmp r13d, GRID_Y
-  jl .done
+  jge .cells
+  mov edi, r12d                   ; the header: drag a border to resize
+  call edge_at
+  cmp eax, -1
+  je .done
+  inc eax
+  mov [sizing], eax
+  mov [size_left], edx
+  EPILOG
+.cells:
   cmp r12d, HEAD_W
   jl .done
   mov edi, r12d
@@ -2045,6 +2155,17 @@ PROC pointer_down
 ENDPROC pointer_down
 
 PROC drag_to
+  cmp dword [sizing], 0
+  je .selecting
+  mov edx, edi
+  sub edx, [size_left]
+  mov rdi, [sheet]
+  mov esi, [sizing]
+  dec esi
+  call sheet_set_width
+  mov dword [dirty], 1
+  EPILOG
+.selecting:
   cmp dword [dragging], 0
   je .done
   call cell_at
@@ -2057,6 +2178,7 @@ PROC drag_to
 ENDPROC drag_to
 
 LEAF release
+  mov dword [sizing], 0
   mov dword [dragging], 0
   ret
 
@@ -2086,7 +2208,8 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
-PROC draw_cell, 48
+PROC draw_cell, 64
+  %define DC_W LOC + 40
   mov r12d, edi
   mov r13d, esi
   mov r14d, edx
@@ -2105,10 +2228,14 @@ PROC draw_cell, 48
   mov r8d, 400
   call sheet_display
   mov rbx, rax                    ; length
+  mov edi, r13d
+  call width_of
+  mov [DC_W], eax
   mov rdi, [cmds]
   lea esi, [r14 + 1]
   mov edx, r15d
-  mov ecx, COL_W - 2
+  mov ecx, [DC_W]
+  sub ecx, 2
   mov r8d, ROW_H
   call cmd_clip_push
   lea eax, [r14 + 4]
@@ -2120,7 +2247,8 @@ PROC draw_cell, 48
   mov edx, FONT
   call text_measure
   mov ecx, r14d
-  add ecx, COL_W - 5
+  add ecx, [DC_W]
+  sub ecx, 5
   sub ecx, eax
   cmp ecx, [LOC + 32]
   jl .draw
@@ -2173,6 +2301,7 @@ PROC draw_grid, 96
   %define G_C    LOC + 28
   %define G_ROWS LOC + 32
   %define G_COLS LOC + 36
+  %define G_W    LOC + 40
   mov rdi, [sheet]
   call sheet_recalc
   lea rdi, [G_R0]
@@ -2207,11 +2336,17 @@ PROC draw_grid, 96
   jb .sel_col_next
   cmp eax, [G_R0 + 12]
   ja .sel_col_next
-  imul r15d, r14d, COL_W
-  add r15d, HEAD_W
+  mov edi, [left_col]
+  add edi, r14d
+  call column_x
+  mov r15d, eax
+  mov edi, [left_col]
+  add edi, r14d
+  call width_of
+  mov [G_X], eax
   imul ebx, r12d, ROW_H
   add ebx, GRID_Y
-  RECT r15d, ebx, COL_W, ROW_H, [g_tokens + TK_SELECTION * 4]
+  RECT r15d, ebx, [G_X], ROW_H, [g_tokens + TK_SELECTION * 4]
 .sel_col_next:
   inc r14d
   cmp r14d, [G_COLS]
@@ -2226,12 +2361,14 @@ PROC draw_grid, 96
 .row:
   xor r13d, r13d
 .column:
+  mov edi, [left_col]
+  add edi, r13d
+  call column_x
+  mov edx, eax
   mov edi, [top_row]
   add edi, r12d
   mov esi, [left_col]
   add esi, r13d
-  imul edx, r13d, COL_W
-  add edx, HEAD_W
   imul ecx, r12d, ROW_H
   add ecx, GRID_Y
   call draw_cell
@@ -2274,8 +2411,10 @@ PROC draw_grid, 96
   jbe .hline
   xor r12d, r12d
 .vline:
-  imul r13d, r12d, COL_W
-  add r13d, HEAD_W
+  mov edi, [left_col]
+  add edi, r12d
+  call column_x
+  mov r13d, eax
   mov ebx, [view_h]
   sub ebx, RIBBON_H + BAR_H
   RECT r13d, RIBBON_H + BAR_H, 1, ebx, [g_tokens + TK_BORDER * 4]
@@ -2286,8 +2425,13 @@ PROC draw_grid, 96
   mov rbx, rax
   lea rdi, [number]
   sub rbx, rdi
+  mov edi, [left_col]
+  add edi, r12d
+  call width_of
+  shr eax, 1
+  lea edx, [r13 + rax - 5]
+  lea rdi, [number]
   mov rsi, rbx
-  lea edx, [r13 + COL_W / 2 - 5]
   mov ecx, RIBBON_H + BAR_H + 16
   mov r8d, [g_tokens + TK_MUTED * 4]
   call draw_str
@@ -2301,9 +2445,12 @@ PROC draw_grid, 96
   jb .done
   cmp eax, [G_COLS]
   jae .done
-  imul eax, eax, COL_W
-  add eax, HEAD_W
+  mov edi, [cur_col]
+  call column_x
   mov [G_X], eax
+  mov edi, [cur_col]
+  call width_of
+  mov [G_W], eax
   mov eax, [cur_row]
   sub eax, [top_row]
   jb .done
@@ -2315,9 +2462,10 @@ PROC draw_grid, 96
   mov ebx, [G_Y]
   add ebx, ROW_H - 1
   mov r12d, [G_X]
-  add r12d, COL_W - 1
-  RECT [G_X], [G_Y], COL_W, 2, [g_tokens + TK_ACCENT * 4]
-  RECT [G_X], ebx, COL_W, 2, [g_tokens + TK_ACCENT * 4]
+  add r12d, [G_W]
+  dec r12d
+  RECT [G_X], [G_Y], [G_W], 2, [g_tokens + TK_ACCENT * 4]
+  RECT [G_X], ebx, [G_W], 2, [g_tokens + TK_ACCENT * 4]
   RECT [G_X], [G_Y], 2, ROW_H, [g_tokens + TK_ACCENT * 4]
   RECT r12d, [G_Y], 2, ROW_H, [g_tokens + TK_ACCENT * 4]
   cmp dword [editing], 0
@@ -2330,7 +2478,7 @@ PROC draw_grid, 96
   mov edx, FONT
   call text_measure
   add eax, 16
-  mov ecx, COL_W
+  mov ecx, [G_W]
   cmp eax, ecx
   cmovl eax, ecx
   mov edx, eax
@@ -2545,6 +2693,177 @@ PROC redraw
 .done:
   EPILOG
 ENDPROC redraw
+
+; ----------------------------------------------------------------------- PDF
+; page_cells(edi=first column, esi=end column, edx=first row, ecx=end row)
+PROC page_cells, 64
+  %define P_C0 LOC
+  %define P_C1 LOC + 4
+  %define P_R0 LOC + 8
+  %define P_R1 LOC + 12
+  %define P_RIGHT LOC + 16
+  mov [P_C0], edi
+  mov [P_C1], esi
+  mov [P_R0], edx
+  mov [P_R1], ecx
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
+  mov r12d, [P_R0]                ; row
+  mov r14d, MARGIN                ; y
+.row:
+  mov r13d, [P_C0]
+  mov r15d, MARGIN                ; x
+.column:
+  mov edi, r12d
+  mov esi, r13d
+  mov edx, r15d
+  mov ecx, r14d
+  call draw_cell
+  mov edi, r13d
+  call width_of
+  add r15d, eax
+  inc r13d
+  cmp r13d, [P_C1]
+  jb .column
+  mov [P_RIGHT], r15d
+  add r14d, ROW_H
+  inc r12d
+  cmp r12d, [P_R1]
+  jb .row
+  ; the grid around them
+  mov ebx, [P_RIGHT]
+  sub ebx, MARGIN - 1
+  mov r12d, MARGIN
+.hline:
+  RECT MARGIN, r12d, ebx, 1, [g_tokens + TK_BORDER * 4]
+  add r12d, ROW_H
+  cmp r12d, r14d
+  jle .hline
+  mov ebx, r14d
+  sub ebx, MARGIN
+  mov r13d, [P_C0]
+  mov r15d, MARGIN
+.vline:
+  RECT r15d, MARGIN, 1, ebx, [g_tokens + TK_BORDER * 4]
+  cmp r13d, [P_C1]
+  jae .done
+  mov edi, r13d
+  call width_of
+  add r15d, eax
+  inc r13d
+  jmp .vline
+.done:
+  EPILOG
+ENDPROC page_cells
+
+; export_to(rdi=path) -> rax=0 on success, else the message to show.
+; The used part of the sheet, columns across pages first.
+PROC export_to, 64
+  %define X_PATH  LOC
+  %define X_LAST  LOC + 8         ; {last row, last column}
+  %define X_C1    LOC + 16
+  %define X_THEME LOC + 20
+  %define X_ROWS  LOC + 24
+  mov [X_PATH], rdi
+  mov rdi, [sheet]
+  call sheet_recalc
+  mov rdi, [sheet]
+  lea rsi, [X_LAST]
+  call used_bounds
+  call ui_theme
+  mov [X_THEME], eax
+  xor edi, edi                    ; paper is white
+  call ui_set_theme
+  mov rdi, [cmds]
+  call cmd_reset
+  mov dword [page_count], 0
+  mov dword [X_ROWS], (PAGE_H - 2 * MARGIN) / ROW_H
+  xor r12d, r12d                  ; first column of the strip
+.strip:
+  mov r13d, r12d                  ; its end
+  mov ebx, MARGIN
+.fit:
+  mov edi, r13d
+  call width_of
+  add ebx, eax
+  cmp ebx, PAGE_W - MARGIN
+  jg .fitted
+  inc r13d
+  cmp r13d, [X_LAST + 4]
+  jbe .fit
+.fitted:
+  cmp r13d, r12d
+  ja .some
+  lea r13d, [r12 + 1]             ; a column wider than the page
+.some:
+  mov [X_C1], r13d
+  xor r14d, r14d                  ; first row of the page
+.page:
+  cmp dword [page_count], MAX_PAGES
+  jae .too_large
+  mov ecx, r14d
+  add ecx, [X_ROWS]
+  mov eax, [X_LAST]
+  inc eax
+  cmp ecx, eax
+  cmova ecx, eax
+  mov edi, r12d
+  mov esi, [X_C1]
+  mov edx, r14d
+  call page_cells
+  mov rax, [cmds]
+  mov eax, [rax + 8]
+  mov ecx, [page_count]
+  lea rdx, [page_ends]
+  mov [rdx + rcx * 4], eax
+  inc dword [page_count]
+  add r14d, [X_ROWS]
+  cmp r14d, [X_LAST]
+  jbe .page
+  mov r12d, [X_C1]
+  cmp r12d, [X_LAST + 4]
+  jbe .strip
+  mov rdi, [cmds]
+  lea rsi, [page_ends]
+  mov edx, [page_count]
+  mov ecx, PAGE_W << 16 | PAGE_H
+  lea r8, [face_files]
+  mov r9, [X_PATH]
+  call export_pages
+  mov rbx, rax
+  mov edi, [X_THEME]
+  call ui_set_theme
+  mov rax, rbx
+  EPILOG
+.too_large:
+  mov edi, [X_THEME]
+  call ui_set_theme
+  lea rax, [s_pages]
+  EPILOG
+ENDPROC export_to
+
+; export_beside(): Ctrl+P writes <file name without extension>.pdf
+PROC export_beside
+  call commit
+  mov rdi, [filename]
+  cmp byte [rdi], 0
+  je .noname
+  lea rsi, [pdf_name]
+  call pdf_beside
+  mov rdi, rax
+  call export_to
+  test rax, rax
+  jnz .say
+  lea rax, [s_exported]
+.say:
+  mov [message], rax
+  EPILOG
+.noname:
+  lea rax, [s_savefirst]
+  mov [message], rax
+  EPILOG
+ENDPROC export_beside
 
 ; ------------------------------------------------------------------ headless
 ; load_existing(rdi=path) -> eax=1 ; a missing file is an error here
@@ -2891,6 +3210,8 @@ PROC app_main, 32
   call grapheme_set_table
   lea rdi, [font_path]
   call asset_map
+  mov [face_files], rax
+  mov [face_files + 8], rdx
   mov rdi, rax
   mov rsi, rdx
   call text_set_font
@@ -2905,6 +3226,7 @@ PROC app_main, 32
     jnz %2
   %endmacro
   COMMAND_WORD c_eval, .eval
+  COMMAND_WORD c_export, .export
   COMMAND_WORD c_query, .query
   COMMAND_WORD c_convert, .convert
   COMMAND_WORD c_render, .render
@@ -3049,6 +3371,15 @@ PROC app_main, 32
   call load_existing
   test eax, eax
   jz .cannot
+  mov rdi, r14                    ; a PDF by the extension
+  call cstr_len
+  cmp rax, 4
+  jb .data
+  mov eax, [r14 + rax - 4]
+  or eax, 0x20202000
+  cmp eax, ".pdf"
+  je .pdf
+.data:
   mov rdi, [sheet]
   mov rsi, r14
   call write_sheet
@@ -3058,6 +3389,24 @@ PROC app_main, 32
   lea rdi, [e_write]
   call fail_with
 .ok:
+  EPILOG
+.export:
+  cmp byte [r14], 0
+  je .usage
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+.pdf:
+  mov rdi, r14
+  call export_to
+  test rax, rax
+  jz .exported
+  mov rdi, rax
+  call fail_with
+  EPILOG
+.exported:
+  xor eax, eax
   EPILOG
 .render:
   cmp byte [r14], 0

@@ -479,3 +479,79 @@ def test_render_draws_the_grid(tmp_path):
     width, height = struct.unpack_from("<ii", data, 18)
     assert (width, abs(height)) == (960, 640)
     assert len(set(data[54 + i:54 + i + 4] for i in range(0, len(data) - 54, 4))) > 8
+
+
+def widths(path):
+    data = path.read_bytes()
+    found, at = {}, 16
+    for _ in range(struct.unpack_from("<Q", data, 8)[0]):
+        _, column, kind, length = struct.unpack_from("<IIII", data, at)
+        if kind == 3:
+            found[column] = struct.unpack_from("<I", data, at + 16)[0]
+        at += 16 + length
+    assert at == len(data)
+    return found
+
+
+def drag_header(from_x, to_x):
+    """Press on the column letters at from_x, move to to_x, let go."""
+    y = chr(120 // 8)
+    return "\x1d" + chr(from_x // 8) + y + "\x1e" + chr(to_x // 8) + y + "\x16"
+
+
+def test_dragging_a_border_resizes_a_column(tmp_path):
+    path = script(tmp_path, "1" + TAB + "2" + ENTER + drag_header(160, 296))     # A: 96 -> 232
+    assert widths(path) == {0: 232}
+    assert script(tmp_path, "").read_bytes() == path.read_bytes()                # kept on load
+    script(tmp_path, drag_header(296, 8))                                        # never narrower than 24
+    assert widths(path) == {0: 24}
+    script(tmp_path, drag_header(88, 8) + drag_header(88 + 96, 88 + 200))        # then column B
+    assert widths(path) == {0: 24, 1: 200}
+    assert table(path) == [["1", "2"]]
+
+
+def test_clicks_follow_the_column_widths(tmp_path):
+    click_at = lambda x, row: "\x1d" + chr(x // 8) + chr((130 + 22 * row + 8) // 8) + "\x16"
+    keys = drag_header(160, 360) + click_at(300, 0) + "wide" + ENTER + click_at(400, 1) + "next" + ENTER
+    assert table(script(tmp_path, keys)) == [["wide"], ["", "next"]]
+
+
+def export(tmp_path, path, name="o.pdf", command="export"):
+    pypdf = pytest.importorskip("pypdf")
+    excel(command, path, tmp_path / name)
+    return pypdf.PdfReader(str(tmp_path / name), strict=True)
+
+
+def test_export_to_pdf(tmp_path):
+    source = tmp_path / "a.csv"
+    source.write_text("Tên hàng,Số\nbút bi,12\nTổng,=SUM(B2:B2)*2\n", encoding="utf-8")
+    reader = export(tmp_path, source)
+    assert len(reader.pages) == 1
+    assert [float(v) for v in reader.pages[0].mediabox] == [0, 0, 842, 595]
+    assert reader.pages[0].extract_text().split() == ["Tên", "hàng", "Số", "bút", "bi", "12", "Tổng", "24"]
+    assert (tmp_path / "o.pdf").read_bytes() == export(tmp_path, source, "c.pdf", "convert").stream.getvalue()
+
+
+def test_a_large_sheet_spreads_over_pages(tmp_path):
+    source = tmp_path / "big.csv"
+    source.write_text("".join(",".join(f"r{r}c{c}" for c in range(20)) + "\n" for r in range(100)))
+    reader = export(tmp_path, source)
+    # 8 columns of 96 across and 23 rows down per page: 3 strips of 5 pages
+    assert len(reader.pages) == 15
+    words = [page.extract_text().split() for page in reader.pages]
+    assert words[0][0] == "r0c0" and words[0][-1] == "r22c7"
+    assert words[4][-1] == "r99c7" and words[5][0] == "r0c8" and words[14][-1] == "r99c19"
+    assert sorted(w for page in words for w in page) == sorted(f"r{r}c{c}" for r in range(100) for c in range(20))
+
+
+def test_an_empty_or_huge_sheet_and_ctrl_p(tmp_path):
+    empty = tmp_path / "e.csv"
+    empty.write_text("")
+    assert len(export(tmp_path, empty).pages) == 1
+    huge = script(tmp_path, "", "h.asht")
+    excel("eval", huge, "--get", "A1")
+    (tmp_path / "far.csv").write_text("x\n" * 60_000)
+    excel("export", tmp_path / "far.csv", tmp_path / "far.pdf", code=1)
+    assert not (tmp_path / "far.pdf").exists()
+    script(tmp_path, "5" + ENTER + ctrl("p"))
+    assert (tmp_path / "s.pdf").read_bytes()[:5] == b"%PDF-"

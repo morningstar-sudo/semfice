@@ -32,8 +32,8 @@ extern grapheme_prev
 extern linebreak
 extern linebreak_set_table
 extern asset_map
-extern plugin_load
-extern plugin_symbol
+extern export_pages
+extern pdf_beside
 extern text_set_font
 extern text_measure
 extern cmd_new
@@ -163,11 +163,6 @@ c_export:    db "export", 0
 ext_bmp:     db ".bmp", 0
 s_nopicture: db "Not a picture that can be inserted (uncompressed BMP, 24 or 32 bit)", 0
 c_dash_o:    db "-o", 0
-plugin_pdf:  db "plugins/pdf", 0
-n_free:      db "sf_free", 0
-n_draw:      db "sf_pdf_draw", 0
-s_nopdf:     db "PDF export is not available (plugins/pdf is missing)", 0
-s_pdffail:   db "Could not export the PDF", 0
 s_exported:  db "Exported the PDF next to the file", 0
 s_savefirst: db "Save the presentation first", 0
 e_open:      db "slides: cannot read that presentation", 10, 0
@@ -203,8 +198,6 @@ snapshot:    resd 1               ; serialising for undo: pictures by number
 alignb 8
 images:      resb MAX_IMAGES * IM_SIZE
 alignb 8
-pdf_draw_call: resq 1
-pdf_free:    resq 1
 face_files:  resq 8               ; {pointer, length} of the faces
 page_ends:   resd MAX_SLIDES
 pdf_name:    resb 4200
@@ -1606,42 +1599,10 @@ PROC set_colour
 ENDPROC set_colour
 
 ; --------------------------------------------------------------------- PDF
-; load_pdf() -> eax=1 when the plugin is ready (loaded on first use)
-PROC load_pdf
-  cmp qword [pdf_draw_call], 0
-  jne .ready
-  lea rdi, [plugin_pdf]
-  call plugin_load
-  test rax, rax
-  jz .no
-  mov rbx, rax
-  mov rdi, rax
-  lea rsi, [n_free]
-  call plugin_symbol
-  test rax, rax
-  jz .no
-  mov [pdf_free], rax
-  mov rdi, rbx
-  lea rsi, [n_draw]
-  call plugin_symbol
-  test rax, rax
-  jz .no
-  mov [pdf_draw_call], rax
-.ready:
-  mov eax, 1
-  EPILOG
-.no:
-  xor eax, eax
-  EPILOG
-ENDPROC load_pdf
-
 ; export_to(rdi=path) -> rax=0 on success, else the message to show.
 ; Each slide is recorded at 960 x 540, the same commands the screen uses.
 PROC export_to
   mov r15, rdi
-  call load_pdf
-  test eax, eax
-  jz .missing
   mov rdi, [cmds]
   call cmd_reset
   mov r12d, [current]
@@ -1663,67 +1624,25 @@ PROC export_to
   cmp ebx, [deck_count]
   jb .slide
   mov [current], r12d
-  mov rax, [cmds]
-  mov rdi, [rax]
+  mov rdi, [cmds]
   lea rsi, [page_ends]
   mov edx, [deck_count]
-  lea rcx, [face_files]
-  mov r8d, SLIDE_W << 16 | (SLIDE_W * 9 / 16)
-  call [pdf_draw_call]
-  test rax, rax
-  jz .fail
-  mov r13, rax
-  mov rdi, r15
-  mov rsi, rax
-  call pal_write_file
-  mov r14d, eax
-  mov rdi, r13
-  call [pdf_free]
-  test r14d, r14d
-  jz .fail
-  xor eax, eax
-  EPILOG
-.missing:
-  lea rax, [s_nopdf]
-  EPILOG
-.fail:
-  lea rax, [s_pdffail]
+  mov ecx, SLIDE_W << 16 | (SLIDE_W * 9 / 16)
+  lea r8, [face_files]
+  mov r9, r15
+  call export_pages
   EPILOG
 ENDPROC export_to
 
 ; export_beside(): Ctrl+P writes <file name without extension>.pdf
 PROC export_beside
   call leave_text
-  mov rsi, [filename]
-  cmp byte [rsi], 0
+  mov rdi, [filename]
+  cmp byte [rdi], 0
   je .noname
-  lea rdi, [pdf_name]
-  xor ecx, ecx                    ; length
-  xor edx, edx                    ; position of the extension dot
-.copy:
-  mov al, [rsi + rcx]
-  test al, al
-  jz .copied
-  mov [rdi + rcx], al
-  cmp al, '/'
-  je .separator
-  cmp al, 0x5C
-  je .separator
-  cmp al, '.'
-  jne .next
-  mov edx, ecx
-  jmp .next
-.separator:
-  xor edx, edx
-.next:
-  inc ecx
-  cmp ecx, 4090
-  jb .copy
-.copied:
-  test edx, edx
-  cmovnz ecx, edx
-  mov dword [rdi + rcx], ".pdf"
-  mov byte [rdi + rcx + 4], 0
+  lea rsi, [pdf_name]
+  call pdf_beside
+  mov rdi, rax
   call export_to
   test rax, rax
   jnz .say

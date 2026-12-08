@@ -67,7 +67,9 @@ Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + s
 | T4.5 | Dán công thức tương đối | Đạt |
 | T4.6 | `excel eval` và CSV | Đạt (100.000 dòng; không mở cửa sổ) |
 
-Chức năng còn thiếu: đổi độ rộng cột / chiều cao hàng, định dạng ô, nhiều sheet, mở file theo kiểu lazy mmap, xuất PDF, chèn / xoá hàng cột.
+Đã có thêm: kéo đổi độ rộng cột (lưu trong `.asht`), xuất PDF A4 ngang (`excel export`, `Ctrl+P`).
+
+Chức năng còn thiếu: đổi chiều cao hàng, định dạng ô, nhiều sheet, mở file theo kiểu lazy mmap, chèn / xoá hàng cột.
 
 Đính chính cho T4.2: cột thứ 50.000 có tên **`BUYB`** (`BWRP` là cột 51.184).
 

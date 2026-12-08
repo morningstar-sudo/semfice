@@ -45,7 +45,8 @@ The bundled fonts are Noto Sans, under the SIL Open Font License
 
 Type to replace a cell, `Ctrl+U` or double click to edit it, `Enter` / `Tab`
 to commit, `Ctrl+C` `Ctrl+X` `Ctrl+V` (copied formulas follow their new
-position), `Ctrl+D` fill down. Formulas: `+ - * / ^ & % = <> < > <= >=`,
+position), `Ctrl+D` fill down; drag a border between column
+letters to resize; `Ctrl+P` exports a PDF. Formulas: `+ - * / ^ & % = <> < > <= >=`,
 `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, relative and `$` absolute
 references. Files: `.asht`, `.csv`, `.tsv` (CSV keeps only shown values).
 
@@ -55,6 +56,7 @@ Headless:
     excel query FILE A1:C10                   # CSV on standard output
     excel convert in.csv out.asht
     excel render FILE OUT.bmp
+    excel export FILE OUT.pdf                 # A4 landscape
 
 ## Slides
 
