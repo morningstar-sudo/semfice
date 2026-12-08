@@ -21,6 +21,13 @@ extern g_tokens
 section .rodata
 strings:
 s_home:    db "Home", 0
+s_filetab: db "File", 0
+s_bold:    db "B", 0
+s_italic:  db "I", 0
+s_under:   db "U", 0
+s_grow:    db "A+", 0
+s_shrink:  db "A-", 0
+g_font:    db "Font", 0
 s_view:    db "View", 0
 s_paste:   db "Paste", 0
 s_cut:     db "Cut", 0
@@ -46,26 +53,34 @@ g_typing:  db "Typing", 0
 %endmacro
 
 tabs:
-  dw s_home - strings, s_view - strings
-%define TAB_COUNT 2
+  dw s_home - strings, s_filetab - strings, s_view - strings
+%define TAB_COUNT 3
 tab_items:
-  dw home - items, view - items
+  dw home - items, filetab - items, view - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
   ITEM R_BUTTON, CMD_CUT, s_cut
   ITEM R_BUTTON, CMD_COPY, s_copy
   ITEM R_GROUP, 0, g_clip
+  ITEM R_BUTTON, CMD_BOLD, s_bold
+  ITEM R_BUTTON, CMD_ITALIC, s_italic
+  ITEM R_BUTTON, CMD_UNDERLINE, s_under
+  ITEM R_BUTTON, CMD_GROW, s_grow
+  ITEM R_BUTTON, CMD_SHRINK, s_shrink
+  ITEM R_GROUP, 0, g_font
   ITEM R_BUTTON, CMD_UNDO, s_undo
   ITEM R_BUTTON, CMD_REDO, s_redo
   ITEM R_GROUP, 0, g_edit
   ITEM R_BUTTON, CMD_FIND, s_find
   ITEM R_BUTTON, CMD_REPLACE, s_replace
   ITEM R_GROUP, 0, g_search
+  ITEM R_END, 0, s_home
+filetab:
   ITEM R_BUTTON, CMD_SAVE, s_save
   ITEM R_BUTTON, CMD_EXPORT, s_export
   ITEM R_GROUP, 0, g_file
-  ITEM R_END, 0, s_home
+  ITEM R_END, 0, s_filetab
 view:
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look

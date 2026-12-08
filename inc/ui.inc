@@ -15,6 +15,11 @@
 %define CMD_REPLACE  9
 %define CMD_THEME    10
 %define CMD_IME      11
+%define CMD_BOLD     12
+%define CMD_ITALIC   13
+%define CMD_UNDERLINE 14
+%define CMD_GROW     15
+%define CMD_SHRINK   16
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; theme tokens (dword colours), index into g_tokens

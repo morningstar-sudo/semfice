@@ -224,7 +224,14 @@ PROC wndproc
 .char:                            ; control codes arrive as EV_KEY instead
   mov eax, r13d
   cmp eax, 9
-  je .printable
+  jne .not_tab
+  mov ecx, 0x11                   ; Ctrl+I also arrives as a tab character
+  WCALL GetKeyState
+  test ax, 0x8000
+  jnz .zero
+  mov eax, 9
+  jmp .printable
+.not_tab:
   cmp eax, 32
   jb .zero
   cmp eax, 127

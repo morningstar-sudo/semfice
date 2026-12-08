@@ -26,10 +26,13 @@ A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 `Ctrl+P` exports a PDF. Headless commands: `word read FILE`,
 `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-No formatting or page view yet. A file that is not
+Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
+files.
+
+No paragraph alignment or page view yet. A file that is not
 valid UTF-8 is not opened and is never overwritten.
 
-The bundled font is Noto Sans, under the SIL Open Font License
+The bundled fonts are Noto Sans, under the SIL Open Font License
 (`assets/fonts/OFL.txt`).
 
 ## Releases

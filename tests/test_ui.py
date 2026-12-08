@@ -8,6 +8,7 @@ from test_gfx import Surface, gfx  # noqa: F401
 from test_word import run, text
 
 SAVE, EXPORT, UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE, THEME, IME = range(1, 12)
+BOLD, ITALIC, UNDERLINE, GROW, SHRINK = range(12, 17)
 TAB = 0x100
 RIBBON = 80
 
@@ -45,11 +46,15 @@ def buttons(lib, width=800):
     return {hit: centre(points) for hit, points in found.items()}
 
 
-def test_home_and_view_tabs_offer_their_commands(ui):
+def test_each_tab_offers_its_commands(ui):
+    tabs = {TAB, TAB + 1, TAB + 2}
     ui.of_ui_set_tab(0)
-    assert set(buttons(ui)) == {TAB, TAB + 1, SAVE, EXPORT, UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE}
+    assert set(buttons(ui)) == tabs | {UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE,
+                                       BOLD, ITALIC, UNDERLINE, GROW, SHRINK}
     ui.of_ui_set_tab(1)
-    assert set(buttons(ui)) == {TAB, TAB + 1, THEME, IME}
+    assert set(buttons(ui)) == tabs | {SAVE, EXPORT}
+    ui.of_ui_set_tab(2)
+    assert set(buttons(ui)) == tabs | {THEME, IME}
     ui.of_ui_set_tab(0)
 
 
@@ -87,10 +92,13 @@ def test_clicking_buttons_runs_commands(ui, tmp_path):
     assert text(tmp_path, "one two" + press(at[UNDO]) + press(at[REDO]), b"") == "one two"
     select = "\x1c\x02" * 2
     assert text(tmp_path, select + press(at[CUT]) + "\x06" + press(at[PASTE]), b"abcd") == "cdab"
-    code, _ = run(tmp_path, "pdf" + press(at[EXPORT]), name="r.txt")
+    ui.of_ui_set_tab(1)
+    file_tab = buttons(ui, 640)
+    ui.of_ui_set_tab(0)
+    code, _ = run(tmp_path, "pdf" + press(at[TAB + 1]) + press(file_tab[EXPORT]), name="r.txt")
     assert code == 0 and (tmp_path / "r.pdf").read_bytes().startswith(b"%PDF-")
     # switching tab then pressing the input method button turns Telex on
-    ui.of_ui_set_tab(1)
+    ui.of_ui_set_tab(2)
     view = buttons(ui, 640)
     ui.of_ui_set_tab(0)
-    assert text(tmp_path, press(at[TAB + 1]) + press(view[IME]) + "aa", b"") == "â"
+    assert text(tmp_path, press(at[TAB + 2]) + press(view[IME]) + "aa", b"") == "â"

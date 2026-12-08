@@ -1,4 +1,6 @@
-; Text drawing with a glyph cache. One UI font for now.
+; Text drawing with a glyph cache.
+; A "size" argument is pixels in the low 16 bits and a face slot above
+; (0 regular, 1 bold, 2 italic, 3 bold italic).
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 %include "inc/font.inc"
@@ -14,9 +16,9 @@ extern font_render
 
 section .bss
 alignb 16
-g_font:  resq 1
+faces:   resq 4
 used:    resd 1
-cache:   resq SLOTS * 2           ; key (glyph << 16 | size) + 1, bitmap
+cache:   resq SLOTS * 2           ; key (glyph << 32 | size) + 1, bitmap
 
 section .text
 
@@ -36,35 +38,59 @@ PROC cache_flush
   EPILOG
 ENDPROC cache_flush
 
-; text_set_font(rdi=file data or 0, rsi=length) -> eax=1 if usable
-PROC text_set_font
-  mov r12, rdi
-  mov r13, rsi
+; text_set_face(edi=slot 0..3, rsi=file data or 0, rdx=length) -> eax=1 ok
+PROC text_set_face
+  mov ebx, edi
+  and ebx, 3
+  mov r12, rsi
+  mov r13, rdx
   call cache_flush
-  mov rdi, [g_font]
+  lea r14, [faces]
+  mov rdi, [r14 + rbx * 8]
   call heap_free
-  mov qword [g_font], 0
+  mov qword [r14 + rbx * 8], 0
   xor eax, eax
   test r12, r12
   jz .done
   mov rdi, r12
   mov rsi, r13
   call font_open
-  mov [g_font], rax
+  mov [r14 + rbx * 8], rax
   test rax, rax
   setnz al
   movzx eax, al
 .done:
   EPILOG
+ENDPROC text_set_face
+
+; text_set_font(rdi=file data or 0, rsi=length): the regular face
+PROC text_set_font
+  mov rdx, rsi
+  mov rsi, rdi
+  xor edi, edi
+  call text_set_face
+  EPILOG
 ENDPROC text_set_font
+
+; face_of(esi=size) -> rax=font; a missing face falls back to regular
+LEAF face_of
+  mov eax, esi
+  shr eax, 16
+  and eax, 3
+  lea rcx, [faces]
+  mov rax, [rcx + rax * 8]
+  test rax, rax
+  cmovz rax, [rcx]
+  ret
 
 ; glyph_bitmap(edi=glyph, esi=size) -> rax=cached bitmap or 0
 PROC glyph_bitmap
   mov r12d, edi
   mov r13d, esi
-  mov rbx, rdi
-  shl rbx, 16
-  or rbx, rsi
+  mov ebx, edi
+  shl rbx, 32
+  mov eax, esi
+  or rbx, rax
   inc rbx                         ; key, never zero
 .lookup:
   mov rax, rbx
@@ -92,9 +118,11 @@ PROC glyph_bitmap
   jmp .lookup
 .render:
   lea r15, [r14 + rcx]
-  mov rdi, [g_font]
+  mov esi, r13d
+  call face_of
+  mov rdi, rax
   mov esi, r12d
-  mov edx, r13d
+  movzx edx, r13w
   call font_render
   test rax, rax
   jz .done
@@ -107,13 +135,15 @@ ENDPROC glyph_bitmap
 
 ; advance_px(edi=glyph, esi=size) -> eax=rounded advance in pixels
 PROC advance_px
-  mov r12d, esi
-  mov esi, edi
-  mov rdi, [g_font]
+  mov r12d, edi
+  movzx r14d, si
+  call face_of
+  mov r13, rax
+  mov rdi, rax
+  mov esi, r12d
   call font_advance
-  imul eax, r12d
-  mov rcx, [g_font]
-  mov ebx, [rcx + F_UPEM]
+  imul eax, r14d
+  mov ebx, [r13 + F_UPEM]
   mov ecx, ebx
   shr ecx, 1
   add eax, ecx
@@ -231,7 +261,7 @@ PROC text_walk, 48
   mov [LOC], edx                  ; size
   mov r14, rcx                    ; state
   xor r15d, r15d                  ; width
-  cmp qword [g_font], 0
+  cmp qword [faces], 0
   je .done
 .next:
   cmp r12, r13
@@ -244,8 +274,11 @@ PROC text_walk, 48
   jne .have_cp
   mov eax, 0xFFFD
 .have_cp:
-  mov rdi, [g_font]
-  mov esi, eax
+  mov ebx, eax
+  mov esi, [LOC]
+  call face_of
+  mov rdi, rax
+  mov esi, ebx
   call font_glyph_index
   mov ebx, eax                    ; glyph
   test r14, r14
@@ -284,4 +317,5 @@ PROC text_measure
 ENDPROC text_measure
 
 EXPORT of_text_set_font, text_set_font
+EXPORT of_text_set_face, text_set_face
 EXPORT of_text_measure, text_measure

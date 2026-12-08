@@ -10,13 +10,17 @@ opened now says so instead of closing.
 
 **Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
 
+**Formatting:** bold, italic, underline and six sizes (`Ctrl+B` `Ctrl+I`
+`Ctrl+U` `Ctrl+G` `Ctrl+K`). It is saved in `.adoc` files; other files are
+saved as plain text. PDF export does not include formatting yet.
+
 **PDF export:** `Ctrl+P` writes `<name>.pdf` (A4). The whole font is
 embedded, so files are about 600 KB.
 
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** formatting, page view, slides, spreadsheet.
+**Not yet:** paragraph alignment, page view, slides, spreadsheet.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).
