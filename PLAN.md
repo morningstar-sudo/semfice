@@ -156,6 +156,7 @@ struct ThreadContext          ; căn 64 byte, tránh false sharing
   - Userland x86-64 Linux không dùng GS, nên ta dùng GS cho cả exe lẫn `.so`. Một đường code duy nhất.
   - Thread chính và trampoline của thread mới: `arch_prctl(ARCH_SET_GS, ctx)`, là lệnh đầu tiên trước khi chạy bất kỳ code nào của core. Khi có CPU hỗ trợ FSGSBASE thì có thể dùng `wrgsbase`.
   - Truy cập: `mov rax, [gs:0]` → con trỏ `ThreadContext` (trường `.self`).
+  - **Thread mới kế thừa GS base của thread cha.** Vì vậy `ensure_tctx` phải so `ThreadContext.thread_id` với `gettid()`, không chỉ kiểm tra GS khác 0.
   - Ghi chú: `CLONE_SETTLS` chỉ đặt FS nên không dùng ở đây. Khoảng hở chỉ nằm trong trampoline vài lệnh, không chạy code core.
 - **Windows:**
   - Không tự đặt GS base được, vì GS luôn trỏ vào TEB.

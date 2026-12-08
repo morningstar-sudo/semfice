@@ -1,4 +1,23 @@
 LIBRARY kernel32.dll
 EXPORTS
+AddVectoredExceptionHandler
+CloseHandle
+CreateFileA
+CreateThread
+ExitProcess
+GetCommandLineA
+GetCurrentProcess
+GetCurrentThreadId
+GetModuleHandleW
+GetStdHandle
+GetSystemTimeAsFileTime
+SetThreadStackGuarantee
+SetUnhandledExceptionFilter
+Sleep
+TerminateProcess
+TlsAlloc
+TlsSetValue
 VirtualAlloc
 VirtualFree
+WaitForSingleObject
+WriteFile

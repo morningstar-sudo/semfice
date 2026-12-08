@@ -62,7 +62,7 @@ def exports(files):
     names = []
     for f in files:
         with open(os.path.join(ROOT, f), encoding="utf-8") as fh:
-            names += re.findall(r"^\s*EXPORT\s+(\w+)\s*,", fh.read(), re.M)
+            names += re.findall(r"^\s*EXPORT\s+(of_\w+)\s*,", fh.read(), re.M)
     return names
 
 
@@ -109,6 +109,7 @@ def build(target, release=False):
     pal = "pal/win64" if target == "win64" else "pal/linux"
     lib_files = sources(pal, *[d for d in LIB_DIRS])
     lib_objs = assemble(target, lib_files, release)
+    entry_objs = assemble(target, sources(pal + "/entry"), release)
 
     if target == "win64":
         libs = import_libs()
@@ -121,14 +122,14 @@ def build(target, release=False):
             subsystem = "console" if app == "crashtest" else "windows"
             run(link + [f"/subsystem:{subsystem}", "/entry:start", "/machine:x64",
                         "/nodefaultlib", f"/out:out/win64/{app}.exe"]
-                + debug + objs + lib_objs + libs)
+                + debug + entry_objs + objs + lib_objs + libs)
     else:
         link = find_tool("ld.lld")
         run(link + ["-shared", "-z", "noexecstack", "-o", "out/linux/libcore.so"] + lib_objs)
         for app in apps():
             objs = assemble(target, sources(f"apps/{app}"), release)
             run(link + ["-static", "-z", "noexecstack", "-e", "_start",
-                        "-o", f"out/linux/{app}"] + objs + lib_objs)
+                        "-o", f"out/linux/{app}"] + entry_objs + objs + lib_objs)
     print(f"built {target}")
 
 

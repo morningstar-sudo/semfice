@@ -1,0 +1,48 @@
+; Process entry (Linux). Calls app_main(rdi=first argument or "").
+%include "inc/abi.inc"
+%include "inc/tctx.inc"
+extern app_main
+extern crash_install
+extern tctx_bind
+extern altstack_set
+
+%define SYS_gettid      186
+%define SYS_exit_group  231
+%define ALT_SZ          65536
+
+section .rodata
+empty: db 0
+
+section .bss
+alignb 64
+main_tctx: resb TC_SIZE
+alignb 16
+main_alt:  resb ALT_SZ
+
+section .text
+global _start
+_start:
+  xor ebp, ebp
+  mov rbx, rsp                    ; [rbx]=argc, [rbx+8..]=argv
+  and rsp, -16
+  lea rax, [rbx + 4096]           ; argv/envp live above; good enough as top
+  mov [main_tctx + TC_STACK_HI], rax
+  mov eax, SYS_gettid
+  syscall
+  mov [main_tctx + TC_ID], rax
+  lea rdi, [main_tctx]
+  call tctx_bind
+  lea rdi, [main_alt]
+  mov esi, ALT_SZ
+  call altstack_set
+  call crash_install
+  lea rdi, [empty]
+  cmp qword [rbx], 2
+  jb .run
+  mov rdi, [rbx + 16]
+.run:
+  call app_main
+  mov edi, eax
+  mov eax, SYS_exit_group
+  syscall
+  ud2
