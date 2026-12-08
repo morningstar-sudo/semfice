@@ -777,3 +777,84 @@ def test_tall_rows_take_more_pages(tmp_path):
     pages = [p.extract_text().split() for p in export(tmp_path, path).pages]
     assert len(pages) == 2 and pages[0][0] == "r0" and pages[1][-1] == "r19"
     assert sum(len(p) for p in pages) == 20
+
+
+def tab(index):
+    """Click sheet tab `index` in the bottom bar (view 640 high)."""
+    return "\x1d" + chr((8 + 72 * index + 36) // 8) + chr(78) + "\x16"
+
+
+def plus(count):                 # the buttons follow the tabs
+    return "\x1d" + chr((8 + 72 * count + 14) // 8) + chr(78) + "\x16"
+
+
+def minus(count):
+    return "\x1d" + chr((8 + 72 * count + 44) // 8) + chr(78) + "\x16"
+
+
+def sheets_of(path):
+    """Each sheet's shown A1, through the command line."""
+    data = path.read_bytes()
+    count = struct.unpack_from("<I", data, 8)[0] if data[:8] == b"SFBOOK1\0" else 1
+    return [excel("eval", path, "--sheet", i + 1, "--get", "A1").rstrip("\n") for i in range(count)]
+
+
+def test_adding_and_switching_sheets(tmp_path):
+    path = script(tmp_path, "one" + ENTER + plus(1) + "two" + ENTER + plus(2) + "three" + ENTER)
+    assert path.read_bytes()[:8] == b"SFBOOK1\0"
+    assert sheets_of(path) == ["one", "two", "three"]
+    assert script(tmp_path, "").read_bytes() == path.read_bytes()
+    # each sheet keeps its own cursor; typing goes to the one shown
+    path = script(tmp_path, tab(2) + "THREE" + ENTER + tab(0) + "ONE" + ENTER + "below" + ENTER)
+    assert sheets_of(path) == ["ONE", "two", "THREE"]
+    assert table(path) == [["ONE"], ["below"]]                   # query: the first sheet
+    assert excel("eval", path, "--sheet", 2, "--set", "B1==A1&A1", "--get", "B1") == "twotwo\n"
+
+
+def test_removing_sheets_and_undo(tmp_path):
+    start = script(tmp_path, "a" + ENTER + plus(1) + "b" + ENTER + plus(2) + "c" + ENTER).read_bytes()
+    path = script(tmp_path, tab(1) + minus(3))
+    assert sheets_of(path) == ["a", "c"]
+    path.write_bytes(start)
+    assert script(tmp_path, tab(1) + minus(3) + ctrl("z")).read_bytes() == start
+    assert sheets_of(script(tmp_path, tab(1) + minus(3) + ctrl("z") + ctrl("y"))) == ["a", "c"]
+    # down to one sheet the plain format returns, and the last one stays
+    path = script(tmp_path, minus(2) + minus(1) + minus(1))
+    assert path.read_bytes()[:8] == b"SFSHT1\0\0" and table(path) == [["c"]]
+
+
+def test_undo_works_across_sheets(tmp_path):
+    keys = "a" + ENTER + plus(1) + "b" + ENTER + tab(0) + ctrl("z") + ctrl("z") + ctrl("z")
+    path = script(tmp_path, keys)                                 # typed b, added sheet, typed a
+    assert path.read_bytes()[:8] == b"SFSHT1\0\0" and table(path) == []
+    path = script(tmp_path, keys + ctrl("y") * 3, "r.asht")
+    assert sheets_of(path) == ["a", "b"]
+
+
+def test_copy_between_sheets_pastes_values(tmp_path):
+    keys = "5" + TAB + "=A1*2" + ENTER + HOME + UP + shift(RIGHT) + ctrl("c") + plus(1) + ctrl("v")
+    path = script(tmp_path, keys)
+    assert excel("eval", path, "--sheet", 2, "--set", "A1=100", "--get", "B1") == "10\n"
+
+
+def test_many_sheets_and_pdf(tmp_path):
+    keys = "s1" + ENTER
+    for i in range(2, 41):
+        keys += plus(min(i - 1, 8)) + f"s{i}" + ENTER
+    path = script(tmp_path, keys)
+    names = sheets_of(path)
+    assert len(names) == 32 and names[:3] == ["s1", "s2", "s3"]   # 32 at most
+    reader = export(tmp_path, path)
+    assert len(reader.pages) == 32 and reader.pages[4].extract_text().strip() == "s5"
+
+
+@pytest.mark.parametrize("damage", [
+    lambda d: d[:-3], lambda d: d + b"x", lambda d: d[:8] + struct.pack("<I", 0) + d[12:],
+    lambda d: d[:8] + struct.pack("<I", 99) + d[12:], lambda d: d[:12] + struct.pack("<Q", 10 ** 12) + d[20:],
+])
+def test_damaged_workbooks_are_refused(tmp_path, damage):
+    good = script(tmp_path, "a" + ENTER + plus(1) + "b" + ENTER).read_bytes()
+    bad = tmp_path / "bad.asht"
+    bad.write_bytes(damage(good))
+    excel("query", bad, code=1)
+    excel("eval", bad, "--sheet", 3, "--get", "A1", code=1)

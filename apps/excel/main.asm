@@ -2,7 +2,7 @@
 ;   excel [file]                       edit (.asht, .csv, .tsv)
 ;   excel eval FILE [--set A1=VALUE]... [--get A1]...
 ;                                      apply, recalculate, print (no save)
-;   excel query FILE [A1:C10]          shown values as CSV
+;   excel query FILE [A1:C10]          shown values as CSV (first sheet)
 ;   excel convert IN OUT               by the extension of OUT
 ;   excel render FILE OUT.bmp          picture of the window
 ;   excel --script KEYS FILE           apply a key script, save
@@ -110,6 +110,9 @@ extern g_tokens
 %define PAGE_H    595
 %define MARGIN    36
 %define MAX_PAGES 2000
+%define MAX_SHEETS 32             ; in one workbook
+%define SHEET_TAB_W 72
+%define TABS_SHOWN  8
 %define ROW_H     22
 %define STATUS_H  24
 %define FONT      14
@@ -133,6 +136,8 @@ extern g_tokens
 %define KIND_STYLE  3             ; style U_OLDLEN -> U_NEWLEN
 %define KIND_HSHIFT 4             ; heights moved: row U_COL, U_NEWLEN lines
 %define KIND_HEIGHT 5             ; row U_COL had height U_NEWLEN
+%define KIND_SHEET  6             ; sheet U_COL added (U_NEWLEN 1) or removed
+%define U_SHEET     (U_KIND + 4)  ; which sheet the other kinds belong to
 %define ACTIONS   1000
 
 %define ACT_NONE   0
@@ -159,6 +164,11 @@ face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
+c_sheet:     db "--sheet", 0
+book_magic:  db "SFBOOK1", 0
+s_sheetname: db "Sheet", 0
+s_plus:      db "+", 0
+s_minus:     db "-", 0
 c_export:    db "export", 0
 s_exported:  db "Exported the PDF next to the file", 0
 s_savefirst: db "Save the sheet first", 0
@@ -202,6 +212,14 @@ nkeys:       resd 1
 copied:      resd 1               ; a copy (not a cut) is on the clipboard
 copy_range:  resd 4
 canvas:      resb 24
+alignb 8
+book:        resq MAX_SHEETS      ; `sheet` is book[cur_sheet]
+views:       resd MAX_SHEETS * 6  ; cursor, anchor and scroll of each
+staged:      resq MAX_SHEETS      ; sheets just read from a file
+book_count:  resd 1
+cur_sheet:   resd 1
+staged_count: resd 1
+copy_sheet:  resd 1
 alignb 8
 face_files:  resq 8               ; {pointer, length} of the faces
 page_ends:   resd MAX_PAGES
@@ -643,7 +661,15 @@ PROC forget_from
   imul r12, rbx, U_SIZE
   add r12, [changes]
   mov rdi, [r12 + U_OLD]
+  cmp dword [r12 + U_KIND], KIND_SHEET
+  jne .text
+  test rdi, rdi                   ; a sheet the record still owns
+  jz .new
+  call sheet_free
+  jmp .new
+.text:
   call heap_free
+.new:
   mov rdi, [r12 + U_NEW]
   call heap_free
   inc rbx
@@ -713,7 +739,9 @@ PROC record
   call keep
   mov [rbx + U_OLD], rax
   mov [rbx + U_OLDLEN], r14
-  mov qword [rbx + U_KIND], KIND_CELL
+  mov dword [rbx + U_KIND], KIND_CELL
+  mov eax, [cur_sheet]
+  mov [rbx + U_SHEET], eax
   xor eax, eax
   mov [rbx + U_NEW], rax
   mov [rbx + U_NEWLEN], rax
@@ -727,6 +755,25 @@ PROC record
 .oom:
   ud2
 ENDPROC record
+
+; record_sheet(edi=index, esi=1 added / -1 removed, rdx=sheet owned or 0)
+PROC record_sheet
+  mov r12d, edi
+  mov r13d, esi
+  mov r14, rdx
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov rbx, rax
+  mov rdi, [rbx + U_OLD]
+  call heap_free
+  mov [rbx + U_OLD], r14
+  mov dword [rbx + U_KIND], KIND_SHEET
+  mov [rbx + U_COL], r12d
+  movsxd rax, r13d
+  mov [rbx + U_NEWLEN], rax
+  EPILOG
+ENDPROC record_sheet
 
 ; recorded(rdi=record): note what the cell holds now
 PROC recorded
@@ -768,6 +815,32 @@ ENDPROC set_cell
 PROC replay
   mov rbx, rdi
   mov r12d, esi
+  mov eax, [rbx + U_KIND]
+  cmp eax, KIND_SHEET
+  jne .of_a_sheet
+  mov eax, [rbx + U_NEWLEN]       ; +1 added, -1 removed
+  test r12d, r12d
+  jnz .direction
+  neg eax
+.direction:
+  test eax, eax
+  js .take_out
+  mov edi, [rbx + U_COL]
+  mov rsi, [rbx + U_OLD]
+  mov qword [rbx + U_OLD], 0
+  call book_insert
+  jmp .handled
+.take_out:
+  mov edi, [rbx + U_COL]
+  call book_remove
+  mov [rbx + U_OLD], rax
+  jmp .handled
+.of_a_sheet:
+  mov edi, [rbx + U_SHEET]
+  cmp edi, [cur_sheet]
+  je .there
+  call show_sheet
+.there:
   mov eax, [rbx + U_KIND]
   cmp eax, KIND_WIDTH
   jne .not_width
@@ -1128,6 +1201,313 @@ PROC type_char, 16
   EPILOG
 ENDPROC type_char
 
+; ------------------------------------------------------------- the workbook
+; keep_view / take_view: the cursor and scrolling belong to each sheet
+LEAF keep_view
+  imul eax, dword [cur_sheet], 24
+  lea rcx, [views]
+  movups xmm0, [cur_row]          ; cursor and anchor
+  movups [rcx + rax], xmm0
+  mov rdx, [top_row]              ; top row, left column
+  mov [rcx + rax + 16], rdx
+  ret
+
+LEAF take_view
+  imul eax, dword [cur_sheet], 24
+  lea rcx, [views]
+  movups xmm0, [rcx + rax]
+  movups [cur_row], xmm0
+  mov rdx, [rcx + rax + 16]
+  mov [top_row], rdx
+  mov eax, [cur_sheet]
+  lea rcx, [book]
+  mov rax, [rcx + rax * 8]
+  mov [sheet], rax
+  ret
+
+; show_sheet(edi=index < book_count)
+PROC show_sheet
+  cmp edi, [book_count]
+  jae .done
+  mov ebx, edi
+  call keep_view
+  mov [cur_sheet], ebx
+  call take_view
+.done:
+  EPILOG
+ENDPROC show_sheet
+
+; book_insert(edi=index, rsi=sheet): and show it
+PROC book_insert
+  mov r12d, edi
+  mov r13, rsi
+  call keep_view
+  mov eax, [book_count]
+.up:
+  cmp eax, r12d
+  jle .place
+  lea rcx, [book]
+  mov rdx, [rcx + rax * 8 - 8]
+  mov [rcx + rax * 8], rdx
+  imul ecx, eax, 24
+  lea rdx, [views]
+  movups xmm0, [rdx + rcx - 24]
+  movups [rdx + rcx], xmm0
+  mov r8, [rdx + rcx - 8]
+  mov [rdx + rcx + 16], r8
+  dec eax
+  jmp .up
+.place:
+  lea rcx, [book]
+  mov [rcx + r12 * 8], r13
+  imul eax, r12d, 24
+  lea rcx, [views]
+  xor edx, edx
+  mov [rcx + rax], rdx
+  mov [rcx + rax + 8], rdx
+  mov [rcx + rax + 16], rdx
+  inc dword [book_count]
+  mov [cur_sheet], r12d
+  call take_view
+  EPILOG
+ENDPROC book_insert
+
+; book_remove(edi=index) -> rax=the sheet taken out (now the caller's)
+PROC book_remove
+  mov r12d, edi
+  call keep_view
+  lea rcx, [book]
+  mov r13, [rcx + r12 * 8]
+  mov eax, r12d
+.down:
+  lea edx, [rax + 1]
+  cmp edx, [book_count]
+  jae .removed
+  lea rcx, [book]
+  mov r8, [rcx + rdx * 8]
+  mov [rcx + rax * 8], r8
+  imul ecx, eax, 24
+  lea r8, [views]
+  movups xmm0, [r8 + rcx + 24]
+  movups [r8 + rcx], xmm0
+  mov r9, [r8 + rcx + 40]
+  mov [r8 + rcx + 16], r9
+  mov eax, edx
+  jmp .down
+.removed:
+  dec dword [book_count]
+  mov eax, r12d                   ; show the one that took its place
+  mov ecx, [book_count]
+  dec ecx
+  cmp eax, ecx
+  cmova eax, ecx
+  mov [cur_sheet], eax
+  call take_view
+  mov rax, r13
+  EPILOG
+ENDPROC book_remove
+
+; sheet_command(edi=1 add after the current one, -1 remove the current one)
+PROC sheet_command
+  mov ebx, edi
+  call commit
+  test ebx, ebx
+  js .remove
+  cmp dword [book_count], MAX_SHEETS
+  jae .done
+  call sheet_new
+  test rax, rax
+  jz .done
+  mov r12, rax
+  call begin_action
+  mov edi, [cur_sheet]
+  inc edi
+  mov esi, 1
+  xor edx, edx
+  call record_sheet
+  mov edi, [cur_sheet]
+  inc edi
+  mov rsi, r12
+  call book_insert
+  mov dword [dirty], 1
+  EPILOG
+.remove:
+  cmp dword [book_count], 2
+  jb .done
+  call begin_action
+  mov r12d, [cur_sheet]
+  mov edi, r12d
+  call book_remove
+  mov edi, r12d
+  mov esi, -1
+  mov rdx, rax
+  call record_sheet
+  mov dword [copied], 0
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC sheet_command
+
+; book_free(): every sheet of the open workbook
+PROC book_free
+.next:
+  mov eax, [book_count]
+  test eax, eax
+  jz .done
+  dec eax
+  mov [book_count], eax
+  lea rcx, [book]
+  mov rdi, [rcx + rax * 8]
+  call sheet_free
+  jmp .next
+.done:
+  mov qword [sheet], 0
+  EPILOG
+ENDPROC book_free
+
+; install_staged(): the sheets just read become the workbook
+PROC install_staged
+  call book_free
+  lea rdi, [book]
+  lea rsi, [staged]
+  mov ecx, [staged_count]
+  mov [book_count], ecx
+  rep movsq
+  lea rdi, [views]
+  mov ecx, MAX_SHEETS * 6
+  xor eax, eax
+  rep stosd
+  mov dword [cur_sheet], 0
+  mov rax, [book]
+  mov [sheet], rax
+  EPILOG
+ENDPROC install_staged
+
+; read_book(rdi=data, rsi=length) -> rax=first sheet or 0 ; fills `staged`
+; "SFBOOK1\0", u32 sheets, then per sheet u64 length and a one-sheet image
+PROC read_book, 16
+  cmp rsi, 12
+  jb .bad
+  mov r12, rdi
+  lea r13, [rdi + rsi]
+  mov r14d, [r12 + 8]
+  test r14d, r14d
+  jz .bad
+  cmp r14d, MAX_SHEETS
+  ja .bad
+  add r12, 12
+  xor r15d, r15d                  ; sheets read
+.next:
+  cmp r15d, r14d
+  jae .done
+  lea rax, [r12 + 8]
+  cmp rax, r13
+  ja .undo
+  mov rbx, [r12]
+  mov r12, rax
+  mov rax, r13
+  sub rax, r12
+  cmp rbx, rax
+  ja .undo
+  mov rdi, r12
+  mov rsi, rbx
+  call sheet_deserialize
+  test rax, rax
+  jz .undo
+  lea rcx, [staged]
+  mov [rcx + r15 * 8], rax
+  inc r15d
+  add r12, rbx
+  jmp .next
+.done:
+  cmp r12, r13
+  jne .undo
+  mov [staged_count], r15d
+  mov rax, [staged]
+  EPILOG
+.undo:
+  test r15d, r15d
+  jz .bad
+  dec r15d
+  lea rcx, [staged]
+  mov rdi, [rcx + r15 * 8]
+  call sheet_free
+  jmp .undo
+.bad:
+  xor eax, eax
+  EPILOG
+ENDPROC read_book
+
+; write_book(rdi=path) -> eax=1: one sheet keeps the plain format
+PROC write_book, 48
+  mov r12, rdi
+  cmp dword [book_count], 1
+  jne .many
+  mov rsi, rdi
+  mov rdi, [sheet]
+  call write_sheet
+  EPILOG
+.many:
+  mov edi, 12
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov r13, rax                    ; the file so far
+  mov r14d, 12                    ; its length
+  lea rcx, [book_magic]
+  mov rcx, [rcx]
+  mov [rax], rcx
+  mov ecx, [book_count]
+  mov [rax + 8], ecx
+  xor r15d, r15d
+.sheet:
+  cmp r15d, [book_count]
+  jae .write
+  lea rcx, [book]
+  mov rdi, [rcx + r15 * 8]
+  call sheet_serialize
+  test rax, rax
+  jz .drop
+  mov rbx, rax                    ; image
+  mov [LOC], rdx                  ; its length
+  mov rdi, r13
+  lea rsi, [r14 + rdx + 8]
+  call heap_realloc
+  test rax, rax
+  jz .drop_image
+  mov r13, rax
+  mov rcx, [LOC]
+  mov [r13 + r14], rcx
+  lea rdi, [r13 + r14 + 8]
+  mov rsi, rbx
+  rep movsb
+  mov rax, [LOC]
+  lea r14, [r14 + rax + 8]
+  mov rdi, rbx
+  call heap_free
+  inc r15d
+  jmp .sheet
+.write:
+  mov rdi, r12
+  mov rsi, r13
+  mov rdx, r14
+  call pal_write_file
+  mov ebx, eax
+  mov rdi, r13
+  call heap_free
+  mov eax, ebx
+  EPILOG
+.drop_image:
+  mov rdi, rbx
+  call heap_free
+.drop:
+  mov rdi, r13
+  call heap_free
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC write_book
+
 ; ------------------------------------------------------- rows and columns
 ; one cell as it will be: {u32 old row, old column, new row (-1 deleted),
 ; new column, text pointer, length}
@@ -1154,7 +1534,7 @@ PROC restyle_cell
   mov edi, r12d
   mov esi, r13d
   call record
-  mov qword [rax + U_KIND], KIND_STYLE
+  mov dword [rax + U_KIND], KIND_STYLE
   mov [rax + U_OLDLEN], r15
   mov [rax + U_NEWLEN], r14
   mov rdi, [sheet]
@@ -1504,7 +1884,7 @@ PROC restructure, 96
   xor edi, edi
   xor esi, esi
   call record
-  mov qword [rax + U_KIND], KIND_HEIGHT
+  mov dword [rax + U_KIND], KIND_HEIGHT
   mov [rax + U_COL], r14d
   mov [rax + U_NEWLEN], r15
 .next_row:
@@ -1514,7 +1894,7 @@ PROC restructure, 96
   xor edi, edi
   xor esi, esi
   call record
-  mov qword [rax + U_KIND], KIND_HSHIFT
+  mov dword [rax + U_KIND], KIND_HSHIFT
   mov ecx, [S_AT]
   mov [rax + U_COL], ecx
   movsxd rcx, dword [S_DELTA]
@@ -1542,7 +1922,7 @@ PROC restructure, 96
   xor edi, edi
   xor esi, esi
   call record
-  mov qword [rax + U_KIND], KIND_WIDTH
+  mov dword [rax + U_KIND], KIND_WIDTH
   mov [rax + U_COL], r14d
   mov [rax + U_NEWLEN], r15
 .next_lost:
@@ -1553,7 +1933,7 @@ PROC restructure, 96
   xor edi, edi
   xor esi, esi
   call record
-  mov qword [rax + U_KIND], KIND_SHIFT
+  mov dword [rax + U_KIND], KIND_SHIFT
   mov ecx, [S_AT]
   mov [rax + U_COL], ecx
   movsxd rcx, dword [S_DELTA]
@@ -1678,6 +2058,8 @@ PROC copy_selection, 64
   mov dword [copied], 0
   cmp dword [LOC + 32], 0
   jne .cut
+  mov eax, [cur_sheet]
+  mov [copy_sheet], eax
   mov dword [copied], 1           ; paste moves the references along
   movups xmm0, [LOC]
   movups [copy_range], xmm0
@@ -1842,9 +2224,12 @@ PROC paste
   mov r13, rdx
   test r12, r12
   jz .done
-  ; is it still what we copied?
+  ; is it still what we copied, on this sheet?
   cmp dword [copied], 0
   je .foreign
+  mov eax, [copy_sheet]
+  cmp eax, [cur_sheet]
+  jne .foreign
   cmp r13, [copy_len]
   jne .foreign
   mov rsi, [copy_text]
@@ -1866,6 +2251,9 @@ PROC paste
 .headless:
   cmp dword [copied], 0
   je .own_text
+  mov eax, [copy_sheet]
+  cmp eax, [cur_sheet]
+  jne .own_text
   call paste_cells
   EPILOG
 .own_text:
@@ -2029,6 +2417,18 @@ PROC read_sheet
   mov r14, rdx
   cmp r14, 8
   jb .csv
+  cmp dword [r13], "SFBO"
+  jne .single
+  mov rdi, r13
+  mov rsi, r14
+  call read_book
+  mov rbx, rax
+  mov rdi, r13
+  call heap_free
+  mov rax, rbx
+  mov edx, 1
+  EPILOG
+.single:
   cmp dword [r13], "SFSH"
   jne .csv
   mov rdi, r13
@@ -2065,6 +2465,8 @@ PROC read_sheet
   call sheet_free
   xor ebx, ebx
 .release:
+  mov [staged], rbx
+  mov dword [staged_count], 1
   mov rdi, r13
   call heap_free
   mov rax, rbx
@@ -2135,14 +2537,10 @@ PROC load
   call sheet_new
   test rax, rax
   jz .failed
+  mov [staged], rax
+  mov dword [staged_count], 1
 .loaded:
-  mov rbx, rax
-  mov rdi, [sheet]
-  test rdi, rdi
-  jz .replace
-  call sheet_free
-.replace:
-  mov [sheet], rbx
+  call install_staged
   mov rdi, r12
   call set_filename
   call reset_state
@@ -2159,9 +2557,18 @@ PROC save
   mov rax, [filename]
   cmp byte [rax], 0
   je .fail
+  mov rdi, rax
+  call separator_for
+  test eax, eax
+  jnz .values
+  mov rdi, [filename]
+  call write_book
+  jmp .written
+.values:
   mov rdi, [sheet]
-  mov rsi, rax
+  mov rsi, [filename]
   call write_sheet
+.written:
   test eax, eax
   jz .fail
   mov dword [dirty], 0
@@ -2832,6 +3239,14 @@ PROC pointer_down
   EPILOG
 .no_dialog:
   mov qword [message], 0
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r13d, eax
+  jl .above_bar
+  mov edi, r12d
+  call tab_click
+  EPILOG
+.above_bar:
   cmp r13d, RIBBON_H
   jge .below
   xor edi, edi
@@ -2950,6 +3365,57 @@ LEAF release
   mov dword [sizing], 0
   mov dword [dragging], 0
   ret
+
+; first_tab() -> eax: the first sheet tab shown
+LEAF first_tab
+  mov eax, [cur_sheet]
+  sub eax, TABS_SHOWN - 1
+  jns .done
+  xor eax, eax
+.done:
+  ret
+
+; tab_click(edi=x) in the bottom bar -> eax=1 if it was on a tab or button
+PROC tab_click
+  mov eax, edi
+  sub eax, 8
+  js .no
+  xor edx, edx
+  mov ecx, SHEET_TAB_W
+  div ecx
+  mov ebx, eax                    ; position in the strip
+  mov r12d, edx
+  call first_tab
+  mov ecx, [book_count]
+  sub ecx, eax                    ; tabs from the first one on
+  mov edx, TABS_SHOWN
+  cmp ecx, edx
+  cmova ecx, edx
+  cmp ebx, ecx
+  jae .buttons
+  lea edi, [rbx + rax]
+  mov r12d, edi
+  call commit
+  mov edi, r12d
+  call show_sheet
+  jmp .yes
+.buttons:                         ; "+" and "-" after the tabs
+  jne .no
+  mov edi, 1
+  cmp r12d, 28
+  jb .command
+  mov edi, -1
+  cmp r12d, 56
+  jae .no
+.command:
+  call sheet_command
+.yes:
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC tab_click
 
 ; ------------------------------------------------------------------- drawing
 %macro RECT 5                     ; x, y, w, h, colour
@@ -3436,6 +3902,64 @@ PROC draw_bar, 16
   EPILOG
 ENDPROC draw_bar
 
+; draw_tabs() -> eax=x past the "+" and "-" buttons
+PROC draw_tabs, 48
+  call first_tab
+  mov r12d, eax                   ; sheet
+  mov r13d, 8                     ; x
+  xor r14d, r14d                  ; tabs drawn
+.tab:
+  cmp r12d, [book_count]
+  jae .buttons
+  cmp r14d, TABS_SHOWN
+  jae .buttons
+  cmp r12d, [cur_sheet]
+  jne .label
+  mov ebx, [view_h]
+  sub ebx, STATUS_H - 2
+  RECT r13d, ebx, SHEET_TAB_W - 4, STATUS_H - 4, [g_tokens + TK_PAPER * 4]
+.label:
+  lea rdi, [number]
+  lea rsi, [s_sheetname]
+  call str_append
+  mov rdi, rax
+  lea esi, [r12 + 1]
+  call fmt_dec
+  lea rdi, [number]
+  mov rsi, rax
+  sub rsi, rdi
+  lea edx, [r13 + 8]
+  mov ecx, [view_h]
+  sub ecx, 7
+  mov r8d, [g_tokens + TK_STATUS_INK * 4]
+  cmp r12d, [cur_sheet]
+  jne .draw
+  mov r8d, [g_tokens + TK_INK * 4]
+.draw:
+  call draw_str
+  add r13d, SHEET_TAB_W
+  inc r12d
+  inc r14d
+  jmp .tab
+.buttons:
+  lea rdi, [s_plus]
+  mov esi, 1
+  lea edx, [r13 + 10]
+  mov ecx, [view_h]
+  sub ecx, 7
+  mov r8d, [g_tokens + TK_STATUS_INK * 4]
+  call draw_str
+  lea rdi, [s_minus]
+  mov esi, 1
+  lea edx, [r13 + 38]
+  mov ecx, [view_h]
+  sub ecx, 7
+  mov r8d, [g_tokens + TK_STATUS_INK * 4]
+  call draw_str
+  lea eax, [r13 + 56]
+  EPILOG
+ENDPROC draw_tabs
+
 PROC draw_status, 48
   mov ebx, [view_h]
   sub ebx, STATUS_H
@@ -3443,6 +3967,8 @@ PROC draw_status, 48
   mov rdi, [cmds]
   mov esi, FONT
   call cmd_font_size
+  call draw_tabs
+  mov r13d, eax                   ; where the tabs end
   mov r12, [message]
   test r12, r12
   jz .total
@@ -3450,7 +3976,7 @@ PROC draw_status, 48
   call cstr_len
   mov rsi, rax
   mov rdi, r12
-  mov edx, 12
+  lea edx, [r13 + 12]
   mov ecx, [view_h]
   sub ecx, 7
   mov r8d, [g_tokens + TK_STATUS_INK * 4]
@@ -3677,12 +4203,12 @@ PROC export_to, 64
   %define X_C1    LOC + 16
   %define X_THEME LOC + 20
   %define X_ROWS  LOC + 24
+  %define X_BACK  LOC + 28
   mov [X_PATH], rdi
-  mov rdi, [sheet]
-  call sheet_recalc
-  mov rdi, [sheet]
-  lea rsi, [X_LAST]
-  call used_bounds
+  call keep_view
+  mov eax, [cur_sheet]
+  mov [X_BACK], eax
+  mov dword [cur_sheet], 0
   call ui_theme
   mov [X_THEME], eax
   xor edi, edi                    ; paper is white
@@ -3691,6 +4217,13 @@ PROC export_to, 64
   call cmd_reset
   mov dword [page_count], 0
   mov dword [printing], 1
+.next_sheet:
+  call take_view
+  mov rdi, [sheet]
+  call sheet_recalc
+  mov rdi, [sheet]
+  lea rsi, [X_LAST]
+  call used_bounds
   xor r12d, r12d                  ; first column of the strip
 .strip:
   mov r13d, r12d                  ; its end
@@ -3748,6 +4281,16 @@ PROC export_to, 64
   mov r12d, [X_C1]
   cmp r12d, [X_LAST + 4]
   jbe .strip
+  mov eax, [cur_sheet]            ; each sheet starts on a new page
+  inc eax
+  cmp eax, [book_count]
+  jae .all_done
+  mov [cur_sheet], eax
+  jmp .next_sheet
+.all_done:
+  mov eax, [X_BACK]
+  mov [cur_sheet], eax
+  call take_view
   mov rdi, [cmds]
   lea rsi, [page_ends]
   mov edx, [page_count]
@@ -3762,6 +4305,9 @@ PROC export_to, 64
   mov rax, rbx
   EPILOG
 .too_large:
+  mov eax, [X_BACK]
+  mov [cur_sheet], eax
+  call take_view
   mov dword [printing], 0
   mov edi, [X_THEME]
   call ui_set_theme
@@ -3817,6 +4363,38 @@ PROC eval_command, 32
   mov r13, rax
   cmp byte [r13], 0
   je .done
+  mov rdi, r13
+  lea rsi, [c_sheet]
+  call str_eq
+  test eax, eax
+  jz .not_sheet
+  lea rdi, [r12 + 1]              ; the sheet for what follows, from 1
+  call pal_arg
+  mov rdi, rax
+  xor ecx, ecx
+.digit:
+  movzx eax, byte [rdi]
+  test eax, eax
+  jz .chosen
+  sub eax, '0'
+  cmp eax, 9
+  ja .bad_ref
+  imul ecx, ecx, 10
+  add ecx, eax
+  inc rdi
+  cmp ecx, MAX_SHEETS
+  ja .bad_ref
+  jmp .digit
+.chosen:
+  sub ecx, 1
+  jc .bad_ref
+  cmp ecx, [book_count]
+  jae .bad_ref
+  mov edi, ecx
+  call show_sheet
+  add r12d, 2
+  jmp .argument
+.not_sheet:
   mov rdi, r13
   lea rsi, [c_set]
   call str_eq
@@ -4318,9 +4896,18 @@ PROC app_main, 32
   cmp eax, ".pdf"
   je .pdf
 .data:
+  mov rdi, r14
+  call separator_for
+  test eax, eax
+  jnz .csv_out
+  mov rdi, r14
+  call write_book
+  jmp .converted
+.csv_out:
   mov rdi, [sheet]
   mov rsi, r14
   call write_sheet
+.converted:
   xor eax, 1
   test eax, eax
   jz .ok

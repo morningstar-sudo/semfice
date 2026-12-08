@@ -48,7 +48,10 @@ to commit, `Ctrl+C` `Ctrl+X` `Ctrl+V` (copied formulas follow their new
 position), `Ctrl+D` fill down; drag a border between column
 letters (or row numbers) to resize; `Ctrl+P` exports a PDF. Rows and columns are inserted
 and deleted from the ribbon; formulas follow. The Format tab sets bold,
-italic, alignment, colours and number formats (CSV keeps plain values). Formulas: `+ - * / ^ & % = <> < > <= >=`,
+italic, alignment, colours and number formats (CSV keeps plain values).
+Sheet tabs are at the bottom (`+` adds, `-` removes); formulas cannot yet
+refer to another sheet. CSV holds one sheet. `excel eval FILE --sheet 2 ...`
+picks a sheet. Formulas: `+ - * / ^ & % = <> < > <= >=`,
 `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, relative and `$` absolute
 references. Files: `.asht`, `.csv`, `.tsv` (CSV keeps only shown values).
 

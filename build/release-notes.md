@@ -8,6 +8,10 @@ BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab o
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
+**New in `excel`:** several sheets in one file (tabs at the bottom, `+` and
+`-`), `excel eval --sheet N`. Formulas cannot refer to other sheets yet, and
+files with more than one sheet need this version.
+
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
 **New in `word`:** Indent and Outdent on the Layout tab, also in the PDF.
@@ -22,7 +26,7 @@ PDF export (`Ctrl+P` or `excel export FILE OUT.pdf`, A4 landscape).
 Excel's, formulas (`SUM AVERAGE MIN MAX COUNT IF ROUND ABS` and the usual
 operators), cycle detection, copy / paste with relative references, fill down,
 undo, `.asht` / `.csv` / `.tsv` files, and `excel eval`, `query`, `convert`,
-`render` without a window. No multiple sheets yet.
+`render` without a window. 
 
 **`slides`**, a first slice of the presentation program: slides with
 thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,
