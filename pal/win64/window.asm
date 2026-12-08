@@ -24,6 +24,7 @@ section .bss
 alignb 8
 global g_surface
 g_surface: resb SF_SIZE
+global hwnd
 hwnd:      resq 1
 old_style: resq 1
 old_rect:  resd 4
@@ -123,6 +124,8 @@ PROC wndproc
   je .down
   cmp r12d, 0x0202
   je .up
+  cmp r12d, 0x0113                ; WM_TIMER
+  je .timer
   cmp r12d, 0x020A                ; WM_MOUSEWHEEL
   je .wheel
   cmp r12d, 0x0100                ; WM_KEYDOWN
@@ -217,6 +220,13 @@ PROC wndproc
   mov esi, r12d
   xor edx, edx
   mov ecx, r15d
+  call ev_push
+  jmp .zero
+.timer:
+  mov edi, EV_TIMER
+  xor esi, esi
+  xor edx, edx
+  xor ecx, ecx
   call ev_push
   jmp .zero
 .wheel:
@@ -610,6 +620,16 @@ PROC win_fullscreen
 .done:
   EPILOG
 ENDPROC win_fullscreen
+
+; win_set_timer(edi=milliseconds): deliver EV_TIMER repeatedly
+PROC win_set_timer
+  mov r8d, edi
+  mov rcx, [hwnd]
+  mov edx, 1
+  xor r9d, r9d
+  WCALL SetTimer
+  EPILOG
+ENDPROC win_set_timer
 
 ; win_disable_shm(): only meaningful on X11
 LEAF win_disable_shm

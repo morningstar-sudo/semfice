@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Changes:** on Windows, Open and Save as use the system file dialog (Linux
+keeps the built-in chooser). The text cursor blinks. Typing in long documents
+is much faster: only the paragraph that changed is laid out again.
+
 **New: `slides`**, a first slice of the presentation program: slides with
 thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,
 colour, order), Vietnamese typing, undo, full screen presentation

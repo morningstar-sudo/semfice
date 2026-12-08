@@ -15,6 +15,17 @@ section .text
 LEAF ev_push
   lea r8, [queue]
   mov eax, [tail]
+  cmp edi, EV_TIMER
+  jne .not_timer
+  cmp eax, [head]
+  je .append
+  lea r9d, [rax - 1]
+  and r9d, QLEN - 1
+  shl r9d, 4
+  cmp dword [r8 + r9], EV_TIMER
+  je .full                        ; already waiting
+  jmp .append
+.not_timer:
   cmp edi, EV_MOUSEMOVE
   jne .append
   cmp eax, [head]

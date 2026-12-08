@@ -14,6 +14,7 @@
 ;   word --keytest FILE          window test: inject keys, save
 ;   word --copy FILE             test: copy all of FILE, then keep serving
 ;   word --paste FILE            test: paste into FILE, save, exit
+;   word --blinktest             test: the caret must disappear and return
 ; Ctrl+F find / Ctrl+H replace: Enter next or replace, Tab switches field,
 ; Ctrl+A replaces all, Esc closes.
 ; Script bytes: 01 left 02 right 03 up 04 down 05 home 06 end 07 delete
@@ -80,6 +81,7 @@ extern clip_set
 extern clip_get
 extern pal_print
 extern dlg_open
+extern dlg_native
 extern dlg_active
 extern dlg_path
 extern dlg_char
@@ -89,6 +91,9 @@ extern dlg_wheel
 extern dlg_draw
 extern dlg_set_view
 extern win_set_title
+extern win_set_timer
+extern win_readback
+extern win_set_topmost
 extern pal_ticks
 extern fmt_dec
 extern pt_free
@@ -161,6 +166,7 @@ arg_script: db "--script", 0
 arg_keytest: db "--keytest", 0
 arg_copy:   db "--copy", 0
 arg_paste:  db "--paste", 0
+arg_blink:  db "--blinktest", 0
 s_ready:    db "ready", 10
 s_noclip:   db "Clipboard has no usable text", 0
 s_cannot:   db "Cannot open that file (unreadable, or not UTF-8 text)", 0
@@ -268,6 +274,11 @@ hover:      resd 1
 typing:     resd 1                ; style for new text, -1 to inherit
 pending:    resd 1                ; ACT_*
 quitting:   resd 1
+caret_off:  resd 1                ; blink phase: 1 while hidden
+caret_rect: resd 4                ; where it was last drawn
+blinking:   resd 1                ; this repaint is only the caret
+seen_on:    resd 1
+seen_off:   resd 1
 offscreen:  resd 1
 canvas:     resb 24               ; surface used instead of a window
 wrap_w:     resd 1
@@ -287,6 +298,11 @@ native:     resd 1                ; the document is an .adoc file
 alignb 8
 styles:     resq 1                ; one word per byte of `text`
 breaks:     resq 1                ; where a line may start (UAX #14)
+cache:      resq 1                ; paragraph line cache
+cache_used: resd 1
+cache_width: resd 1
+cache_zoom: resd 1
+wrapped_last: resd 1              ; paragraphs wrapped by the last layout
 
 section .text
 
@@ -525,13 +541,11 @@ PROC para_width
   EPILOG
 ENDPROC para_width
 
-; add_line(rdi=start, rsi=end)
-PROC add_line
-  mov r12, rdi
-  mov r13, rsi
+; grow_lines(): room for one more line record
+PROC grow_lines
   mov rax, [line_count]
   cmp rax, [line_cap]
-  jb .store
+  jb .done
   lea r14, [rax * 2 + 256]
   mov rdi, [lines]
   mov rsi, r14
@@ -541,7 +555,17 @@ PROC add_line
   jz .oom
   mov [lines], rax
   mov [line_cap], r14
-.store:
+.done:
+  EPILOG
+.oom:
+  ud2
+ENDPROC grow_lines
+
+; add_line(rdi=start, rsi=end)
+PROC add_line
+  mov r12, rdi
+  mov r13, rsi
+  call grow_lines
   mov rdi, r12
   mov rsi, r13
   call line_height
@@ -562,8 +586,6 @@ PROC add_line
   mov rdi, rbx
   call align_line
   EPILOG
-.oom:
-  ud2
 ENDPROC add_line
 
 ; char_at(rdi=pos) -> eax=codepoint, rdx=bytes
@@ -631,46 +653,186 @@ PROC width_of
   EPILOG
 ENDPROC width_of
 
-; layout(): break `text` into lines no wider than the page
-PROC layout, 16
-  call sync_text
-  mov rdi, [text]
-  mov rsi, [text_len]
-  mov rdx, [breaks]
-  call linebreak
-  mov qword [line_count], 0
-  mov eax, [view_w]
-  sub eax, MARGIN * 2
-  mov ecx, 32
-  cmp eax, ecx
-  cmovl eax, ecx
-  mov [wrap_w], eax
-  xor edi, edi
-  call para_width
-  mov [LOC], eax                  ; wrap width of this paragraph
-  xor r12d, r12d                  ; position
-  xor r13d, r13d                  ; line start
-  xor r14d, r14d                  ; x
-  xor r15d, r15d                  ; position after the last space
+; ---- paragraph line cache
+; Wrapping is the expensive part, so the lines of each paragraph are kept,
+; keyed by a hash of its bytes and styles. A keystroke only re-wraps the
+; paragraph that changed; undo, paste and replace need no bookkeeping.
+%define C_HASH   0
+%define C_LEN    8
+%define C_COUNT  12
+%define C_LINES  16               ; heap copy of the records, relative
+%define C_SIZE   24
+%define C_SLOTS  32768            ; power of two
+%define C_MAX    24000
+
+; lines_forget(): forget everything (page width or zoom changed)
+PROC lines_forget
+  xor ebx, ebx
+  mov r12, [cache]
+  test r12, r12
+  jz .done
+.slot:
+  imul rax, rbx, C_SIZE
+  mov rdi, [r12 + rax + C_LINES]
+  call heap_free
+  imul rax, rbx, C_SIZE
+  xor ecx, ecx
+  mov [r12 + rax + C_HASH], rcx
+  mov [r12 + rax + C_LINES], rcx
+  inc ebx
+  cmp ebx, C_SLOTS
+  jb .slot
+.done:
+  mov dword [cache_used], 0
+  EPILOG
+ENDPROC lines_forget
+
+; para_hash(rdi=start, rsi=end) -> rax, never 0. The style of the newline
+; counts too: it sets the height and alignment of an empty paragraph.
+LEAF para_hash
+  mov rax, 0xCBF29CE484222325
+  mov r8, 0x100000001B3
+  mov r9, [text]
+  mov r10, [styles]
+.byte:
+  cmp rdi, rsi
+  jae .tail
+  movzx ecx, word [r10 + rdi * 2]
+  shl ecx, 8
+  movzx edx, byte [r9 + rdi]
+  or ecx, edx
+  xor rax, rcx
+  imul rax, r8
+  inc rdi
+  jmp .byte
+.tail:
+  cmp rsi, [text_len]
+  jae .done
+  movzx ecx, word [r10 + rsi * 2]
+  or ecx, 0x1000000
+  xor rax, rcx
+  imul rax, r8
+.done:
+  or rax, 1
+  ret
+
+; cache_find(rdi=hash, esi=length) -> rax=slot holding it, or the empty slot
+; where it belongs
+LEAF cache_find
+  mov rax, rdi
+  shr rax, 40
+  and eax, C_SLOTS - 1
+.probe:
+  imul rcx, rax, C_SIZE
+  add rcx, [cache]
+  cmp qword [rcx + C_HASH], 0
+  je .done
+  cmp [rcx + C_HASH], rdi
+  jne .next
+  cmp [rcx + C_LEN], esi
+  je .done
 .next:
-  cmp r12, [text_len]
+  inc eax
+  and eax, C_SLOTS - 1
+  jmp .probe
+.done:
+  mov rax, rcx
+  ret
+
+; reuse_lines(rdi=cache slot, rsi=paragraph start): append them, moved
+PROC reuse_lines
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, [r12 + C_LINES]
+  mov r15d, [r12 + C_COUNT]
+.line:
+  test r15d, r15d
+  jz .done
+  call grow_lines
+  mov rax, [line_count]
+  LINE_PTR rbx, rax
+  movups xmm0, [r14]
+  movups xmm1, [r14 + 16]
+  movups [rbx], xmm0
+  movups [rbx + 16], xmm1
+  add [rbx], r13d                 ; start
+  add [rbx + 4], r13d             ; end
+  add [rbx + 28], r13d            ; end without trailing spaces
+  xor ecx, ecx
+  test rax, rax
+  jz .top
+  mov ecx, [rbx - 24]
+  add ecx, [rbx - 20]
+.top:
+  mov [rbx + 8], ecx
+  inc qword [line_count]
+  add r14, 32
+  dec r15d
+  jmp .line
+.done:
+  EPILOG
+ENDPROC reuse_lines
+
+; keep_lines(rdi=slot, rsi=hash, edx=paragraph length, rcx=first line,
+;            r8=paragraph start)
+PROC keep_lines
+  mov r12, rdi
+  mov [r12 + C_LEN], edx
+  mov r13, rcx                    ; first line
+  mov r14, r8
+  mov r15, rsi
+  mov rbx, [line_count]
+  sub rbx, r13                    ; lines of this paragraph
+  mov rdi, rbx
+  shl rdi, 5
+  call heap_alloc
+  test rax, rax
+  jz .done                        ; not cached, still laid out
+  mov [r12 + C_LINES], rax
+  mov [r12 + C_COUNT], ebx
+  mov [r12 + C_HASH], r15
+  inc dword [cache_used]
+  mov rdi, rax
+  mov rax, r13
+  LINE_PTR rsi, rax
+  mov rcx, rbx
+  shl rcx, 2                      ; qwords
+  rep movsq
+  mov rdi, [r12 + C_LINES]
+.rebase:
+  sub [rdi], r14d
+  sub [rdi + 4], r14d
+  sub [rdi + 28], r14d
+  add rdi, 32
+  dec rbx
+  jnz .rebase
+.done:
+  EPILOG
+ENDPROC keep_lines
+
+; wrap_paragraph(rdi=start, rsi=end): break it into lines
+PROC wrap_paragraph, 32
+  mov r13, rdi                    ; line start
+  mov r12, rdi                    ; position
+  mov [LOC + 8], rsi              ; paragraph end
+  mov rax, rdi
+  mov rsi, [LOC + 8]
+  sub rsi, rax
+  mov rdi, [text]
+  add rdi, rax
+  mov rdx, [breaks]
+  add rdx, rax
+  call linebreak
+  mov rdi, r13
+  call para_width
+  mov [LOC], eax                  ; wrap width
+  xor r14d, r14d                  ; x
+  xor r15d, r15d                  ; last break opportunity
+.next:
+  cmp r12, [LOC + 8]
   jae .end
   mov rdi, r12
   call char_at
-  cmp eax, 10
-  jne .glyph
-  mov rdi, r13
-  mov rsi, r12
-  call add_line
-  inc r12
-  mov r13, r12
-  xor r14d, r14d
-  xor r15d, r15d
-  mov rdi, r12
-  call para_width
-  mov [LOC], eax
-  jmp .next
-.glyph:
   mov ebx, eax
   cmp r12, r13
   jbe .no_opportunity
@@ -711,9 +873,107 @@ PROC layout, 16
   jmp .next
 .end:
   mov rdi, r13
-  mov rsi, [text_len]
+  mov rsi, [LOC + 8]
   call add_line
   EPILOG
+ENDPROC wrap_paragraph
+
+; layout(): lines of the whole document, re-wrapping only changed paragraphs
+PROC layout, 32
+  call sync_text
+  mov qword [line_count], 0
+  mov eax, [view_w]
+  sub eax, MARGIN * 2
+  mov ecx, 32
+  cmp eax, ecx
+  cmovl eax, ecx
+  mov [wrap_w], eax
+  cmp qword [cache], 0
+  jne .have_cache
+  mov edi, C_SLOTS * C_SIZE
+  call heap_alloc
+  test rax, rax
+  jz .oom
+  mov [cache], rax
+  mov rdi, rax
+  mov ecx, C_SLOTS * C_SIZE / 8
+  xor eax, eax
+  rep stosq
+.have_cache:
+  mov eax, [wrap_w]
+  cmp eax, [cache_width]
+  jne .invalidate
+  mov eax, [zoom_index]
+  cmp eax, [cache_zoom]
+  jne .invalidate
+  cmp dword [cache_used], C_MAX
+  jb .valid
+.invalidate:
+  call lines_forget
+  mov eax, [wrap_w]
+  mov [cache_width], eax
+  mov eax, [zoom_index]
+  mov [cache_zoom], eax
+.valid:
+  mov dword [wrapped_last], 0
+  xor r12d, r12d                  ; paragraph start
+.paragraph:
+  mov r13, r12                    ; paragraph end
+  mov rax, [text]
+.find:
+  cmp r13, [text_len]
+  jae .found
+  cmp byte [rax + r13], 10
+  je .found
+  inc r13
+  jmp .find
+.found:
+  cmp r12, [text_len]
+  jb .cached
+  ; an empty last paragraph follows the typing style: never cached
+  mov rdi, r12
+  mov rsi, r12
+  call add_line
+  EPILOG
+.cached:
+  mov rdi, r12
+  mov rsi, r13
+  call para_hash
+  mov r14, rax                    ; hash
+  mov rdi, rax
+  mov rsi, r13
+  sub rsi, r12
+  call cache_find
+  mov r15, rax                    ; slot
+  cmp qword [r15 + C_HASH], 0
+  je .miss
+  mov rdi, r15
+  mov rsi, r12
+  call reuse_lines
+  jmp .next_paragraph
+.miss:
+  mov rax, [line_count]
+  mov [LOC], rax                  ; first line of this paragraph
+  mov rdi, r12
+  mov rsi, r13
+  call wrap_paragraph
+  inc dword [wrapped_last]
+  mov rdi, r15
+  mov rsi, r14
+  mov rdx, r13
+  sub rdx, r12
+  mov rcx, [LOC]
+  mov r8, r12
+  call keep_lines
+.next_paragraph:
+  cmp r13, [text_len]
+  jae .done
+  lea r12, [r13 + 1]
+  jmp .paragraph
+.done:
+  EPILOG
+.oom:
+  ud2
 ENDPROC layout
 
 ; cursor_line() -> rax=index of the visual line holding the cursor
@@ -1700,6 +1960,20 @@ ENDPROC load
 ; open_dialog(edi=DLG_*)
 PROC open_dialog
   mov ebx, edi
+  cmp ebx, DLG_SAVE
+  ja .drawn
+  cmp dword [has_window], 0
+  je .drawn                       ; headless runs never open a system window
+  mov edi, ebx
+  mov rsi, [filename]
+  call dlg_native
+  cmp eax, -1
+  je .drawn
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.drawn:
   mov edi, [view_w]
   mov esi, [view_h]
   call dlg_set_view
@@ -3710,6 +3984,40 @@ PROC render_to
   EPILOG
 ENDPROC render_to
 
+; inside_window(edi=x, esi=y, edx=w, ecx=h): present it if it is on screen
+PROC inside_window
+  test edi, edi
+  js .done
+  test esi, esi
+  js .done
+  mov eax, edi
+  add eax, edx
+  cmp eax, [view_w]
+  jg .done
+  mov eax, esi
+  add eax, ecx
+  cmp eax, [view_h]
+  jg .done
+  call win_present
+.done:
+  EPILOG
+ENDPROC inside_window
+
+; blink(): the timer fired
+PROC blink
+  call dlg_active
+  test eax, eax
+  jnz .done
+  cmp dword [bar], BAR_CLOSED
+  jne .done
+  xor dword [caret_off], 1
+  mov dword [blinking], 1
+  call redraw
+  mov dword [blinking], 0
+.done:
+  EPILOG
+ENDPROC blink
+
 ; redraw(): lay out, keep the cursor visible, paint the whole window
 PROC redraw
   call surface_now
@@ -3800,6 +4108,13 @@ PROC redraw
   call x_of
   lea esi, [rax + MARGIN]
   mov edx, r15d
+  mov [caret_rect], esi
+  mov [caret_rect + 4], edx
+  mov dword [caret_rect + 8], 2
+  lea eax, [r14 - 2]
+  mov [caret_rect + 12], eax
+  cmp dword [caret_off], 0
+  jne .status
   mov rdi, [cmds]
   mov ecx, 2
   lea r8d, [r14 - 2]
@@ -3861,9 +4176,22 @@ PROC redraw
   mov rsi, rax
   mov rdi, [cmds]
   xor edx, edx
+  cmp dword [blinking], 0
+  je .execute
+  lea rdx, [caret_rect]
+.execute:
   call gfx_execute
   cmp dword [offscreen], 0
   jne .shown
+  cmp dword [blinking], 0
+  je .present_all
+  mov edi, [caret_rect]
+  mov esi, [caret_rect + 4]
+  mov edx, [caret_rect + 8]
+  mov ecx, [caret_rect + 12]
+  call inside_window
+  jmp .shown
+.present_all:
   call update_title
   xor edi, edi
   xor esi, esi
@@ -4245,6 +4573,16 @@ PROC app_main, 48
   jmp .window
 .not_copy:
   mov rdi, r12
+  lea rsi, [arg_blink]
+  call str_eq
+  test eax, eax
+  jz .not_blink
+  lea rax, [s_empty]
+  mov [filename], rax
+  mov r15d, 6
+  jmp .window
+.not_blink:
+  mov rdi, r12
   lea rsi, [arg_paste]
   call str_eq
   test eax, eax
@@ -4274,6 +4612,12 @@ PROC app_main, 48
   test eax, eax
   jnz .no_window
   mov dword [has_window], 1
+  mov edi, BLINK_MS
+  call win_set_timer
+  cmp r15d, 6
+  jne .not_on_top
+  call win_set_topmost            ; test only: it reads the screen
+.not_on_top:
   xor ebx, ebx                    ; keys received in keytest
 
 .loop:
@@ -4282,6 +4626,12 @@ PROC app_main, 48
   lea rdi, [LOC]
   call win_wait_event
   mov eax, [LOC]
+  cmp eax, EV_TIMER
+  je .timer
+  cmp eax, EV_MOUSEMOVE
+  je .not_input
+  mov dword [caret_off], 0        ; solid while typing or clicking
+.not_input:
   cmp eax, EV_CLOSE
   je .close
   cmp eax, EV_EXPOSE
@@ -4301,6 +4651,34 @@ PROC app_main, 48
   cmp eax, EV_WHEEL
   je .wheel
   jmp .loop
+.timer:
+  call blink
+  cmp r15d, 6
+  jne .loop
+  ; blink test: read the caret pixel after each phase
+  mov edi, [caret_rect]
+  mov esi, [caret_rect + 4]
+  add esi, 3
+  call win_readback
+  mov ecx, ACCENT
+  and ecx, 0x00FFFFFF
+  cmp eax, ecx
+  jne .hidden
+  mov dword [seen_on], 1
+  jmp .check
+.hidden:
+  mov ecx, PAPER
+  and ecx, 0x00FFFFFF
+  cmp eax, ecx
+  jne .check
+  mov dword [seen_off], 1
+.check:
+  mov eax, [seen_on]
+  and eax, [seen_off]
+  jz .loop
+  call win_close
+  xor eax, eax
+  EPILOG
 .mouse_down:
   cmp dword [LOC + 12], 1         ; left button
   jne .loop

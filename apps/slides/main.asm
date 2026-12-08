@@ -53,6 +53,7 @@ extern win_surface
 extern win_present
 extern win_wait_event
 extern win_set_title
+extern win_set_timer
 extern win_fullscreen
 extern win_close
 extern ui_ribbon
@@ -61,6 +62,7 @@ extern ui_set_profile
 extern ui_set_theme
 extern ui_theme
 extern dlg_open
+extern dlg_native
 extern dlg_active
 extern dlg_path
 extern dlg_char
@@ -157,6 +159,7 @@ caret:       resq 1
 presenting:  resd 1
 dirty:       resd 1
 quitting:    resd 1
+caret_off:   resd 1               ; blink phase: 1 while hidden
 pending:     resd 1
 drag:        resd 1
 drag_x:      resd 1               ; slide units where the drag started
@@ -1139,6 +1142,20 @@ ENDPROC save
 
 PROC open_dialog                  ; edi=DLG_*
   mov ebx, edi
+  cmp ebx, DLG_SAVE
+  ja .drawn
+  cmp dword [offscreen], 0
+  jne .drawn                      ; headless runs never open a system window
+  mov edi, ebx
+  mov rsi, [filename]
+  call dlg_native
+  cmp eax, -1
+  je .drawn
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.drawn:
   mov edi, [view_w]
   mov esi, [view_h]
   call dlg_set_view
@@ -2134,6 +2151,9 @@ PROC draw_text, 48
   cmp ecx, [LOC + 8]
   je .advance
 .draw_caret:
+  cmp dword [caret_off], 0
+  jne .advance
+  mov eax, [rbx + P_CARET]
   lea rdi, [scratch]
   add rdi, r13
   mov esi, eax
@@ -2873,6 +2893,8 @@ PROC app_main, 48
   call win_open
   test eax, eax
   jnz .no_window
+  mov edi, BLINK_MS
+  call win_set_timer
   xor ebx, ebx                    ; button held
 .loop:
   cmp dword [quitting], 0
@@ -2880,6 +2902,17 @@ PROC app_main, 48
   lea rdi, [LOC]
   call win_wait_event
   mov eax, [LOC]
+  cmp eax, EV_TIMER
+  jne .not_timer
+  cmp dword [editing], 0
+  je .loop
+  xor dword [caret_off], 1
+  jmp .draw
+.not_timer:
+  cmp eax, EV_MOUSEMOVE
+  je .input_done
+  mov dword [caret_off], 0
+.input_done:
   cmp eax, EV_CLOSE
   je .close
   cmp eax, EV_EXPOSE

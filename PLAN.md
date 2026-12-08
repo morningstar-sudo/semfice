@@ -23,6 +23,7 @@
 | Đóng gói | **3 file thực thi riêng**, lõi link tĩnh. Dữ liệu lớn ở `assets/`, bộ chuyển đổi và backend nặng ở `plugins/` (mục 3.4) |
 | Kiến trúc UI | **Lai**: immediate-mode cho thanh công cụ/dialog. Vùng tài liệu có cache và dirty-rect |
 | Phong cách UI | **Ribbon** kiểu Office hiện đại |
+| Hộp chọn file | **Windows: hộp thoại của hệ điều hành. Linux: hộp tự vẽ** (đổi theo yêu cầu, ngoại lệ của "tự vẽ 100%") |
 | Theme | **Sáng + tối**, quản lý bằng design tokens |
 | Ngôn ngữ UI | **Chỉ tiếng Anh**. Nội dung tài liệu hỗ trợ đầy đủ tiếng Việt |
 | Font | **Font kèm theo** trong `assets/fonts/` (Noto, OFL, nạp bằng `mmap`) **+ đọc font hệ thống** |

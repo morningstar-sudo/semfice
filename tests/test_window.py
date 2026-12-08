@@ -48,6 +48,93 @@ def test_applications_do_not_stay_on_top_of_other_windows(tmp_path):
             app.wait()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the system file chooser is used on Windows only")
+def test_windows_uses_the_system_file_dialog(tmp_path, lib):
+    """Press Save as on the ribbon, find the system dialog, accept it."""
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    from conftest import ROOT
+
+    user32 = ctypes.WinDLL("user32")
+    user32.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    # where the File tab and the Save as button are
+    with open(os.path.join(ROOT, "assets", "fonts", "NotoSans-Regular.ttf"), "rb") as fh:
+        font = fh.read()
+    buf = ctypes.create_string_buffer(font, len(font))
+    lib.of_text_set_font.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    lib.of_text_set_font(buf, len(font))
+    lib.of_ui_ribbon.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 3
+
+    def centre(code, tab):
+        lib.of_ui_set_tab(tab)
+        hits = [(x, y) for y in range(2, 80, 4) for x in range(0, 800, 2)
+                if lib.of_ui_ribbon(None, 800, x, y) == code]
+        lib.of_ui_set_tab(0)
+        xs, ys = [h[0] for h in hits], [h[1] for h in hits]
+        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+    file_tab, save_as = centre(0x101, 0), centre(19, 1)
+    lib.of_text_set_font(None, 0)
+
+    target = tmp_path / "tài liệu mới.txt"          # does not exist yet
+    app = subprocess.Popen([os.path.join(OUT, "word.exe"), str(target)], cwd=tmp_path)
+
+    def windows(class_name):
+        found = []
+
+        def visit(hwnd, _):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            name = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, name, 64)
+            if pid.value == app.pid and name.value == class_name and user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+            return True
+
+        user32.EnumWindows(enum_proc(visit), 0)
+        return found
+
+    def wait_for(what, seconds=15):
+        end = time.time() + seconds
+        while time.time() < end:
+            result = what()
+            if result:
+                return result
+            time.sleep(0.1)
+        raise AssertionError("timed out")
+
+    try:
+        main = wait_for(lambda: windows("semfice"))[0]
+        time.sleep(0.5)
+        for x, y in (file_tab, save_as):
+            user32.PostMessageW(main, 0x0201, 1, (y << 16) | x)
+            user32.PostMessageW(main, 0x0202, 0, (y << 16) | x)
+            time.sleep(0.4)
+        dialog = wait_for(lambda: windows("#32770"))[0]
+        time.sleep(1.0)
+        user32.GetDlgItem.restype = wintypes.HWND
+        button = user32.GetDlgItem(wintypes.HWND(dialog), 1)   # IDOK
+        # the new-style dialog treats the command as Cancel without the button
+        user32.PostMessageW(dialog, 0x0111, 1, button)          # WM_COMMAND
+        wait_for(target.exists)
+        assert not windows("#32770")
+    finally:
+        app.kill()
+        app.wait()
+    assert not list(tmp_path.glob("crash-*.log"))
+
+
+@needs_display
+def test_caret_blinks(tmp_path):
+    exe = os.path.join(OUT, "word.exe" if os.name == "nt" else "word")
+    p = subprocess.run([exe, "--blinktest"], cwd=tmp_path, timeout=30)
+    assert p.returncode == 0                 # it was seen both on and off
+
+
 @needs_display
 @pytest.mark.parametrize("mode", ["selftest", "selftest-noshm"])
 def test_window_shows_what_was_drawn(mode, tmp_path):

@@ -22,6 +22,7 @@ extern fmt_str
 %define SYS_socket   41
 %define SYS_connect  42
 %define SYS_shmdt    67
+%define SYS_poll     7
 
 %define EXTRA_MAX    16384
 %define SETUP_MAX    65536
@@ -79,6 +80,9 @@ screen_h:    resd 1
 old_w:       resd 1
 old_h:       resd 1
 is_full:     resd 1
+timer_ms:    resd 1
+alignb 8
+next_tick:   resq 1
 max_key:     resd 1
 per_key:     resd 1
 keymap:      resd EXTRA_MAX / 4
@@ -1040,6 +1044,16 @@ PROC win_fullscreen
   EPILOG
 ENDPROC win_fullscreen
 
+; win_set_timer(edi=milliseconds): deliver EV_TIMER repeatedly
+PROC win_set_timer
+  mov [timer_ms], edi
+  mov ebx, edi
+  call pal_ticks
+  add rax, rbx
+  mov [next_tick], rax
+  EPILOG
+ENDPROC win_set_timer
+
 ; win_disable_shm(): must be called before win_open
 LEAF win_disable_shm
   mov dword [shm_off], 1
@@ -1329,9 +1343,38 @@ PROC win_wait_event
   jnz .done
   cmp dword [dead], 0
   jne .closed
+  cmp dword [timer_ms], 0
+  je .read
+  call pal_ticks                  ; wait no longer than the next tick
+  mov rcx, [next_tick]
+  sub rcx, rax
+  jle .tick
+  mov eax, [sock]
+  mov [pollfd], eax
+  mov dword [pollfd + 4], 1       ; POLLIN
+  lea rdi, [pollfd]
+  mov esi, 1
+  mov edx, ecx
+  mov eax, SYS_poll
+  syscall
+  test rax, rax
+  jz .tick
+  js .again                       ; interrupted
+.read:
   call x_packet
   mov edi, eax
   call x_dispatch
+  jmp .again
+.tick:
+  call pal_ticks
+  mov ecx, [timer_ms]
+  add rax, rcx
+  mov [next_tick], rax
+  mov edi, EV_TIMER
+  xor esi, esi
+  xor edx, edx
+  xor ecx, ecx
+  call ev_push
   jmp .again
 .closed:
   mov dword [rbx], EV_CLOSE
@@ -1513,7 +1556,6 @@ ENDPROC win_close
 ; ---------------------------------------------------------------- clipboard
 ; CLIPBOARD selection, with the INCR protocol for large transfers.
 
-%define SYS_poll      7
 %define CHUNK         65536
 %define CLIP_LIMIT    0x10000000
 

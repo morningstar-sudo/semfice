@@ -34,6 +34,7 @@ WriteFile
 CreateFileMappingW
 CreateFileW
 GetFileSizeEx
+GetFullPathNameW
 GetFinalPathNameByHandleW
 GetModuleFileNameW
 LoadLibraryExW

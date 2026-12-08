@@ -14,6 +14,7 @@ extern pal_list_dir
 extern pal_stat
 extern pal_cwd
 extern pal_sep
+extern pal_file_dialog
 extern g_tokens
 
 %define MAX_ENTRIES 1000
@@ -73,6 +74,34 @@ section .text
 LEAF dlg_set_extension
   mov [extension], rdi
   ret
+
+; dlg_native(edi=DLG_OPEN or DLG_SAVE, rsi=current path) -> eax: -1 to use
+; the dialog drawn here, else DLG_ACCEPT (path in dlg_path) or DLG_CANCEL
+PROC dlg_native
+  xor eax, eax
+  cmp edi, DLG_SAVE
+  sete al
+  mov edi, eax
+  xor edx, edx
+  mov rax, [extension]
+  test rax, rax
+  jz .kind_known
+  cmp word [rax + 1], "as"        ; ".asld"
+  sete dl
+.kind_known:
+  lea rcx, [path]
+  mov r8d, PATH_MAX
+  call pal_file_dialog
+  cmp eax, -1
+  je .done
+  mov ecx, eax
+  mov eax, DLG_CANCEL
+  test ecx, ecx
+  jz .done
+  mov eax, DLG_ACCEPT
+.done:
+  EPILOG
+ENDPROC dlg_native
 
 ; dlg_active() -> eax=DLG_* or 0
 LEAF dlg_active

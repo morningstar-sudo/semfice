@@ -47,7 +47,7 @@ Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, hình bo g�
 
 Chức năng còn thiếu: chọn font, thụt lề, phân trang trên màn hình (A4/Letter, lề), JSON cho CLI.
 
-Hiệu năng ghi nhận: vẽ lại cửa sổ với tài liệu 100 trang mất khoảng 42 ms (bản debug), vì dàn trang và tính điểm ngắt dòng toàn bộ sau mỗi phím.
+Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + style, mỗi phím chỉ dàn lại đoạn vừa đổi (300 lần dàn trang tài liệu 3.000 đoạn: từ ~6 s xuống ~0,2 s, bản debug). Mở lần đầu vẫn dàn toàn bộ.
 
 ## Giai đoạn 3: Slides
 

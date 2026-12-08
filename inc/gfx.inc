@@ -23,6 +23,8 @@
 %define EV_MOUSEUP    7
 %define EV_CHAR       8           ; data=codepoint
 %define EV_WHEEL      9           ; y=notches, positive away from the user
+%define EV_TIMER      10          ; see win_set_timer
+%define BLINK_MS      530
 ; Event: type, x, y, data (4 dwords)
 %define EV_SIZE       16
 %endif
