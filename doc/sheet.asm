@@ -5,6 +5,7 @@
 %include "inc/sheet.inc"
 extern heap_alloc
 extern heap_free
+extern fmt_dec
 extern heap_realloc
 extern cpu_simd
 
@@ -323,25 +324,203 @@ LEAF sheet_link
 .done:
   ret
 
-; sheet_peer(rdi=a sheet, esi=id) -> rax=the sheet of that id, or 0
-LEAF sheet_peer
-  cmp [rdi + SH_ID], esi
-  je .own
-  mov rdx, [rdi + SH_PEERS]
-  mov ecx, [rdi + SH_NPEERS]
+; sheet_name(rdi=sheet, rsi=out of 32 bytes) -> eax=length, zero terminated
+PROC sheet_name
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13d, [rbx + SH_NAMELEN]
+  test r13d, r13d
+  jz .usual
+  lea rsi, [rbx + SH_NAME]
+  mov rdi, r12
+  mov ecx, r13d
+  rep movsb
+  mov byte [rdi], 0
+  mov eax, r13d
+  EPILOG
+.usual:
+  mov dword [r12], "Shee"
+  mov byte [r12 + 4], 't'
+  lea rdi, [r12 + 5]
+  mov esi, [rbx + SH_ID]
+  call fmt_dec
+  mov byte [rax], 0
+  sub rax, r12
+  EPILOG
+ENDPROC sheet_name
+
+; same_name(rdi=a, rsi=b, rdx=bytes) -> eax=1 equal, ignoring ASCII case
+LEAF same_name
+  xor ecx, ecx
 .next:
-  sub ecx, 1
-  jc .none
-  mov rax, [rdx + rcx * 8]
-  cmp [rax + SH_ID], esi
-  jne .next
-  ret
-.own:
-  mov rax, rdi
-  ret
-.none:
+  cmp rcx, rdx
+  jae .yes
+  movzx eax, byte [rdi + rcx]
+  movzx r8d, byte [rsi + rcx]
+  inc rcx
+  lea r9d, [rax - 'A']
+  cmp r9d, 25
+  ja .a
+  or eax, 32
+.a:
+  lea r9d, [r8 - 'A']
+  cmp r9d, 25
+  ja .b
+  or r8d, 32
+.b:
+  cmp eax, r8d
+  je .next
   xor eax, eax
   ret
+.yes:
+  mov eax, 1
+  ret
+
+; has_name(rdi=sheet, rsi=name, rdx=length) -> eax=1 if it is called that
+PROC has_name, 48
+  mov r12, rsi
+  mov r13, rdx
+  lea rsi, [LOC]
+  call sheet_name
+  cmp rax, r13
+  jne .no
+  lea rdi, [LOC]
+  mov rsi, r12
+  mov rdx, r13
+  call same_name
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC has_name
+
+; sheet_named(rdi=a sheet, rsi=name, rdx=length) -> rax=the sheet of its
+; workbook (or itself) called that, or 0
+PROC sheet_named
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, rdx
+  call has_name
+  test eax, eax
+  jnz .own
+  xor r14d, r14d
+.peer:
+  cmp r14d, [rbx + SH_NPEERS]
+  jae .none
+  mov rax, [rbx + SH_PEERS]
+  mov r15, [rax + r14 * 8]
+  inc r14d
+  mov rdi, r15
+  mov rsi, r12
+  mov rdx, r13
+  call has_name
+  test eax, eax
+  jz .peer
+  mov rax, r15
+  EPILOG
+.own:
+  mov rax, rbx
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_named
+
+; sheet_set_name(rdi=sheet, rsi=name, rdx=length) -> eax=1 if taken
+; 1..31 bytes without ! : ' [ ] * ? / or backslash, unlike every other sheet,
+; and not "Sheet<n>" except the sheet's own number.
+PROC sheet_set_name
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, rdx
+  test r13, r13
+  jz .no
+  cmp r13, SHEET_NAME_MAX
+  ja .no
+  xor ecx, ecx
+.char:
+  cmp rcx, r13
+  jae .allowed
+  movzx eax, byte [r12 + rcx]
+  inc rcx
+  cmp eax, 32
+  jb .no
+  %macro REFUSE 1
+    cmp eax, %1
+    je .no
+  %endmacro
+  REFUSE '!'
+  REFUSE ':'
+  REFUSE 0x27
+  REFUSE '['
+  REFUSE ']'
+  REFUSE '*'
+  REFUSE '?'
+  REFUSE '/'
+  REFUSE 0x5C
+  jmp .char
+.allowed:
+  ; "Sheet<n>"?
+  cmp r13, 6
+  jb .unique
+  mov eax, [r12]
+  or eax, 0x20202020
+  cmp eax, "shee"
+  jne .unique
+  mov al, [r12 + 4]
+  or al, 32
+  cmp al, 't'
+  jne .unique
+  mov ecx, 5
+  xor edx, edx
+.digit:
+  cmp rcx, r13
+  jae .numbered
+  movzx eax, byte [r12 + rcx]
+  inc rcx
+  sub eax, '0'
+  cmp eax, 9
+  ja .unique
+  cmp edx, 1000000
+  ja .no
+  imul edx, edx, 10
+  add edx, eax
+  jmp .digit
+.numbered:
+  cmp edx, [rbx + SH_ID]
+  jne .no                         ; another sheet may get that number
+  mov dword [rbx + SH_NAMELEN], 0
+  jmp .yes
+.unique:
+  xor r14d, r14d
+.peer:
+  cmp r14d, [rbx + SH_NPEERS]
+  jae .take
+  mov rax, [rbx + SH_PEERS]
+  mov rdi, [rax + r14 * 8]
+  inc r14d
+  cmp rdi, rbx
+  je .peer
+  mov rsi, r12
+  mov rdx, r13
+  call has_name
+  test eax, eax
+  jnz .no
+  jmp .peer
+.take:
+  mov [rbx + SH_NAMELEN], r13d
+  lea rdi, [rbx + SH_NAME]
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+.yes:
+  mov dword [rbx + SH_DIRTY], 1
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_set_name
 
 ; sheet_set_id(rdi=sheet, esi=id) / sheet_id(rdi=sheet) -> eax
 LEAF sheet_set_id
@@ -1059,6 +1238,8 @@ EXPORT of_sheet_new, sheet_new
 EXPORT of_sheet_free, sheet_free
 EXPORT of_sheet_width, sheet_width
 EXPORT of_sheet_link, sheet_link
+EXPORT of_sheet_name, sheet_name
+EXPORT of_sheet_set_name, sheet_set_name
 EXPORT of_sheet_set_id, sheet_set_id
 EXPORT of_sheet_id, sheet_id
 EXPORT of_sheet_height, sheet_height

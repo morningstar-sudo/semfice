@@ -60,7 +60,9 @@ extern used_bounds
 extern cell_get
 extern put_column
 extern sheet_link
-extern sheet_peer
+extern sheet_name
+extern sheet_set_name
+extern sheet_rename_refs
 extern sheet_adjust_scope
 extern sheet_style
 extern sheet_set_style
@@ -141,6 +143,7 @@ extern g_tokens
 %define KIND_HSHIFT 4             ; heights moved: row U_COL, U_NEWLEN lines
 %define KIND_HEIGHT 5             ; row U_COL had height U_NEWLEN
 %define KIND_SHEET  6             ; sheet U_COL added (U_NEWLEN 1) or removed
+%define KIND_NAME   7             ; sheet U_COL renamed from U_OLD to U_NEW
 %define U_SHEET     (U_KIND + 4)  ; which sheet the other kinds belong to
 %define ACTIONS   1000
 
@@ -171,7 +174,7 @@ c_eval:      db "eval", 0
 c_plugin:    db "plugin", 0
 c_sheet:     db "--sheet", 0
 book_magic:  db "SFBOOK1", 0
-s_sheetname: db "Sheet", 0
+s_badname:   db "That name cannot be used for a sheet", 0
 s_plus:      db "+", 0
 s_minus:     db "-", 0
 c_export:    db "export", 0
@@ -226,6 +229,14 @@ cur_sheet:   resd 1
 staged_count: resd 1
 copy_sheet:  resd 1
 next_id:     resd 1               ; for the next new sheet
+renaming:    resd 1               ; typing a new name into the current tab
+tab_time:    resq 1               ; last click on a tab, and which
+tab_last:    resd 1
+alignb 8
+rename_len:  resq 1
+rename_buf:  resb 64
+old_name:    resb 40
+new_name:    resb 40
 alignb 8
 face_files:  resq 16              ; {pointer, length} of the faces
 page_ends:   resd MAX_PAGES
@@ -822,6 +833,24 @@ PROC replay
   mov rbx, rdi
   mov r12d, esi
   mov eax, [rbx + U_KIND]
+  cmp eax, KIND_NAME
+  jne .not_name
+  mov r13, [rbx + U_OLD]
+  test r12d, r12d
+  jz .have_name
+  mov r13, [rbx + U_NEW]
+.have_name:
+  mov rdi, r13
+  call cstr_len
+  mov rdx, rax
+  mov eax, [rbx + U_COL]
+  lea rcx, [book]
+  mov rdi, [rcx + rax * 8]
+  mov rsi, r13
+  call sheet_set_name
+  call book_link
+  jmp .handled
+.not_name:
   cmp eax, KIND_SHEET
   jne .of_a_sheet
   mov eax, [rbx + U_NEWLEN]       ; +1 added, -1 removed
@@ -1128,6 +1157,25 @@ PROC type_char, 16
   EPILOG
 .no_dialog:
   mov qword [message], 0
+  cmp dword [renaming], 0
+  je .not_renaming
+  cmp r12d, 32
+  jb .done
+  mov edi, r12d
+  lea rsi, [LOC]
+  call utf8_encode
+  mov ecx, eax
+  mov rdx, [rename_len]
+  lea rax, [rdx + rcx]
+  cmp rax, SHEET_NAME_MAX
+  ja .done
+  lea rdi, [rename_buf]
+  add rdi, rdx
+  lea rsi, [LOC]
+  mov [rename_len], rax
+  rep movsb
+  EPILOG
+.not_renaming:
   cmp r12d, 9
   jne .not_tab
   call commit
@@ -1751,6 +1799,190 @@ PROC move_styles, 48
   EPILOG
 ENDPROC move_styles
 
+; scope_current(edi=0 formulas of this sheet, 1 of others): references to the
+; current sheet are the ones that move
+PROC scope_current, 48
+  mov ebx, edi
+  mov rdi, [sheet]
+  lea rsi, [LOC]
+  call sheet_name
+  mov edi, ebx
+  lea rsi, [LOC]
+  mov rdx, rax
+  call sheet_adjust_scope
+  EPILOG
+ENDPROC scope_current
+
+; ----------------------------------------------------------------- renaming
+PROC start_rename
+  call commit
+  mov rdi, [sheet]
+  lea rsi, [rename_buf]
+  call sheet_name
+  mov [rename_len], rax
+  mov dword [renaming], 1
+  mov dword [nkeys], 0
+  EPILOG
+ENDPROC start_rename
+
+; commit_rename(): rename the current sheet and every reference to it
+PROC commit_rename, 48
+  cmp dword [renaming], 0
+  je .done
+  mov dword [renaming], 0
+  mov rdi, [sheet]
+  lea rsi, [old_name]
+  call sheet_name
+  mov r12, rax                    ; old length
+  mov rax, [rename_len]
+  test rax, rax
+  jz .done
+  cmp rax, r12
+  jne .differs
+  lea rsi, [rename_buf]
+  lea rdi, [old_name]
+  mov rcx, rax
+  repe cmpsb
+  je .done
+.differs:
+  mov rdi, [sheet]
+  lea rsi, [rename_buf]
+  mov rdx, [rename_len]
+  call sheet_set_name
+  test eax, eax
+  jz .refused
+  mov rdi, [sheet]
+  lea rsi, [new_name]
+  call sheet_name
+  mov r13, rax                    ; new length
+  call begin_action
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov rbx, rax
+  mov rdi, [rbx + U_OLD]
+  call heap_free
+  lea rdi, [old_name]
+  lea rsi, [r12 + 1]
+  call keep
+  mov [rbx + U_OLD], rax
+  lea rdi, [new_name]
+  lea rsi, [r13 + 1]
+  call keep
+  mov [rbx + U_NEW], rax
+  mov dword [rbx + U_KIND], KIND_NAME
+  mov eax, [cur_sheet]
+  mov [rbx + U_COL], eax
+  call rename_in_formulas
+  call book_link
+  mov dword [dirty], 1
+  EPILOG
+.refused:
+  lea rax, [s_badname]
+  mov [message], rax
+.done:
+  EPILOG
+ENDPROC commit_rename
+
+; rename_in_formulas(): old_name -> new_name in every sheet, inside the action
+PROC rename_in_formulas, 64
+  mov eax, [cur_sheet]
+  mov [LOC], eax                  ; to come back to
+  mov dword [LOC + 4], 0          ; sheet
+.sheet:
+  mov eax, [LOC + 4]
+  cmp eax, [book_count]
+  jae .back
+  inc dword [LOC + 4]
+  mov [cur_sheet], eax
+  lea rcx, [book]
+  mov rax, [rcx + rax * 8]
+  mov [sheet], rax
+  mov rdi, rax
+  call sheet_keys
+  test rax, rax
+  jz .sheet
+  mov r15, rax
+  mov r14, rdx
+.cell:
+  test r14, r14
+  jz .sheet
+  dec r14
+  mov rax, [r15 + r14 * 8]
+  mov r13d, eax                   ; column
+  shr rax, 32
+  mov r12d, eax                   ; row
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [LOC + 32]
+  call cell_get
+  cmp byte [LOC + 32 + C_TYPE], T_FORMULA
+  jne .cell
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [cell_buf]
+  call typed
+  mov rbx, rax
+  lea rdi, [cell_buf]
+  mov rsi, rax
+  lea rdx, [old_name]
+  lea rcx, [new_name]
+  lea r8, [out_buf]
+  call sheet_rename_refs
+  cmp rax, rbx
+  jne .changed
+  lea rsi, [cell_buf]
+  lea rdi, [out_buf]
+  mov rcx, rax
+  repe cmpsb
+  je .cell
+.changed:
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [out_buf]
+  mov rcx, rax
+  call set_cell
+  jmp .cell
+.back:
+  mov eax, [LOC]
+  mov [cur_sheet], eax
+  lea rcx, [book]
+  mov rax, [rcx + rax * 8]
+  mov [sheet], rax
+  EPILOG
+ENDPROC rename_in_formulas
+
+; rename_key(edi=key) while typing a name -> eax=1 if used up
+PROC rename_key
+  mov ebx, edi
+  cmp ebx, K_ESCAPE
+  jne .not_escape
+  mov dword [renaming], 0
+  jmp .used
+.not_escape:
+  cmp ebx, K_ENTER
+  jne .not_enter
+  call commit_rename
+  jmp .used
+.not_enter:
+  cmp ebx, K_BACK
+  jne .other
+  lea rdi, [rename_buf]
+  mov rsi, [rename_len]
+  mov rdx, rsi
+  call grapheme_prev
+  mov [rename_len], rax
+  jmp .used
+.other:
+  call commit_rename
+  xor eax, eax
+  EPILOG
+.used:
+  mov eax, 1
+  EPILOG
+ENDPROC rename_key
+
 ; adjust_other_sheets(edi=0 rows / 1 columns, esi=where, edx=lines): formulas
 ; elsewhere that name this sheet, inside the current action
 PROC adjust_other_sheets, 64
@@ -1759,10 +1991,8 @@ PROC adjust_other_sheets, 64
   mov [LOC + 8], edx
   mov eax, [cur_sheet]
   mov [LOC + 12], eax             ; to come back to
-  mov rcx, [sheet]
   mov edi, 1
-  mov esi, [rcx + SH_ID]
-  call sheet_adjust_scope
+  call scope_current
   mov dword [LOC + 16], 0         ; sheet
 .sheet:
   mov eax, [LOC + 16]
@@ -1846,9 +2076,7 @@ PROC restructure, 96
   mov [S_AT], esi
   mov [S_DELTA], edx
   xor edi, edi                    ; formulas here: own and named references
-  mov rax, [sheet]
-  mov esi, [rax + SH_ID]
-  call sheet_adjust_scope
+  call scope_current
   mov rdi, [sheet]
   call sheet_keys
   test rax, rax
@@ -2789,6 +3017,7 @@ ENDPROC request
 
 PROC save_command                 ; edi=1 for "save as"
   mov ebx, edi
+  call commit_rename
   call commit
   test ebx, ebx
   jnz .ask
@@ -3068,6 +3297,13 @@ PROC key
 .no_dialog:
   mov dword [nkeys], 0
   mov qword [message], 0
+  cmp dword [renaming], 0
+  je .not_renaming
+  mov edi, r12d
+  call rename_key
+  test eax, eax
+  jnz .done
+.not_renaming:
   mov r14d, r13d
   shr r14d, 1
   and r14d, 1                     ; Shift extends
@@ -3384,6 +3620,7 @@ PROC pointer_down
   call tab_click
   EPILOG
 .above_bar:
+  call commit_rename
   cmp r13d, RIBBON_H
   jge .below
   xor edi, edi
@@ -3532,9 +3769,22 @@ PROC tab_click
   jae .buttons
   lea edi, [rbx + rax]
   mov r12d, edi
+  call commit_rename
   call commit
   mov edi, r12d
   call show_sheet
+  call pal_ticks                  ; a double click renames
+  mov rcx, rax
+  sub rcx, [tab_time]
+  mov [tab_time], rax
+  cmp rcx, 500
+  ja .first_click
+  cmp r12d, [tab_last]
+  jne .first_click
+  mov qword [tab_time], 0
+  call start_rename
+.first_click:
+  mov [tab_last], r12d
   jmp .yes
 .buttons:                         ; "+" and "-" after the tabs
   jne .no
@@ -3545,6 +3795,9 @@ PROC tab_click
   cmp r12d, 56
   jae .no
 .command:
+  mov r12d, edi
+  call commit_rename
+  mov edi, r12d
   call sheet_command
 .yes:
   mov eax, 1
@@ -4056,17 +4309,33 @@ PROC draw_tabs, 48
   sub ebx, STATUS_H - 2
   RECT r13d, ebx, SHEET_TAB_W - 4, STATUS_H - 4, [g_tokens + TK_PAPER * 4]
 .label:
+  mov rdi, [cmds]
+  lea esi, [r13 + 2]
+  mov edx, [view_h]
+  sub edx, STATUS_H
+  mov ecx, SHEET_TAB_W - 8
+  mov r8d, STATUS_H
+  call cmd_clip_push
+  cmp dword [renaming], 0
+  je .stored_name
+  cmp r12d, [cur_sheet]
+  jne .stored_name
+  mov rcx, [rename_len]           ; what is being typed, and a cursor
+  lea rsi, [rename_buf]
   lea rdi, [number]
-  lea rsi, [s_sheetname]
-  call str_append
-  mov rdi, rax
+  mov rax, rcx
+  rep movsb
+  mov byte [rdi], '|'
+  lea rsi, [rax + 1]
+  jmp .shown
+.stored_name:
   lea rcx, [book]
-  mov rcx, [rcx + r12 * 8]
-  mov esi, [rcx + SH_ID]
-  call fmt_dec
-  lea rdi, [number]
+  mov rdi, [rcx + r12 * 8]
+  lea rsi, [number]
+  call sheet_name
   mov rsi, rax
-  sub rsi, rdi
+.shown:
+  lea rdi, [number]
   lea edx, [r13 + 8]
   mov ecx, [view_h]
   sub ecx, 7
@@ -4076,6 +4345,8 @@ PROC draw_tabs, 48
   mov r8d, [g_tokens + TK_INK * 4]
 .draw:
   call draw_str
+  mov rdi, [cmds]
+  call cmd_clip_pop
   add r13d, SHEET_TAB_W
   inc r12d
   inc r14d

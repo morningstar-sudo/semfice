@@ -44,7 +44,10 @@
 %define SH_PEERS    104           ; the workbook's sheet pointers, or 0
 %define SH_NPEERS   112
 %define SH_ID       116           ; "Sheet<id>" in formulas, stable for life
-%define SH_SIZE     128
+%define SH_NAMELEN  120           ; 0: the usual "Sheet<id>"
+%define SH_NAME     128
+%define SH_SIZE     160
+%define SHEET_NAME_MAX 31         ; bytes
 %define ROWS_AT     (SH_HEIGHTS - SH_WIDTHS)
 %define DEFAULT_HEIGHT 22
 %define MIN_HEIGHT     16

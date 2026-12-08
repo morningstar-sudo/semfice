@@ -13,7 +13,7 @@ extern number_parse
 extern number_format
 extern scale10
 extern cell_get
-extern sheet_peer
+extern sheet_named
 extern cell_put
 extern range_scan
 
@@ -41,7 +41,7 @@ extern range_scan
 %define TK_COMMA   8
 %define TK_COLON   9
 %define TK_BAD     10
-%define TK_SHEET   11             ; "Sheet2!": the number is in tok_row
+%define TK_SHEET   11             ; "Name!" or "'A name'!": in tok_name
 %define TK_LOST    12             ; "#REF!"
 
 section .rodata
@@ -95,8 +95,12 @@ work_len:  resq 1
 numbuf:    resb 64
 ref_sheet: resq 1                 ; from OP_SHEET: 0 own, 1 missing, else it
 adjust_own: resd 1                ; sheet_adjust: 0 = the formula's own cells
-adjust_id:  resd 1                ;   do not move; the sheet that does
-pending_id: resd 1
+pending_len: resq 1               ; of a "Name!" just read, 0 none
+pending_at:  resq 1
+adjust_len:  resq 1
+adjust_name: resb 40              ; the sheet that changes
+tok_name:    resq 1
+tok_namelen: resq 1
 concat:    resb TEXT_MAX * 2
 
 section .text
@@ -218,43 +222,78 @@ PROC formula_token
   jmp .space
 .start:
   mov [tok_start], r12
-  ; "Sheet2!" before it can be taken for column SHEET, row 2
-  lea rax, [r12 + 5]
+  ; a sheet prefix, before "Q1!" can be taken for a cell
+  movzx eax, byte [r12]
+  cmp eax, 0x27
+  jne .bare_name
+  lea rcx, [r12 + 1]              ; 'quoted name'!
+.quoted:
+  lea rax, [rcx + 1]
   cmp rax, r13
-  ja .plain
-  mov eax, [r12]
-  or eax, 0x20202020
-  cmp eax, "shee"
-  jne .lost
-  mov al, [r12 + 4]
-  or al, 32
-  cmp al, 't'
-  jne .lost
-  lea rcx, [r12 + 5]
-  xor edx, edx                    ; the number
-.sheet_digit:
-  cmp rcx, r13
-  jae .plain
-  movzx eax, byte [rcx]
+  jae .lost
+  cmp byte [rcx], 0x27
+  je .quote_end
   inc rcx
+  jmp .quoted
+.quote_end:
+  cmp byte [rcx + 1], '!'
+  jne .lost
+  lea rax, [r12 + 1]
+  mov [tok_name], rax
+  mov rdx, rcx
+  sub rdx, rax
+  add rcx, 2
+  jmp .prefix
+.bare_name:
+  mov edx, eax
+  or edx, 32
+  sub edx, 'a'
+  cmp edx, 25
+  jbe .name_start
+  cmp eax, '_'
+  je .name_start
+  cmp eax, 0x80
+  jb .lost
+.name_start:
+  mov rcx, r12
+.name_byte:
+  cmp rcx, r13
+  jae .lost
+  movzx eax, byte [rcx]
   cmp eax, '!'
-  je .sheet_end
-  sub eax, '0'
-  cmp eax, 9
-  ja .plain
-  cmp edx, 100000
-  ja .plain
-  imul edx, edx, 10
-  add edx, eax
-  jmp .sheet_digit
-.sheet_end:
-  test edx, edx
-  jz .plain
-  mov [tok_row], edx
+  je .name_prefix
+  cmp eax, '_'
+  je .name_next
+  cmp eax, 0x80
+  jae .name_next
+  lea edx, [rax - '0']
+  cmp edx, 9
+  jbe .name_next
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  ja .lost
+.name_next:
+  inc rcx
+  jmp .name_byte
+.name_prefix:
+  mov [tok_name], r12
+  mov rdx, rcx
+  sub rdx, r12
+  inc rcx
+.prefix:
+  test rdx, rdx
+  jz .lost
+  cmp rdx, 31
+  ja .lost
+  mov [tok_namelen], rdx
   mov dword [tok_kind], TK_SHEET
   mov [src], rcx
   EPILOG
 .lost:
+  lea rax, [r12 + 5]
+  cmp rax, r13
+  ja .plain
   cmp dword [r12], "#REF"
   jne .plain
   cmp byte [r12 + 4], '!'
@@ -578,8 +617,10 @@ PROC primary, 64
   call emit
   jmp .advance
 .sheet:
+  mov rdi, [tok_name]
+  mov rsi, [tok_namelen]
+  call intern
   mov byte [LOC], OP_SHEET
-  mov eax, [tok_row]
   mov [LOC + 1], eax
   lea rdi, [LOC]
   mov esi, 5
@@ -1938,6 +1979,22 @@ PROC call_function, 48
   ret
 ENDPROC call_function
 
+; peer_of(rdi=sheet, esi=interned name) -> rax=sheet or 0
+PROC peer_of, 16
+  mov rbx, rdi
+  mov edi, esi
+  lea rsi, [LOC]
+  call intern_get
+  test rax, rax
+  jz .done
+  mov rdi, rbx
+  mov rsi, rax
+  mov rdx, [LOC]
+  call sheet_named
+.done:
+  EPILOG
+ENDPROC peer_of
+
 ; run(rdi=sheet, rsi=bytecode): leaves the result as the only stack value
 PROC run
   mov rbx, rdi
@@ -1952,7 +2009,7 @@ PROC run
   jne .other
   mov rdi, rbx
   mov esi, [r12 + 1]
-  call sheet_peer
+  call peer_of
   test rax, rax
   jnz .found
   mov eax, 1                      ; no such sheet
@@ -2203,7 +2260,7 @@ PROC expand, 48
   jne .not_sheet
   mov rdi, [LOC]
   mov esi, [r12 + 1]
-  call sheet_peer
+  call peer_of
   mov rbx, rax                    ; 0: nothing to depend on
   add r12, 5
   jmp .op
@@ -2631,11 +2688,148 @@ LEAF moved
   ret
 
 ; sheet_adjust_scope(edi=0 if the formula lives on the sheet whose lines
-; move, 1 if elsewhere, esi=that sheet's id)
+; move, 1 if elsewhere, rsi=that sheet's name, rdx=its length)
 LEAF sheet_adjust_scope
   mov [adjust_own], edi
-  mov [adjust_id], esi
+  mov eax, 31
+  cmp rdx, rax
+  cmova rdx, rax
+  mov [adjust_len], rdx
+  mov rcx, rdx
+  lea rdi, [adjust_name]
+  rep movsb
   ret
+
+; same_prefix(rdi=name, rsi=length) -> eax=1 if it names the changed sheet
+LEAF same_prefix
+  xor eax, eax
+  cmp rsi, [adjust_len]
+  jne .done
+  lea r8, [adjust_name]
+  xor ecx, ecx
+.next:
+  cmp rcx, rsi
+  jae .yes
+  movzx edx, byte [rdi + rcx]
+  movzx r9d, byte [r8 + rcx]
+  inc rcx
+  lea r10d, [rdx - 'A']
+  cmp r10d, 25
+  ja .a
+  or edx, 32
+.a:
+  lea r10d, [r9 - 'A']
+  cmp r10d, 25
+  ja .b
+  or r9d, 32
+.b:
+  cmp edx, r9d
+  je .next
+  ret
+.yes:
+  mov eax, 1
+.done:
+  ret
+
+; sheet_rename_refs(rdi=formula, rsi=length, rdx=old name, rcx=new name (both
+;     zero terminated), r8=out) -> rax=length: "old!" becomes "new!"
+PROC sheet_rename_refs, 48
+  mov [LOC], r8                   ; start of the output
+  mov [LOC + 8], rcx              ; new name
+  mov r14, r8                     ; cursor
+  mov [src], rdi
+  add rsi, rdi
+  mov [src_end], rsi
+  mov r12, rdi                    ; copied up to here
+  xor eax, eax                    ; length of the old name
+.old:
+  cmp byte [rdx + rax], 0
+  je .scope
+  inc eax
+  jmp .old
+.scope:
+  mov edi, 1
+  mov rsi, rdx
+  mov edx, eax
+  call sheet_adjust_scope
+.token:
+  call formula_token
+  cmp dword [tok_kind], TK_END
+  je .tail
+  cmp dword [tok_kind], TK_SHEET
+  jne .token
+  mov rdi, [tok_name]
+  mov rsi, [tok_namelen]
+  call same_prefix
+  test eax, eax
+  jz .token
+  mov rsi, r12                    ; text before the prefix
+  mov rcx, [tok_start]
+  sub rcx, rsi
+  mov rdi, r14
+  rep movsb
+  mov r14, rdi
+  mov r12, [src]                  ; continue after the "!"
+  ; quotes unless it reads as one word that starts with no digit
+  mov r15, [LOC + 8]
+  xor ebx, ebx                    ; quote?
+  movzx eax, byte [r15]
+  sub eax, '0'
+  cmp eax, 9
+  ja .scan
+  mov ebx, 1
+.scan:
+  movzx eax, byte [r15]
+  test eax, eax
+  jz .write
+  inc r15
+  cmp eax, '_'
+  je .scan
+  cmp eax, 0x80
+  jae .scan
+  lea ecx, [rax - '0']
+  cmp ecx, 9
+  jbe .scan
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  jbe .scan
+  mov ebx, 1
+  jmp .scan
+.write:
+  test ebx, ebx
+  jz .name
+  mov byte [r14], 0x27
+  inc r14
+.name:
+  mov r15, [LOC + 8]
+.byte:
+  mov al, [r15]
+  test al, al
+  jz .close
+  mov [r14], al
+  inc r14
+  inc r15
+  jmp .byte
+.close:
+  test ebx, ebx
+  jz .bang
+  mov byte [r14], 0x27
+  inc r14
+.bang:
+  mov byte [r14], '!'
+  inc r14
+  jmp .token
+.tail:
+  mov rsi, r12
+  mov rcx, [src_end]
+  sub rcx, rsi
+  mov rdi, r14
+  rep movsb
+  mov rax, rdi
+  sub rax, [LOC]
+  EPILOG
+ENDPROC sheet_rename_refs
 
 ; sheet_adjust(rdi=formula, rsi=length, edx=0 rows / 1 columns, ecx=where,
 ;              r8d=lines inserted (> 0) or deleted (< 0), r9=out)
@@ -2659,19 +2853,21 @@ PROC sheet_adjust, 128
   add rsi, rdi
   mov [src_end], rsi
   mov r12, rdi                    ; copied up to here
-  mov dword [pending_id], 0
+  mov qword [pending_len], 0
 .token:
   call formula_token
   cmp dword [tok_kind], TK_END
   je .tail
   cmp dword [tok_kind], TK_SHEET
   jne .not_prefix
-  mov eax, [tok_row]
-  mov [pending_id], eax
+  mov rax, [tok_name]
+  mov [pending_at], rax
+  mov rax, [tok_namelen]
+  mov [pending_len], rax
   jmp .token
 .not_prefix:
-  mov ecx, [pending_id]
-  mov dword [pending_id], 0
+  mov rcx, [pending_len]
+  mov qword [pending_len], 0
   cmp dword [tok_kind], TK_REF
   jne .token
   ; does this reference point at the sheet that is changing?
@@ -2681,8 +2877,11 @@ PROC sheet_adjust, 128
   je .affected
   jmp .elsewhere
 .named:
-  cmp ecx, [adjust_id]
-  je .affected
+  mov rdi, [pending_at]
+  mov rsi, rcx
+  call same_prefix
+  test eax, eax
+  jnz .affected
 .elsewhere:                       ; leave it, with the other end of a range
   mov rax, [src]
 .skip_space:
@@ -3012,6 +3211,7 @@ ENDPROC sheet_range_total
 EXPORT of_sheet_typed, sheet_typed
 EXPORT of_sheet_adjust, sheet_adjust
 EXPORT of_sheet_adjust_scope, sheet_adjust_scope
+EXPORT of_sheet_rename_refs, sheet_rename_refs
 EXPORT of_sheet_set, sheet_set
 EXPORT of_sheet_value, sheet_value
 EXPORT of_sheet_display, sheet_display

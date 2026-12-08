@@ -13,6 +13,9 @@ snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**New in `excel`:** double click a sheet tab to rename it; formulas that
+refer to it are rewritten (`='Doanh thu'!A1`).
+
 **New in `excel`:** formulas can refer to other sheets (`Sheet2!A1`). A
 sheet keeps its number when others come and go; inserting rows updates
 references from other sheets. As in Excel, `SUM` and friends now skip text in

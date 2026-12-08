@@ -77,7 +77,9 @@ Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + s
 
 Đã có nhiều sheet (tối đa 32; thêm/xoá undo được) và công thức tham chiếu sheet khác (`Sheet2!A1`).
 
-Chức năng còn thiếu: đặt tên sheet tuỳ ý, mở file theo kiểu lazy mmap.
+Đặt tên sheet bằng double-click vào tab; công thức đổi theo.
+
+Chức năng còn thiếu: mở file theo kiểu lazy mmap.
 
 Đính chính cho T4.2: cột thứ 50.000 có tên **`BUYB`** (`BWRP` là cột 51.184).
 

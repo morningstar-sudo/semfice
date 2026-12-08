@@ -4,7 +4,8 @@
 ;        kind 1: a double; kind 2: the text as typed;
 ;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell;
 ;        kind 5: u32 height of a row (column 0);
-;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1
+;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
+;        kind 7: the sheet's own name, when it has one
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern heap_alloc
@@ -20,6 +21,7 @@ extern sheet_recalc
 extern cell_get
 extern cell_put
 extern sheet_set_width
+extern sheet_set_name
 extern sheet_set_height
 extern sheet_style
 extern sheet_set_style
@@ -280,6 +282,10 @@ PROC sheet_serialize, 64
   xor edx, edx
   cmp dword [rbx + SH_ID], 1
   setne dl                        ; one more record for the number
+  cmp dword [rbx + SH_NAMELEN], 0
+  je .unnamed
+  inc edx                         ; and one for a name
+.unnamed:
   mov eax, [rbx + SH_NWIDTHS]
   add eax, edx
   mov ecx, [rbx + SH_NHEIGHTS]
@@ -391,6 +397,19 @@ PROC sheet_serialize, 64
   mov esi, 20
   call put
 .id_done:
+  cmp dword [rbx + SH_NAMELEN], 0
+  je .name_done
+  mov qword [LOC], 0
+  mov dword [LOC + 8], 7
+  mov eax, [rbx + SH_NAMELEN]
+  mov [LOC + 12], eax
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  lea rdi, [rbx + SH_NAME]
+  mov esi, [rbx + SH_NAMELEN]
+  call put
+.name_done:
   cmp qword [LOC + 40], 0
   je .styles_done
   mov rdi, [rbx + SH_STYLES]
@@ -497,6 +516,21 @@ PROC sheet_deserialize, 48
   mov [rbx + SH_ID], eax
   jmp .next
 .not_id:
+  cmp dword [r12 + 8], 7
+  jne .not_name
+  lea rdi, [r12 + 16]
+  mov rsi, r14
+  call utf8_count
+  cmp rax, -1
+  je .damaged
+  mov rdi, rbx
+  lea rsi, [r12 + 16]
+  mov rdx, r14
+  call sheet_set_name
+  test eax, eax
+  jz .damaged
+  jmp .next
+.not_name:
   cmp dword [r12 + 8], 5
   jne .not_height
   cmp r14d, 4

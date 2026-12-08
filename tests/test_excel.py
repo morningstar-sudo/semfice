@@ -934,11 +934,11 @@ def test_only_references_to_the_changed_sheet_move(lib, formula, own, want):
     lib.of_sheet_adjust.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int,
                                     ctypes.c_int, ctypes.c_void_p]
     out = ctypes.create_string_buffer(400)
-    lib.of_sheet_adjust_scope(own, 2)
+    lib.of_sheet_adjust_scope(own, b"Sheet2", 6)
     try:
         n = lib.of_sheet_adjust(formula.encode(), len(formula), 0, 0, 1, out)
     finally:
-        lib.of_sheet_adjust_scope(0, 0)
+        lib.of_sheet_adjust_scope(0, b"", 0)
     assert out.raw[:n].decode() == want
 
 
@@ -997,3 +997,103 @@ def test_an_old_workbook_gets_numbers_by_position(tmp_path):
     old = tmp_path / "old.asht"
     old.write_bytes(bytes(data[:at]) + struct.pack("<Q", len(image)) + image)
     assert excel("eval", old, "--set", "B1==Sheet2!A1", "--get", "B1") == "2\n"
+
+
+def set_name(lib, sheet, name):
+    lib.of_sheet_set_name.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    return lib.of_sheet_set_name(sheet.handle, name.encode(), len(name.encode()))
+
+
+def test_sheet_names_in_formulas(lib):
+    (one, two), keep = workbook(lib, 2)
+    two["A1"] = 4
+    assert set_name(lib, two, "Doanh thu")
+    for formula, want in [("='Doanh thu'!A1", "4"), ("=SUM('DOANH THU'!A1:A2)", "4"), ("=Sheet2!A1", "#REF!")]:
+        one["B1"] = formula
+        assert one["B1"] == want, formula
+    for name in ("Kho", "Quý_1", "A1", "TỔNG"):
+        assert set_name(lib, two, name), name
+        one["B1"] = f"={name}!A1"
+        assert one["B1"] == "4", name
+    assert set_name(lib, one, "Lương") and set_name(lib, two, "2025")
+    one["B1"] = "='2025'!A1+1"
+    assert one["B1"] == "5"
+    for bad in ("", "a!b", "a:b", "it's", "[x]", "a/b", "a\b", "a*", "a?", "x" * 32, "lương", "Sheet7"):
+        assert not set_name(lib, two, bad), bad          # also: taken, or another's number
+    assert set_name(lib, two, "Sheet2")                  # its own number is the usual name
+    one["B1"] = "=Sheet2!A1"
+    assert one["B1"] == "4"
+    for sheet in (one, two):
+        lib.of_sheet_free(sheet.handle)
+
+
+@pytest.mark.parametrize("formula,old,new,want", [
+    ("=Sheet2!A1+SUM(sheet2!A1:B2)", "Sheet2", "Kho", "=Kho!A1+SUM(Kho!A1:B2)"),
+    ("=Kho!A1", "Kho", "Doanh thu", "='Doanh thu'!A1"),
+    ("='Doanh thu'!$A$1*2", "Doanh thu", "2025", "='2025'!$A$1*2"),
+    ("=Khoa!A1+Kh!A1+A1", "Kho", "X", "=Khoa!A1+Kh!A1+A1"),
+    ('="Kho!A1"&Kho!A1', "Kho", "Quý_1", '="Kho!A1"&Quý_1!A1'),
+])
+def test_renaming_rewrites_references(lib, formula, old, new, want):
+    lib.of_sheet_rename_refs.restype = ctypes.c_size_t
+    lib.of_sheet_rename_refs.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_char_p,
+                                         ctypes.c_void_p]
+    out = ctypes.create_string_buffer(400)
+    raw = formula.encode()
+    n = lib.of_sheet_rename_refs(raw, len(raw), old.encode(), new.encode(), out)
+    lib.of_sheet_adjust_scope(0, b"", 0)
+    assert out.raw[:n].decode() == want
+
+
+def rename(index, name):
+    """Double click a tab, replace its name, press Enter."""
+    return tab(index) + tab(index) + BACK * 31 + name + ENTER
+
+
+def names(path):
+    """The names stored in the file, in sheet order ("" for the usual one)."""
+    data = path.read_bytes()
+    images = []
+    if data[:8] == b"SFBOOK1\0":
+        at = 12
+        for _ in range(struct.unpack_from("<I", data, 8)[0]):
+            length = struct.unpack_from("<Q", data, at)[0]
+            images.append(data[at + 8:at + 8 + length])
+            at += 8 + length
+    else:
+        images = [data]
+    out = []
+    for image in images:
+        name, at = "", 16
+        for _ in range(struct.unpack_from("<Q", image, 8)[0]):
+            _, _, kind, length = struct.unpack_from("<IIII", image, at)
+            if kind == 7:
+                name = image[at + 16:at + 16 + length].decode()
+            at += 16 + length
+        out.append(name)
+    return out
+
+
+def test_renaming_a_sheet_in_the_application(tmp_path):
+    keys = "=Sheet2!A1*10" + ENTER + plus(1) + "7" + ENTER + tab(0)
+    start = script(tmp_path, keys).read_bytes()
+    path = script(tmp_path, rename(1, "Doanh thu"))
+    assert names(path) == ["", "Doanh thu"]
+    assert get(path, 1, "A1") == "70"
+    assert excel("eval", path, "--get", "A1") == "70\n"
+    path = script(tmp_path, rename(1, "Kho"))
+    assert names(path) == ["", "Kho"] and get(path, 1, "A1") == "70"
+    path.write_bytes(start)
+    assert script(tmp_path, rename(1, "Kho") + ctrl("z")).read_bytes() == start
+    redone = script(tmp_path, rename(1, "Kho") + ctrl("z") + ctrl("y"))
+    assert names(redone) == ["", "Kho"] and get(redone, 1, "A1") == "70"
+
+
+def test_a_refused_or_cancelled_name_changes_nothing(tmp_path):
+    start = script(tmp_path, "1" + ENTER + plus(1) + "2" + ENTER).read_bytes()
+    for typed in ("Sheet1", "a!b", "Sheet9"):
+        assert script(tmp_path, rename(1, typed)).read_bytes() == start, typed
+    assert script(tmp_path, tab(1) + tab(1) + "xyz" + ESC).read_bytes() == start
+    assert script(tmp_path, tab(1) + tab(1) + BACK * 31 + ENTER).read_bytes() == start
+    path = script(tmp_path, tab(1) + tab(1) + BACK * 31 + "Nửa" + tab(0))       # clicking away takes it
+    assert names(path) == ["", "Nửa"]
