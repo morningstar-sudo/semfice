@@ -130,6 +130,31 @@ def copy_assets(target):
                     dirs_exist_ok=True)
 
 
+def build_plugins(target, core_lib, libs, release):
+    base = os.path.join(ROOT, "plugins")
+    if not os.path.isdir(base):
+        return
+    os.makedirs(os.path.join(OUT, target, "plugins"), exist_ok=True)
+    for name in sorted(os.listdir(base)):
+        files = sources(f"plugins/{name}")
+        if not files:
+            continue
+        objs = assemble(target, files, release)
+        if target == "win64":
+            run(find_tool("lld-link") + ["/dll", "/noentry", "/machine:x64", "/opt:ref",
+                                         f"/out:out/win64/plugins/{name}.dll"]
+                + ([] if release else ["/debug"])
+                + [f"/export:{n}" for n in re.findall(r"^\s*PLUGIN_EXPORT\s+(sf_\w+)", "".join(
+                    open(os.path.join(ROOT, f), encoding="utf-8").read() for f in files), re.M)]
+                + objs + [core_lib] + libs)
+        else:
+            # our loader needs a SysV hash table and no imports
+            run(find_tool("ld.lld") + ["-shared", "-Bsymbolic", "--hash-style=sysv", "--no-undefined",
+                                       "--gc-sections", "-z", "noexecstack",
+                                       "-o", f"out/linux/plugins/{name}.so"]
+                + (["-s"] if release else []) + objs + [core_lib])
+
+
 def build(target, release=False):
     os.makedirs(os.path.join(OUT, target), exist_ok=True)
     pal = "pal/win64" if target == "win64" else "pal/linux"
@@ -160,6 +185,7 @@ def build(target, release=False):
             run(link + ["-static", "-z", "noexecstack", "-e", "_start",
                         "--gc-sections", "-o", f"out/linux/{app}"] + strip + entry_objs + objs
                 + [core_lib])
+    build_plugins(target, core_lib, libs if target == "win64" else [], release)
     copy_assets(target)
     print(f"built {target}")
 

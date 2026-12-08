@@ -48,9 +48,9 @@ PROC module_path
   EPILOG
 ENDPROC module_path
 
-; asset_map(rdi=relative ASCII path, '/' separated)
-;   -> rax=pointer or 0, rdx=size
-PROC asset_map, 16
+; asset_path(rdi=relative ASCII path, '/' separated)
+;   -> rax=UTF-16 path next to the executable, or 0
+PROC asset_path
   mov rbx, rdi
   call module_path
   test eax, eax
@@ -77,12 +77,23 @@ PROC asset_map, 16
   add rdi, 2
   inc rbx
   test al, al
-  jz .open
+  jz .built
   dec ecx
   jnz .copy
-  jmp .fail
-.open:
-  lea rcx, [wpath]
+.fail:
+  xor eax, eax
+  EPILOG
+.built:
+  lea rax, [wpath]
+  EPILOG
+ENDPROC asset_path
+
+; asset_map(rdi=relative path) -> rax=pointer or 0, rdx=size
+PROC asset_map, 16
+  call asset_path
+  test rax, rax
+  jz .fail
+  mov rcx, rax
   mov edx, 0x80000000             ; GENERIC_READ
   mov r8d, 1                      ; FILE_SHARE_READ
   xor r9d, r9d

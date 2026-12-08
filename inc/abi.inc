@@ -206,6 +206,19 @@ default rel
   %endif
 %endmacro
 
+; PLUGIN_EXPORT sf_name, name  -- visible to the plugin loader. Host and
+; plugin are both ours, so the internal ABI crosses this boundary.
+%macro PLUGIN_EXPORT 2
+  %ifdef WIN64
+    global %1
+  %else
+    global %1:function
+  %endif
+  align 16
+%1:
+  jmp %2
+%endmacro
+
 ; spinlock on a dword; clobbers eax
 %macro LOCK_ACQUIRE 1
 %%try:

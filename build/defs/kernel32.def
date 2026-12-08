@@ -6,11 +6,15 @@ CreateFileA
 CreateThread
 ExitProcess
 GetCommandLineA
+AttachConsole
+GetConsoleMode
 GetCurrentProcess
 GetCurrentThreadId
 GetModuleHandleW
+GetProcAddress
 GetStdHandle
 GetSystemTimeAsFileTime
+SetConsoleOutputCP
 SetThreadStackGuarantee
 SetUnhandledExceptionFilter
 Sleep
@@ -26,6 +30,7 @@ CreateFileW
 GetFileSizeEx
 GetFinalPathNameByHandleW
 GetModuleFileNameW
+LoadLibraryExW
 MapViewOfFile
 DeleteFileW
 GetCommandLineW

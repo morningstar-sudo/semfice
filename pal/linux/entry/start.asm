@@ -1,4 +1,4 @@
-; Process entry (Linux). app_main(rdi, rsi, rdx = up to three UTF-8
+; Process entry (Linux). app_main(rdi, rsi, rdx, rcx = up to four UTF-8
 ; arguments, "" when absent).
 %include "inc/abi.inc"
 %include "inc/tctx.inc"
@@ -44,6 +44,7 @@ _start:
   lea rdi, [empty]
   mov rsi, rdi
   mov rdx, rdi
+  mov rcx, rdi
   cmp qword [rbx], 2
   jb .run
   mov rdi, [rbx + 16]
@@ -53,6 +54,9 @@ _start:
   cmp qword [rbx], 4
   jb .run
   mov rdx, [rbx + 32]
+  cmp qword [rbx], 5
+  jb .run
+  mov rcx, [rbx + 40]
 .run:
   call app_main
   mov edi, eax

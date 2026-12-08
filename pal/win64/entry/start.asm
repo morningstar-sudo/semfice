@@ -1,4 +1,4 @@
-; Process entry (Windows). app_main(rdi, rsi, rdx = up to three UTF-8
+; Process entry (Windows). app_main(rdi, rsi, rdx, rcx = up to four UTF-8
 ; arguments, "" when absent).
 %include "inc/abi.inc"
 extern app_main
@@ -7,7 +7,7 @@ extern ensure_tctx
 
 section .bss
 wide:  resw 33000
-args:  resb 3 * 4096
+args:  resb 4 * 4096
 
 section .text
 
@@ -78,11 +78,12 @@ PROC start
 .converted:
   mov rsi, r12
   inc ebx
-  cmp ebx, 3
+  cmp ebx, 4
   jb .arg
   lea rdi, [args]
   lea rsi, [args + 4096]
   lea rdx, [args + 8192]
+  lea rcx, [args + 12288]
   call app_main
   mov ecx, eax
   WCALL ExitProcess

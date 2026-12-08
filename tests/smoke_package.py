@@ -36,6 +36,12 @@ def main():
         with open(doc, "rb") as fh:
             assert fh.read().decode() == "Tiếng Việt"
 
+        pdf = os.path.join(work, "a.pdf")       # loads plugins/pdf
+        subprocess.run([exe, "export", doc, pdf], check=True, timeout=30, cwd=work)
+        with open(pdf, "rb") as fh:
+            data = fh.read()
+        assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
+
         if os.name == "nt" or (os.environ.get("DISPLAY") and shutil.which("unzip")):
             typed = os.path.join(work, "b.txt")
             subprocess.run([exe, "--keytest", typed], check=True, timeout=30, cwd=work)

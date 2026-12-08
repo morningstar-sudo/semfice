@@ -216,7 +216,7 @@ Office/
 - **Thiếu plugin hoặc asset thì app vẫn chạy:** tính năng tương ứng bị tắt và có thông báo. Đã có test cho trường hợp thiếu font.
 - Plugin chỉ nạp bằng đường dẫn đầy đủ trong `plugins/` (tránh DLL hijacking). Entry của plugin trả về **số phiên bản ABI** và bảng con trỏ hàm; app truyền vào bảng hàm lõi (allocator, file...).
 
-Hai ràng buộc cần xử lý trước khi làm plugin:
+Hai ràng buộc (ràng buộc 1 **đã giải quyết** bằng `pal/linux/plugin.asm`; plugin tự link tĩnh phần lõi nó cần, chỉ export hàm `sf_*` qua `PLUGIN_EXPORT`):
 1. **Linux không có libc thì không có `dlopen`.** Cần tự viết bộ nạp ELF nhỏ: `mmap` các segment và áp relocation `R_X86_64_RELATIVE`. Cách này chỉ đủ cho plugin của ta, không import thư viện ngoài (`ooxml`, `pdf`).
 2. **GPU backend trên Linux mâu thuẫn với "không libc".** `libvulkan` và driver cần glibc cùng dynamic loader của hệ thống, bộ nạp tự viết không nạp được. Chưa chốt: (a) tiến trình phụ liên kết động, đọc Command Buffer qua shared memory, hoặc (b) cho phép binary Linux liên kết động. Trên Windows không vướng.
 
@@ -372,7 +372,7 @@ Ghi chú:
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
 | 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI, grapheme cluster (UAX #29). Còn: UAX #14, NFC, string interning, ribbon và widget |
-| 2 Word | Đã có: soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, mở/lưu an toàn. tìm/thay không phân biệt hoa thường. Chưa có định dạng, trang, PDF, CLI mode |
+| 2 Word | Đã có: soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, tìm/thay, **xuất PDF** (plugin, chưa subset font), **CLI** `read/edit/export`. Chưa có định dạng, chế độ xem trang, native `.adoc`, B-Tree |
 | 3 PPT · 4 Excel | Chưa (PPT sẽ dùng lại `doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:

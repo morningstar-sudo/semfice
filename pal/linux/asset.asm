@@ -17,8 +17,8 @@ statbuf: resb 144
 
 section .text
 
-; asset_map(rdi=relative ASCII path) -> rax=pointer or 0, rdx=size
-PROC asset_map
+; asset_path(rdi=relative ASCII path) -> rax=path next to the executable or 0
+PROC asset_path
   mov rbx, rdi
   lea rdi, [self_exe]
   lea rsi, [path]
@@ -46,12 +46,23 @@ PROC asset_map
   inc rbx
   inc rdi
   test al, al
-  jz .open
+  jz .built
   dec ecx
   jnz .copy
-  jmp .fail
-.open:
-  lea rdi, [path]
+.fail:
+  xor eax, eax
+  EPILOG
+.built:
+  lea rax, [path]
+  EPILOG
+ENDPROC asset_path
+
+; asset_map(rdi=relative path) -> rax=pointer or 0, rdx=size
+PROC asset_map
+  call asset_path
+  test rax, rax
+  jz .fail
+  mov rdi, rax
   xor esi, esi
   xor edx, edx
   mov eax, SYS_open

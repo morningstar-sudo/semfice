@@ -1,5 +1,10 @@
 ; semfice word - first slice: plain UTF-8 editing with Vietnamese input.
-;   word [file]                  edit (Ctrl+S save, Ctrl+E input method)
+;   word [file]                  edit (Ctrl+S save, Ctrl+P export PDF,
+;                                Ctrl+E input method)
+; Headless (no window; result on stdout, errors on stderr, non-zero exit):
+;   word read FILE               print the text
+;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
+;   word export FILE OUT.pdf     write a PDF
 ;   word --script KEYS FILE      apply a key script without a window, save
 ;   word --keytest FILE          window test: inject keys, save
 ;   word --copy FILE             test: copy all of FILE, then keep serving
@@ -52,6 +57,9 @@ extern win_close
 extern clip_set
 extern clip_get
 extern pal_print
+extern pal_eprint
+extern plugin_load
+extern plugin_symbol
 extern text_find
 
 %define FONT_PX     18
@@ -93,6 +101,20 @@ s_notfound: db "Not found", 0
 s_find:     db "Find:", 0
 s_replace:  db "Replace with:", 0
 s_empty:    db 0
+c_read:     db "read", 0
+c_edit:     db "edit", 0
+c_export:   db "export", 0
+plugin_pdf: db "plugins/pdf", 0
+n_abi:      db "sf_abi", 0
+n_export:   db "sf_pdf_export", 0
+n_free:     db "sf_free", 0
+s_exported: db "Exported to PDF", 0
+s_nopdf:    db "PDF export is not available (plugins/pdf is missing)", 0
+s_pdffail:  db "Could not export the PDF", 0
+e_open:     db "word: cannot read that file (missing, unreadable or not UTF-8)", 10, 0
+e_write:    db "word: cannot write the file", 10, 0
+e_usage:    db "usage: word read FILE | edit FILE FIND REPLACE | export FILE OUT.pdf", 10, 0
+e_nomatch:  db "word: text not found", 10, 0
 ; status bar texts: length byte, then text
 s_off:      db "EN  (Ctrl+E)", 0
 s_telex:    db "Telex  (Ctrl+E)", 0
@@ -147,6 +169,12 @@ query_len:  resd 1
 repl_len:   resd 1
 query:      resb FIELD_MAX + MAX_KEYS * 4 + 8
 repl:       resb FIELD_MAX + MAX_KEYS * 4 + 8
+alignb 8
+font_data:  resq 1
+font_len:   resq 1
+pdf_export: resq 1
+pdf_free:   resq 1
+pdf_name:   resb 4200
 
 section .text
 
@@ -793,6 +821,251 @@ PROC bar_key
   EPILOG
 ENDPROC bar_key
 
+; load_pdf() -> eax=1 when the plugin is ready (loaded on first use)
+PROC load_pdf
+  cmp qword [pdf_export], 0
+  jne .ready
+  lea rdi, [plugin_pdf]
+  call plugin_load
+  test rax, rax
+  jz .no
+  mov rbx, rax
+  mov rdi, rax
+  lea rsi, [n_abi]
+  call plugin_symbol
+  test rax, rax
+  jz .no
+  call rax
+  cmp eax, 1                      ; plugin interface version
+  jne .no
+  mov rdi, rbx
+  lea rsi, [n_free]
+  call plugin_symbol
+  test rax, rax
+  jz .no
+  mov [pdf_free], rax
+  mov rdi, rbx
+  lea rsi, [n_export]
+  call plugin_symbol
+  test rax, rax
+  jz .no
+  mov [pdf_export], rax
+.ready:
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC load_pdf
+
+; export_to(rdi=path) -> rax=0 on success, else the message to show
+PROC export_to
+  mov r12, rdi
+  call load_pdf
+  test eax, eax
+  jz .missing
+  cmp qword [font_data], 0
+  je .fail
+  call sync_text
+  mov rdi, [text]
+  mov rsi, [text_len]
+  mov rdx, [font_data]
+  mov rcx, [font_len]
+  call [pdf_export]
+  test rax, rax
+  jz .fail
+  mov r13, rax
+  mov rdi, r12
+  mov rsi, rax
+  call pal_write_file
+  mov r14d, eax
+  mov rdi, r13
+  call [pdf_free]
+  test r14d, r14d
+  jz .fail
+  xor eax, eax
+  EPILOG
+.missing:
+  lea rax, [s_nopdf]
+  EPILOG
+.fail:
+  lea rax, [s_pdffail]
+  EPILOG
+ENDPROC export_to
+
+; export_beside(): Ctrl+P writes <file name without extension>.pdf
+PROC export_beside
+  mov rsi, [filename]
+  cmp byte [rsi], 0
+  je .noname
+  lea rdi, [pdf_name]
+  xor ecx, ecx                    ; length
+  xor edx, edx                    ; position of the extension dot
+.copy:
+  mov al, [rsi + rcx]
+  test al, al
+  jz .copied
+  mov [rdi + rcx], al
+  cmp al, '/'
+  je .separator
+  cmp al, '\'
+  je .separator
+  cmp al, '.'
+  jne .next
+  test ecx, ecx
+  jz .next
+  mov al, [rsi + rcx - 1]         ; ".hidden" has no extension
+  cmp al, '/'
+  je .next
+  cmp al, '\'
+  je .next
+  mov edx, ecx
+  jmp .next
+.separator:
+  xor edx, edx
+.next:
+  inc ecx
+  cmp ecx, 4090
+  jb .copy
+.copied:
+  test edx, edx
+  cmovnz ecx, edx
+  mov eax, ".pdf"
+  mov [rdi + rcx], eax
+  mov byte [rdi + rcx + 4], 0
+  call export_to
+  test rax, rax
+  jnz .show
+  lea rax, [s_exported]
+.show:
+  mov [message], rax
+  EPILOG
+.noname:
+  lea rax, [s_noname]
+  mov [message], rax
+  EPILOG
+ENDPROC export_beside
+
+; fail_with(rdi=text) -> eax=1 after printing it to stderr
+PROC fail_with
+  mov rbx, rdi
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_eprint
+  mov eax, 1
+  EPILOG
+ENDPROC fail_with
+
+; copy_field(rdi=destination, rsi=argument, rdx=length variable) -> eax=1 ok
+LEAF copy_field
+  xor ecx, ecx
+.next:
+  mov al, [rsi + rcx]
+  test al, al
+  jz .done
+  cmp ecx, FIELD_MAX
+  jae .long
+  mov [rdi + rcx], al
+  inc ecx
+  jmp .next
+.done:
+  mov [rdx], ecx
+  mov eax, 1
+  ret
+.long:
+  xor eax, eax
+  ret
+
+; cli(rdi=command, rsi=file, rdx=arg, rcx=arg) -> eax=exit code
+PROC cli
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  mov r15, rcx
+  cmp byte [r13], 0
+  je .usage
+  mov [filename], r13
+  mov rdi, r13                    ; the file must exist for every command
+  call pal_read_file
+  test rax, rax
+  jz .cannot
+  mov rdi, rax
+  call heap_free
+  call open_document
+  test eax, eax
+  jz .cannot
+  mov rdi, r12
+  lea rsi, [c_read]
+  call str_eq
+  test eax, eax
+  jnz .read
+  mov rdi, r12
+  lea rsi, [c_edit]
+  call str_eq
+  test eax, eax
+  jnz .edit
+
+  cmp byte [r14], 0               ; export
+  je .usage
+  mov rdi, r14
+  call export_to
+  test rax, rax
+  jz .ok
+  mov rbx, rax
+  mov rdi, rax
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_eprint
+  mov eax, 1
+  EPILOG
+.read:
+  call sync_text
+  mov rdi, [text]
+  mov rsi, [text_len]
+  call pal_print
+.ok:
+  xor eax, eax
+  EPILOG
+.edit:
+  cmp byte [r14], 0
+  je .usage
+  lea rdi, [query]
+  mov rsi, r14
+  lea rdx, [query_len]
+  call copy_field
+  test eax, eax
+  jz .usage
+  lea rdi, [repl]
+  mov rsi, r15
+  lea rdx, [repl_len]
+  call copy_field
+  test eax, eax
+  jz .usage
+  call replace_all
+  cmp dword [dirty], 0
+  je .nomatch
+  call save
+  test eax, eax
+  jnz .ok
+  lea rdi, [e_write]
+  call fail_with
+  EPILOG
+.nomatch:
+  lea rdi, [e_nomatch]
+  call fail_with
+  EPILOG
+.cannot:
+  lea rdi, [e_open]
+  call fail_with
+  EPILOG
+.usage:
+  lea rdi, [e_usage]
+  call fail_with
+  EPILOG
+ENDPROC cli
+
 ; type_char(edi=codepoint)
 PROC type_char, 16
   mov r12d, edi
@@ -1079,6 +1352,11 @@ PROC key
   je .find
   cmp r12d, 'H'
   je .find
+  cmp r12d, 'P'
+  je .export
+  jmp .done
+.export:
+  call export_beside
   jmp .done
 .find:
   call open_bar
@@ -1702,11 +1980,12 @@ PROC run_script
   EPILOG
 ENDPROC run_script
 
-; app_main(rdi, rsi, rdx = arguments) -> exit code
+; app_main(rdi, rsi, rdx, rcx = arguments) -> exit code
 PROC app_main, 48
   mov r12, rdi
   mov r13, rsi
   mov r14, rdx
+  mov [LOC + 32], rcx
   xor r15d, r15d                  ; keytest state
   mov [filename], r12
 
@@ -1718,9 +1997,23 @@ PROC app_main, 48
 
   lea rdi, [font_path]            ; without the font the app still runs
   call asset_map
+  mov [font_data], rax
+  mov [font_len], rdx
   mov rdi, rax
   mov rsi, rdx
   call text_set_font
+
+  ; subcommands run without any window
+  %macro COMMAND 1
+    mov rdi, r12
+    lea rsi, [%1]
+    call str_eq
+    test eax, eax
+    jnz .cli
+  %endmacro
+  COMMAND c_read
+  COMMAND c_edit
+  COMMAND c_export
 
   mov rdi, r12
   lea rsi, [arg_script]
@@ -1918,6 +2211,13 @@ PROC app_main, 48
   EPILOG
 .keytest_closed:
   mov eax, 4
+  EPILOG
+.cli:
+  mov rdi, r12
+  mov rsi, r13
+  mov rdx, r14
+  mov rcx, [LOC + 32]
+  call cli
   EPILOG
 .bad_file:
   mov eax, 2

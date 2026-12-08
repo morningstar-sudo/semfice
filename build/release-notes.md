@@ -8,11 +8,18 @@ Find and replace: `Ctrl+F` / `Ctrl+H`, `Enter` for the next match, `Tab` to
 switch field, `Ctrl+A` to replace all, `Esc` to close. A file that cannot be
 opened now says so instead of closing.
 
-**Not yet:** formatting, pages, PDF export, slides, spreadsheet.
+**PDF export:** `Ctrl+P` writes `<name>.pdf` (A4). The whole font is
+embedded, so files are about 600 KB.
+
+**Command line** (no window, for scripts and agents):
+`word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
+
+**Not yet:** formatting, page view, slides, spreadsheet.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).
 
-Unzip and run `semfice/word <file>`. Keep the `assets` folder next to it.
+Unzip and run `semfice/word <file>`. Keep the `assets` and `plugins` folders
+next to it.
 Linux needs an X server (XWayland works); no other libraries are required.
 Verify downloads with `SHA256SUMS`.

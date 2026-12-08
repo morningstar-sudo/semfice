@@ -5,7 +5,8 @@ assembly, with a self-drawn UI. Windows and Linux. See [PLAN.md](PLAN.md).
 
 ## Build and test
 
-Needs NASM, LLVM lld (or `pip install ziglang`), Python 3, pytest and fonttools.
+Needs NASM, LLVM lld (or `pip install ziglang`), Python 3, pytest, fonttools
+and pypdf.
 
     python build/build.py linux win64   # either OS can build both
     python -m pytest -q                 # builds, then tests the host OS
@@ -21,7 +22,10 @@ an input method of the OS such as Unikey.
 
 `Ctrl+F` / `Ctrl+H` find and replace.
 
-No formatting or pages yet. A file that is not
+`Ctrl+P` exports a PDF. Headless commands: `word read FILE`,
+`word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
+
+No formatting or page view yet. A file that is not
 valid UTF-8 is not opened and is never overwritten.
 
 The bundled font is Noto Sans, under the SIL Open Font License

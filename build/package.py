@@ -44,6 +44,11 @@ def main():
         for app in APPS:
             name = app + (".exe" if target == "win64" else "")
             add(archive, os.path.join(ROOT, "out", target, name), name, executable=True)
+        suffix = ".dll" if target == "win64" else ".so"
+        plugins = os.path.join(ROOT, "out", target, "plugins")
+        for f in sorted(os.listdir(plugins)):
+            if f.endswith(suffix):
+                add(archive, os.path.join(plugins, f), "plugins/" + f)
         assets = os.path.join(ROOT, "assets")
         for folder, _, files in sorted(os.walk(assets)):
             for f in sorted(files):
