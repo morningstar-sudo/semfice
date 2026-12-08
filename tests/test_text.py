@@ -117,6 +117,17 @@ def test_app_still_runs_when_assets_are_missing(tmp_path):
     assert p.returncode == 5          # all checks passed except the text one
 
 
+@needs_display
+def test_assets_are_found_through_a_symlink(tmp_path):
+    link = tmp_path / ("linked.exe" if os.name == "nt" else "linked")
+    try:
+        os.symlink(EXE, link)
+    except OSError:
+        pytest.skip("symbolic links need extra rights on this system")
+    p = subprocess.run([str(link), "selftest"], cwd=tmp_path, timeout=30)
+    assert p.returncode == 0          # 5 would mean the font was not found
+
+
 def test_unused_modules_are_not_linked_into_apps():
     name = "crashtest.exe" if os.name == "nt" else "crashtest"
     demo = "demo.exe" if os.name == "nt" else "demo"

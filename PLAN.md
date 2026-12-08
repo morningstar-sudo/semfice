@@ -201,8 +201,8 @@ struct ThreadContext          ; căn 64 byte, tránh false sharing
 
 | Thành phần | Nơi lưu | Cách nạp |
 |---|---|---|
-| Lõi (`pal`, `core`, `gfx`, `ui`, `doc`) | Link tĩnh vào từng binary | Chỉ kéo vào module được dùng (`--start-lib`, `/start-lib`, `/opt:ref`) |
-| Font, từ điển, icon, theme | `assets/` cạnh binary | `mmap` chỉ đọc |
+| Lõi (`pal`, `core`, `gfx`, `ui`, `doc`) | Thư viện tĩnh `semfice.lib` / `libsemfice.a`, link vào từng binary | Chỉ kéo vào module được dùng (`--gc-sections`, `/OPT:REF`). Đồng thời xuất `core.dll` / `libcore.so` cho test |
+| Font, bảng Unicode `.bin`, từ điển, icon, theme | `assets/` cạnh binary | `mmap` chỉ đọc |
 | OOXML, xuất PDF, GPU backend | `plugins/` cạnh binary | Nạp lười khi dùng tới |
 
 ```
@@ -212,7 +212,7 @@ Office/
   plugins/   ooxml.{so,dll}  pdf.{so,dll}  gpu_vk.{so,dll}
 ```
 
-- Đường dẫn tính theo vị trí file thực thi (`/proc/self/exe`, `GetModuleFileNameW`), không theo thư mục hiện hành.
+- Đường dẫn tính theo vị trí **thật** của file thực thi, kể cả khi chạy qua shortcut hoặc symlink. Linux: `/proc/self/exe` đã giải symlink. Windows: `GetModuleFileNameW` **không** giải symlink, nên phải mở file và hỏi `GetFinalPathNameByHandleW`.
 - **Thiếu plugin hoặc asset thì app vẫn chạy:** tính năng tương ứng bị tắt và có thông báo. Đã có test cho trường hợp thiếu font.
 - Plugin chỉ nạp bằng đường dẫn đầy đủ trong `plugins/` (tránh DLL hijacking). Entry của plugin trả về **số phiên bản ABI** và bảng con trỏ hàm; app truyền vào bảng hàm lõi (allocator, file...).
 
@@ -222,7 +222,21 @@ Hai ràng buộc cần xử lý trước khi làm plugin:
 
 Ghi chú:
 - Dữ liệu nhúng trong `.rodata` cũng được OS nạp theo trang, nên lợi ích chính của `assets/` là file chạy nhỏ và cập nhật riêng được, không phải tiết kiệm RAM.
-- Bảng Unicode chỉ vài chục KB và cần cho mỗi phím gõ. Đề xuất cân nhắc giữ trong binary thay vì `assets/unicode/`, để không có trường hợp thiếu file làm hỏng soạn thảo.
+- Bảng Unicode đặt ở `assets/unicode/*.bin`. Thiếu file thì app lùi về cách xử lý theo codepoint (con trỏ, xoá, ngắt dòng theo khoảng trắng) và báo cho người dùng.
+
+### 3.5 Headless CLI mode (cho AI agent và tự động hoá)
+
+- Entry point kiểm tra tham số **trước khi** khởi tạo cửa sổ. Có subcommand thì không đụng tới `pal/window`, X11/GDI hay `ui/`; chỉ chạy `core/` + `doc/`.
+- Kết quả sạch (Markdown / JSON / CSV) ra `stdout`, lỗi ra `stderr`, mã thoát khác 0 khi lỗi.
+
+| App | Subcommand dự kiến | Làm ở |
+|---|---|---|
+| `word` | `read`, `edit`, `export` | Cuối MVP Word |
+| `slides` | `outline`, `export` | Cuối MVP PPT |
+| `excel` | `query`, `eval`, `convert` | Cuối MVP Excel |
+
+- CLI mode đồng thời là công cụ **integration test**.
+- Windows: app thuộc subsystem GUI. Nếu `stdout` đã được chuyển hướng (pipe, file) thì dùng luôn handle đó; nếu không thì gọi `AttachConsole(ATTACH_PARENT_PROCESS)`. Lưu ý `cmd`/PowerShell không đợi app GUI kết thúc nên khi gõ tay output có thể lẫn với dấu nhắc; agent đọc qua pipe không bị ảnh hưởng.
 
 ---
 
@@ -311,6 +325,7 @@ Ghi chú:
 - Layout: ngắt dòng theo UAX #14, chia trang A4/Letter, lề trang, zoom.
 - Con trỏ và chọn vùng **theo grapheme cluster** (UAX #29), Ctrl+mũi tên nhảy theo từ, copy/cut/paste (chuẩn hóa NFC khi dán), undo/redo, tìm và thay thế.
 - File: native `.adoc`, nhập/xuất `.txt`, **xuất PDF** (nhúng subset font).
+- **CLI mode:** `word read | edit | export` (mục 3.5).
 - **Hoàn thành khi:** soạn, lưu và mở lại được tài liệu tiếng Việt 100 trang có định dạng, không giật lag; xuất PDF đúng.
 
 ### Giai đoạn 3: PowerPoint MVP
@@ -320,6 +335,7 @@ Ghi chú:
 - Ảnh BMP.
 - **Chế độ trình chiếu** toàn màn hình, điều khiển bằng phím hoặc chuột.
 - File: native `.asld`, xuất PDF (mỗi slide một trang).
+- **CLI mode:** `slides outline | export`.
 
 ### Giai đoạn 4: Excel MVP
 - **Lưu ô theo chunk:**
@@ -344,6 +360,7 @@ Ghi chú:
 - Định dạng số: chung, số thập phân, phần trăm.
 - Copy/paste ô có tự điều chỉnh tham chiếu tương đối.
 - File: native `.asht`, nhập/xuất CSV, xuất PDF.
+- **CLI mode:** `excel query | eval | convert`.
 
 ---
 

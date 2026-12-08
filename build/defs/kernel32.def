@@ -24,6 +24,7 @@ WriteFile
 CreateFileMappingW
 CreateFileW
 GetFileSizeEx
+GetFinalPathNameByHandleW
 GetModuleFileNameW
 MapViewOfFile
 DeleteFileW

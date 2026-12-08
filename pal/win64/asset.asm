@@ -4,21 +4,57 @@
 
 section .bss
 wpath: resw PATH_MAX_W + 256
+wlink: resw PATH_MAX_W
 
 section .text
 
-; asset_map(rdi=relative ASCII path, '/' separated)
-;   -> rax=pointer or 0, rdx=size
-PROC asset_map, 16
-  mov rbx, rdi
+; module_path() -> eax=length of wpath, 0 on failure.
+; GetModuleFileNameW reports a symbolic link as it was started, so the real
+; file is asked for through a handle.
+PROC module_path
   xor ecx, ecx
-  lea rdx, [wpath]
+  lea rdx, [wlink]
   mov r8d, PATH_MAX_W
   WCALL GetModuleFileNameW
   test eax, eax
   jz .fail
   cmp eax, PATH_MAX_W
   jae .fail
+  lea rcx, [wlink]
+  xor edx, edx                    ; no access needed
+  mov r8d, 7                      ; share read | write | delete
+  xor r9d, r9d
+  mov qword [rsp + 32], 3         ; OPEN_EXISTING
+  mov qword [rsp + 40], 0
+  mov qword [rsp + 48], 0
+  WCALL CreateFileW
+  cmp rax, -1
+  je .fail
+  mov rbx, rax
+  mov rcx, rax
+  lea rdx, [wpath]
+  mov r8d, PATH_MAX_W
+  xor r9d, r9d
+  WCALL GetFinalPathNameByHandleW
+  mov r12d, eax
+  mov rcx, rbx
+  WCALL CloseHandle
+  mov eax, r12d
+  cmp eax, PATH_MAX_W
+  jae .fail
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC module_path
+
+; asset_map(rdi=relative ASCII path, '/' separated)
+;   -> rax=pointer or 0, rdx=size
+PROC asset_map, 16
+  mov rbx, rdi
+  call module_path
+  test eax, eax
+  jz .fail
   lea r12, [wpath]
   mov ecx, eax
 .slash:                           ; keep the directory part

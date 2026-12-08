@@ -42,6 +42,26 @@ def find_tool(name):
     return [sys.executable, "-m", "ziglang", name]
 
 
+def find_ar():
+    for name in ("llvm-ar", "ar"):
+        found = shutil.which(name)
+        if found:
+            return [found]
+    return [sys.executable, "-m", "ziglang", "ar"]
+
+
+def static_library(target, objects):
+    """The core as one archive; apps pull in only the members they use."""
+    path = "out/win64/semfice.lib" if target == "win64" else "out/linux/libsemfice.a"
+    if os.path.exists(os.path.join(ROOT, path)):
+        os.remove(os.path.join(ROOT, path))      # no stale members
+    if target == "win64":
+        run(find_tool("lld-link") + ["/lib", "/machine:x64", f"/out:{path}"] + objects)
+    else:
+        run(find_ar() + ["rcs", path] + objects)
+    return path
+
+
 def run(cmd):
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if result.returncode:
@@ -116,6 +136,7 @@ def build(target, release=False):
     lib_files = sources(pal, *[d for d in LIB_DIRS])
     lib_objs = assemble(target, lib_files, release)
     entry_objs = assemble(target, sources(pal + "/entry"), release)
+    core_lib = static_library(target, lib_objs)
 
     if target == "win64":
         libs = import_libs()
@@ -129,15 +150,16 @@ def build(target, release=False):
             run(link + [f"/subsystem:{subsystem}", "/entry:start", "/machine:x64",
                         "/nodefaultlib", "/opt:ref", f"/out:out/win64/{app}.exe"]
                 + debug + entry_objs + objs
-                + ["/start-lib"] + lib_objs + ["/end-lib"] + libs)
+                + [core_lib] + libs)
     else:
         link = find_tool("ld.lld")
         run(link + ["-shared", "-z", "noexecstack", "-o", "out/linux/libcore.so"] + lib_objs)
+        strip = ["-s"] if release else []
         for app in apps():
             objs = assemble(target, sources(f"apps/{app}"), release)
             run(link + ["-static", "-z", "noexecstack", "-e", "_start",
-                        "--gc-sections", "-o", f"out/linux/{app}"] + entry_objs + objs
-                + ["--start-lib"] + lib_objs + ["--end-lib"])
+                        "--gc-sections", "-o", f"out/linux/{app}"] + strip + entry_objs + objs
+                + [core_lib])
     copy_assets(target)
     print(f"built {target}")
 
