@@ -1,11 +1,14 @@
-; PDF export plugin: A4 pages, the TrueType font embedded as a CID font with
-; a ToUnicode map so text can be selected and searched. No subsetting or
-; compression yet.
+; PDF export plugin: A4 pages; the TrueType faces that are used are embedded as
+; CID fonts with a ToUnicode map, so text can be selected and searched.
+; No subsetting or compression yet.
 ;
-; sf_abi() -> 1
-; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx=font file, rcx=font length)
+; sf_abi() -> 2
+; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx={file, length}[4] faces
+;               (regular, bold, italic, bold italic; only regular is required),
+;               rcx=one style byte per text byte, or 0)
 ;     -> rax=document or 0, rdx=its length
 ; sf_free(rdi)   releases the document
+; Style byte: bit 0 bold, 1 italic, 2 underline, bits 3-5 size code.
 %include "inc/abi.inc"
 %include "inc/font.inc"
 extern heap_alloc
@@ -20,13 +23,10 @@ extern fmt_dec
 %define PAGE_W     595
 %define PAGE_H     842
 %define MARGIN     72
-%define SIZE_PT    11
-%define LEADING    15
-%define ROWS       ((PAGE_H - MARGIN * 2) / LEADING)
-%define FIRST_Y    (PAGE_H - MARGIN - SIZE_PT)
-%define LINE_MAX   512
+%define MAX_WIDTH  ((PAGE_W - MARGIN * 2) * 1000)   ; thousandths of a point
+%define LINE_MAX   1024
 %define PAGE_MAX   20000
-%define FIXED      8              ; objects before the first page (0..7)
+%define ST_UNDERLINE 4
 
 ; growable buffer
 %define B_PTR  0
@@ -35,6 +35,8 @@ extern fmt_dec
 %define B_SIZE 24
 
 section .rodata
+; point size for each size code (screen 18 px = 11 pt)
+size_pt:    db 11, 15, 20, 27, 11, 11, 7, 9
 hexdigits:  db "0123456789ABCDEF"
 t_header:   db "%PDF-1.7", 10, "%", 0xE2, 0xE3, 0xCF, 0xD3, 10, 0
 t_obj:      db " 0 obj", 10, 0
@@ -44,19 +46,27 @@ t_pages_a:  db "<< /Type /Pages /Count ", 0
 t_pages_b:  db " /Kids [", 0
 t_ref:      db " 0 R ", 0
 t_pages_c:  db "] >>", 0
-t_type0:    db "<< /Type /Font /Subtype /Type0 /BaseFont /NotoSans /Encoding /Identity-H"
-            db " /DescendantFonts [4 0 R] /ToUnicode 7 0 R >>", 0
-t_cid_a:    db "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /NotoSans /CIDSystemInfo"
-            db " << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>"
-            db " /FontDescriptor 5 0 R /CIDToGIDMap /Identity /W [", 0
+t_name0:    db "NotoSans", 0
+t_name1:    db "NotoSans-Bold", 0
+t_name2:    db "NotoSans-Italic", 0
+t_name3:    db "NotoSans-BoldItalic", 0
+t_type0_a:  db "<< /Type /Font /Subtype /Type0 /BaseFont /", 0
+t_type0_b:  db " /Encoding /Identity-H /DescendantFonts [", 0
+t_type0_c:  db " 0 R] /ToUnicode ", 0
+t_end_ref:  db " 0 R >>", 0
+t_cid_a:    db "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /", 0
+t_cid_b:    db " /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>"
+            db " /CIDToGIDMap /Identity /FontDescriptor ", 0
+t_cid_c:    db " 0 R /W [", 0
 t_open:     db " [", 0
 t_close:    db "]", 0
-t_cid_b:    db " ] >>", 0
-t_desc_a:   db "<< /Type /FontDescriptor /FontName /NotoSans /Flags 4"
-            db " /FontBBox [-600 -300 1500 1100] /ItalicAngle 0 /CapHeight 714 /StemV 80"
-            db " /Ascent ", 0
-t_desc_b:   db " /Descent -", 0
-t_desc_c:   db " /FontFile2 6 0 R >>", 0
+t_cid_d:    db " ] >>", 0
+t_desc_a:   db "<< /Type /FontDescriptor /FontName /", 0
+t_desc_up:  db " /Flags 4 /ItalicAngle 0", 0
+t_desc_it:  db " /Flags 68 /ItalicAngle -12", 0
+t_desc_b:   db " /FontBBox [-600 -300 1500 1100] /CapHeight 714 /StemV 80 /Ascent ", 0
+t_desc_c:   db " /Descent -", 0
+t_desc_d:   db " /FontFile2 ", 0
 t_file_a:   db "<< /Length ", 0
 t_file_b:   db " /Length1 ", 0
 t_stream:   db " >>", 10, "stream", 10, 0
@@ -67,12 +77,15 @@ t_cmap_a:   db "/CIDInit /ProcSet findresource begin 12 dict begin begincmap", 1
 t_bf_begin: db " beginbfchar", 10, 0
 t_bf_end:   db "endbfchar", 10, 0
 t_cmap_b:   db "endcmap CMapName currentdict /CMap defineresource pop end end", 10, 0
-t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]"
-            db " /Resources << /Font << /F1 3 0 R >> >> /Contents ", 0
-t_page_b:   db " 0 R >>", 0
-t_bt:       db "BT /F1 11 Tf 72 ", 0
-t_td:       db " Td <", 0
-t_tj:       db "> Tj ET", 10, 0
+t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font <<", 0
+t_res_f:    db " /F", 0
+t_page_b:   db " >> >> /Contents ", 0
+t_bt:       db "BT 72 ", 0
+t_td:       db " Td", 0
+t_tf:       db " Tf <", 0
+t_tj:       db "> Tj", 0
+t_et:       db " ET", 10, 0
+t_re:       db " 0.6 re f", 10, 0
 t_xref:     db "xref", 10, "0 ", 0
 t_free:     db 10, "0000000000 65535 f ", 10, 0
 t_entry:    db " 00000 n ", 10, 0
@@ -83,7 +96,7 @@ t_lt:       db "<", 0
 t_gt_lt:    db "> <", 0
 t_gt_nl:    db ">", 10, 0
 t_space:    db " ", 0
-t_nl:       db 10, 0
+t_dot:      db ".", 0
 
 section .bss
 alignb 8
@@ -91,19 +104,25 @@ out:        resb B_SIZE           ; the document
 body:       resb B_SIZE           ; content streams of all pages
 cmap:       resb B_SIZE
 failed:     resd 1
-font:       resq 1
-used:       resq 1                ; u32[65536]: code point + 1 per glyph
+fonts:      resq 4                ; parsed faces (0 when absent)
+files:      resq 8                ; {pointer, length} per face
+used:       resq 4                ; u32[65536] per face: code point + 1
+present:    resd 4                ; face appears in the document
+base_obj:   resd 4                ; first of its five objects
 offsets:    resq 1                ; u64 per object
 page_start: resq 1                ; u64[PAGE_MAX + 1] into body
 page_count: resq 1
-row:        resq 1
+styles:     resq 1
+text_base:  resq 1
+ypos:       resd 1
 line_len:   resd 1
 line_width: resd 1
-max_width:  resd 1
 last_space: resd 1                ; glyphs up to and including the last space
+blank_style: resd 1
 number:     resb 32
 line_gid:   resw LINE_MAX
 line_adv:   resd LINE_MAX
+line_sty:   resb LINE_MAX
 
 section .text
 
@@ -166,6 +185,38 @@ PROC putn
   EPILOG
 ENDPROC putn
 
+; putm(rdi=buffer, esi=thousandths): "123.456"
+PROC putm, 16
+  mov rbx, rdi
+  mov eax, esi
+  xor edx, edx
+  mov ecx, 1000
+  div ecx
+  mov r12d, edx
+  mov esi, eax
+  call putn
+  mov rdi, rbx
+  lea rsi, [t_dot]
+  call puts
+  mov eax, r12d                   ; three digits with leading zeros
+  mov ecx, 10
+  xor edx, edx
+  div ecx
+  add dl, '0'
+  mov [LOC + 2], dl
+  xor edx, edx
+  div ecx
+  add dl, '0'
+  mov [LOC + 1], dl
+  add al, '0'
+  mov [LOC], al
+  mov rdi, rbx
+  lea rsi, [LOC]
+  mov edx, 3
+  call buf_put
+  EPILOG
+ENDPROC putm
+
 ; puthex(rdi=buffer, esi=16-bit value): four digits
 PROC puthex
   lea r8, [number]
@@ -196,19 +247,169 @@ ENDPROC puthex
   call putn
 %endmacro
 
-; to_milli(eax=font units) -> eax=units of 1/1000 em
-LEAF to_milli
-  mov rcx, [font]
-  imul eax, eax, 1000
-  cdq
-  idiv dword [rcx + F_UPEM]
+; face_of(edi=style) -> eax=face that will draw it
+LEAF face_of
+  mov eax, edi
+  and eax, 3
+  lea rcx, [fonts]
+  cmp qword [rcx + rax * 8], 0
+  jne .done
+  xor eax, eax
+.done:
   ret
+
+; pt_of(edi=style) -> eax=point size
+LEAF pt_of
+  mov eax, edi
+  shr eax, 3
+  and eax, 7
+  lea rcx, [size_pt]
+  movzx eax, byte [rcx + rax]
+  ret
+
+; name_of(eax=face) -> rsi=PDF name
+LEAF name_of
+  lea rsi, [t_name0]
+  cmp eax, 1
+  jne .n2
+  lea rsi, [t_name1]
+.n2:
+  cmp eax, 2
+  jne .n3
+  lea rsi, [t_name2]
+.n3:
+  cmp eax, 3
+  jne .done
+  lea rsi, [t_name3]
+.done:
+  ret
+
+; run_end(edi=first glyph, esi=count) -> eax=end of the run with one face,
+; size and underline
+LEAF run_end
+  lea r8, [line_sty]
+  mov cl, [r8 + rdi]
+  mov eax, edi
+.next:
+  inc eax
+  cmp eax, esi
+  jae .done
+  cmp [r8 + rax], cl
+  je .next
+.done:
+  ret
+
+; emit_line(edi=glyphs, esi=baseline in points)
+PROC emit_line, 32
+  mov r12d, edi
+  mov [LOC], esi
+  PUT body, t_bt
+  mov eax, [LOC]
+  NUM body, rax
+  PUT body, t_td
+  xor r13d, r13d                  ; glyph
+.run:
+  mov edi, r13d
+  mov esi, r12d
+  call run_end
+  mov r14d, eax
+  lea rax, [line_sty]
+  movzx r15d, byte [rax + r13]
+  PUT body, t_res_f
+  mov edi, r15d
+  call face_of
+  NUM body, rax
+  PUT body, t_space
+  mov edi, r15d
+  call pt_of
+  NUM body, rax
+  PUT body, t_tf
+.glyph:
+  lea rax, [line_gid]
+  movzx esi, word [rax + r13 * 2]
+  lea rdi, [body]
+  call puthex
+  inc r13d
+  cmp r13d, r14d
+  jb .glyph
+  PUT body, t_tj
+  cmp r13d, r12d
+  jb .run
+  PUT body, t_et
+
+  ; underlines, outside the text object
+  mov ebx, MARGIN * 1000          ; x
+  xor r13d, r13d
+.under:
+  mov edi, r13d
+  mov esi, r12d
+  call run_end
+  mov r14d, eax
+  xor r15d, r15d                  ; width of the run
+  lea rax, [line_adv]
+  mov ecx, r13d
+.sum:
+  add r15d, [rax + rcx * 4]
+  inc ecx
+  cmp ecx, r14d
+  jb .sum
+  lea rax, [line_sty]
+  test byte [rax + r13], ST_UNDERLINE
+  jz .no_line
+  lea rdi, [body]
+  mov esi, ebx
+  call putm
+  PUT body, t_space
+  mov eax, [LOC]
+  sub eax, 2
+  NUM body, rax
+  PUT body, t_space
+  lea rdi, [body]
+  mov esi, r15d
+  call putm
+  PUT body, t_re
+.no_line:
+  add ebx, r15d
+  mov r13d, r14d
+  cmp r13d, r12d
+  jb .under
+  EPILOG
+ENDPROC emit_line
 
 ; flush_line(edi=glyphs to write): emit them and keep the rest
 PROC flush_line
   mov r12d, edi
-  cmp qword [row], ROWS
-  jb .room
+  ; leading follows the largest size on the line (11 pt -> 15)
+  mov edi, [blank_style]
+  call pt_of
+  test r12d, r12d
+  jz .sized
+  xor eax, eax
+  xor r13d, r13d
+.largest:
+  lea rcx, [line_sty]
+  movzx edi, byte [rcx + r13]
+  mov r14d, eax
+  call pt_of
+  cmp eax, r14d
+  cmovb eax, r14d
+  inc r13d
+  cmp r13d, r12d
+  jb .largest
+.sized:
+  imul eax, eax, 15
+  xor edx, edx
+  mov ecx, 11
+  div ecx
+  mov r15d, eax                   ; leading
+
+  cmp qword [page_count], 0
+  je .new_page
+  mov eax, [ypos]
+  sub eax, r15d
+  cmp eax, MARGIN
+  jge .placed
+.new_page:
   mov rax, [page_count]
   cmp rax, PAGE_MAX
   jae .too_long
@@ -216,28 +417,20 @@ PROC flush_line
   mov rdx, [body + B_LEN]
   mov [rcx + rax * 8], rdx
   inc qword [page_count]
-  mov qword [row], 0
-.room:
+  mov dword [ypos], PAGE_H - MARGIN
+.placed:
+  sub [ypos], r15d
   test r12d, r12d
   jz .advance                     ; blank line
-  PUT body, t_bt
-  mov rax, [row]
-  imul rax, rax, -LEADING
-  add rax, FIRST_Y
-  NUM body, rax
-  PUT body, t_td
-  xor r13d, r13d
-.glyph:
-  lea rax, [line_gid]
-  movzx esi, word [rax + r13 * 2]
-  lea rdi, [body]
-  call puthex
-  inc r13d
-  cmp r13d, r12d
-  jb .glyph
-  PUT body, t_tj
+  imul eax, r15d, 4
+  xor edx, edx
+  mov ecx, 15
+  div ecx                         ; descent
+  add eax, [ypos]
+  mov edi, r12d
+  mov esi, eax
+  call emit_line
 .advance:
-  inc qword [row]
   ; move the remaining glyphs to the front
   mov r13d, [line_len]
   sub r13d, r12d
@@ -251,6 +444,11 @@ PROC flush_line
   lea rdi, [line_adv]
   mov ecx, r13d
   rep movsd
+  lea rsi, [line_sty]
+  add rsi, r12
+  lea rdi, [line_sty]
+  mov ecx, r13d
+  rep movsb
   mov [line_len], r13d
   mov dword [last_space], 0
   xor eax, eax
@@ -271,21 +469,38 @@ PROC flush_line
   EPILOG
 ENDPROC flush_line
 
-; add_char(edi=code point): into the current line, wrapping when full
-PROC add_char
+; add_char(edi=code point, esi=style): into the line, wrapping when full
+PROC add_char, 16
   mov r12d, edi
-  mov rdi, [font]
+  mov [LOC], esi                  ; style
+  mov edi, esi
+  call face_of
+  mov r15d, eax                   ; face
+  lea rcx, [fonts]
+  mov rbx, [rcx + rax * 8]
+  mov rdi, rbx
   mov esi, r12d
   call font_glyph_index
-  mov r13d, eax                   ; glyph
+  mov r13d, eax
   and r13d, 0xFFFF
-  mov rdi, [font]
+  mov rdi, rbx
   mov esi, r13d
   call font_advance
-  mov r14d, eax                   ; advance
+  mov r14d, eax                   ; advance in font units
+  mov edi, [LOC]
+  call pt_of
+  imul eax, eax, 1000
+  imul rax, r14
+  xor edx, edx
+  mov ecx, [rbx + F_UPEM]
+  div rcx
+  mov r14d, eax                   ; width in thousandths of a point
+  lea rax, [present]
+  mov dword [rax + r15 * 4], 1
   test r13d, r13d
   jz .fit
-  mov rax, [used]
+  lea rax, [used]
+  mov rax, [rax + r15 * 8]
   lea ecx, [r12 + 1]
   mov [rax + r13 * 4], ecx
 .fit:
@@ -295,7 +510,7 @@ PROC add_char
   jae .wrap
   mov eax, [line_width]
   add eax, r14d
-  cmp eax, [max_width]
+  cmp eax, MAX_WIDTH
   jle .append
 .wrap:
   mov edi, [last_space]
@@ -311,6 +526,9 @@ PROC add_char
   mov [rcx + rax * 2], r13w
   lea rcx, [line_adv]
   mov [rcx + rax * 4], r14d
+  lea rcx, [line_sty]
+  mov edx, [LOC]
+  mov [rcx + rax], dl
   inc eax
   mov [line_len], eax
   add [line_width], r14d
@@ -322,12 +540,20 @@ PROC add_char
 ENDPROC add_char
 
 ; lay_out(rdi=text, rsi=length)
-PROC lay_out
+PROC lay_out, 16
   mov r12, rdi
   lea r13, [rdi + rsi]
 .next:
   cmp r12, r13
   jae .end
+  xor ebx, ebx                    ; style of this character
+  mov rax, [styles]
+  test rax, rax
+  jz .decode
+  mov rcx, r12
+  sub rcx, [text_base]
+  movzx ebx, byte [rax + rcx]
+.decode:
   mov rdi, r12
   mov rsi, r13
   call utf8_next
@@ -343,17 +569,20 @@ PROC lay_out
   mov eax, 0xFFFD
 .char:
   mov edi, eax
+  mov esi, ebx
   call add_char
   jmp .next
 .tab:
   mov r14d, 4
 .space:
   mov edi, ' '
+  mov esi, ebx
   call add_char
   dec r14d
   jnz .space
   jmp .next
 .newline:
+  mov [blank_style], ebx          ; height of an empty line
   mov edi, [line_len]
   call flush_line
   jmp .next
@@ -388,13 +617,14 @@ ENDPROC begin_object
   PUT out, t_endobj
 %endmacro
 
-; write_cmap(): ToUnicode text into the cmap buffer
-PROC write_cmap
+; write_cmap(rdi=glyph table): ToUnicode text into the cmap buffer
+PROC write_cmap, 16
+  mov [LOC], rdi
+  mov qword [cmap + B_LEN], 0
   PUT cmap, t_cmap_a
   xor r12d, r12d                  ; next glyph to look at
 .group:
-  ; count up to 100 used glyphs from here
-  mov rax, [used]
+  mov rax, [LOC]                  ; count up to 100 used glyphs from here
   mov ecx, r12d
   xor r13d, r13d
 .count:
@@ -414,7 +644,7 @@ PROC write_cmap
   NUM cmap, r13
   PUT cmap, t_bf_begin
 .entry:
-  mov rax, [used]
+  mov rax, [LOC]
   mov r14d, [rax + r12 * 4]
   test r14d, r14d
   jz .entry_next
@@ -451,13 +681,168 @@ PROC write_cmap
   EPILOG
 ENDPROC write_cmap
 
-; write_document(rdi=font file, rsi=font length)
-PROC write_document, 16
-  mov [LOC], rdi
-  mov [LOC + 8], rsi
-  mov r15, [page_count]
-  PUT out, t_header
+; milli_em(edi=face, eax=font units) -> eax=1/1000 em
+LEAF milli_em
+  lea rcx, [fonts]
+  mov rcx, [rcx + rdi * 8]
+  imul eax, eax, 1000
+  cdq
+  idiv dword [rcx + F_UPEM]
+  ret
 
+; write_face(edi=face): its five objects
+PROC write_face, 32
+  mov [LOC], edi                  ; face
+  lea rax, [base_obj]
+  mov r15d, [rax + rdi * 4]       ; Type0, CIDFont, descriptor, file, cmap
+
+  OBJECT r15d
+  PUT out, t_type0_a
+  mov eax, [LOC]
+  call name_of
+  lea rdi, [out]
+  call puts
+  PUT out, t_type0_b
+  lea eax, [r15 + 1]
+  NUM out, rax
+  PUT out, t_type0_c
+  lea eax, [r15 + 4]
+  NUM out, rax
+  PUT out, t_end_ref
+  END_OBJECT
+
+  lea eax, [r15 + 1]
+  OBJECT eax
+  PUT out, t_cid_a
+  mov eax, [LOC]
+  call name_of
+  lea rdi, [out]
+  call puts
+  PUT out, t_cid_b
+  lea eax, [r15 + 2]
+  NUM out, rax
+  PUT out, t_cid_c
+  xor r12d, r12d
+.width:
+  mov eax, [LOC]
+  lea rcx, [used]
+  mov rax, [rcx + rax * 8]
+  cmp dword [rax + r12 * 4], 0
+  je .width_next
+  PUT out, t_space
+  NUM out, r12
+  PUT out, t_open
+  mov eax, [LOC]
+  lea rcx, [fonts]
+  mov rdi, [rcx + rax * 8]
+  mov esi, r12d
+  call font_advance
+  mov edi, [LOC]
+  call milli_em
+  mov eax, eax
+  NUM out, rax
+  PUT out, t_close
+.width_next:
+  inc r12d
+  cmp r12d, 65536
+  jb .width
+  PUT out, t_cid_d
+  END_OBJECT
+
+  lea eax, [r15 + 2]
+  OBJECT eax
+  PUT out, t_desc_a
+  mov eax, [LOC]
+  call name_of
+  lea rdi, [out]
+  call puts
+  lea rsi, [t_desc_up]
+  test dword [LOC], 2
+  jz .upright
+  lea rsi, [t_desc_it]
+.upright:
+  lea rdi, [out]
+  call puts
+  PUT out, t_desc_b
+  mov edi, [LOC]
+  lea rcx, [fonts]
+  mov rcx, [rcx + rdi * 8]
+  mov eax, [rcx + F_ASCENT]
+  call milli_em
+  mov eax, eax
+  NUM out, rax
+  PUT out, t_desc_c
+  mov edi, [LOC]
+  lea rcx, [fonts]
+  mov rcx, [rcx + rdi * 8]
+  mov eax, [rcx + F_DESCENT]
+  neg eax
+  call milli_em
+  mov eax, eax
+  NUM out, rax
+  PUT out, t_desc_d
+  lea eax, [r15 + 3]
+  NUM out, rax
+  PUT out, t_end_ref
+  END_OBJECT
+
+  lea eax, [r15 + 3]
+  OBJECT eax
+  mov eax, [LOC]
+  shl eax, 4
+  lea rcx, [files]
+  mov r13, [rcx + rax]            ; font file
+  mov r14, [rcx + rax + 8]
+  PUT out, t_file_a
+  NUM out, r14
+  PUT out, t_file_b
+  NUM out, r14
+  PUT out, t_stream
+  lea rdi, [out]
+  mov rsi, r13
+  mov rdx, r14
+  call buf_put
+  PUT out, t_endstm
+  END_OBJECT
+
+  mov eax, [LOC]
+  lea rcx, [used]
+  mov rdi, [rcx + rax * 8]
+  call write_cmap
+  lea eax, [r15 + 4]
+  OBJECT eax
+  PUT out, t_file_a
+  NUM out, [cmap + B_LEN]
+  PUT out, t_stream
+  lea rdi, [out]
+  mov rsi, [cmap + B_PTR]
+  mov rdx, [cmap + B_LEN]
+  call buf_put
+  PUT out, t_endstm
+  END_OBJECT
+  EPILOG
+ENDPROC write_face
+
+; write_document()
+PROC write_document, 16
+  mov r15, [page_count]
+  ; number the objects: 1 catalog, 2 pages, five per face, two per page
+  mov eax, 3
+  xor ecx, ecx
+  lea rdx, [present]
+  lea r8, [base_obj]
+.number:
+  cmp dword [rdx + rcx * 4], 0
+  je .unused
+  mov [r8 + rcx * 4], eax
+  add eax, 5
+.unused:
+  inc ecx
+  cmp ecx, 4
+  jb .number
+  mov [LOC], eax                  ; first page object
+
+  PUT out, t_header
   OBJECT 1
   PUT out, t_catalog
   END_OBJECT
@@ -468,7 +853,8 @@ PROC write_document, 16
   PUT out, t_pages_b
   xor r12d, r12d
 .kid:
-  lea rax, [r12 * 2 + FIXED]
+  mov eax, [LOC]
+  lea rax, [rax + r12 * 2]
   NUM out, rax
   PUT out, t_ref
   inc r12
@@ -477,84 +863,44 @@ PROC write_document, 16
   PUT out, t_pages_c
   END_OBJECT
 
-  OBJECT 3
-  PUT out, t_type0
-  END_OBJECT
-
-  OBJECT 4
-  PUT out, t_cid_a
-  xor r12d, r12d
-.width:
-  mov rax, [used]
-  cmp dword [rax + r12 * 4], 0
-  je .width_next
-  PUT out, t_space
-  NUM out, r12
-  PUT out, t_open
-  mov rdi, [font]
-  mov esi, r12d
-  call font_advance
-  call to_milli
-  mov eax, eax
-  NUM out, rax
-  PUT out, t_close
-.width_next:
-  inc r12d
-  cmp r12d, 65536
-  jb .width
-  PUT out, t_cid_b
-  END_OBJECT
-
-  OBJECT 5
-  PUT out, t_desc_a
-  mov rax, [font]
-  mov eax, [rax + F_ASCENT]
-  call to_milli
-  mov eax, eax
-  NUM out, rax
-  PUT out, t_desc_b
-  mov rax, [font]
-  mov eax, [rax + F_DESCENT]
-  neg eax
-  call to_milli
-  mov eax, eax
-  NUM out, rax
-  PUT out, t_desc_c
-  END_OBJECT
-
-  OBJECT 6
-  PUT out, t_file_a
-  NUM out, [LOC + 8]
-  PUT out, t_file_b
-  NUM out, [LOC + 8]
-  PUT out, t_stream
-  lea rdi, [out]
-  mov rsi, [LOC]
-  mov rdx, [LOC + 8]
-  call buf_put
-  PUT out, t_endstm
-  END_OBJECT
-
-  call write_cmap
-  OBJECT 7
-  PUT out, t_file_a
-  NUM out, [cmap + B_LEN]
-  PUT out, t_stream
-  lea rdi, [out]
-  mov rsi, [cmap + B_PTR]
-  mov rdx, [cmap + B_LEN]
-  call buf_put
-  PUT out, t_endstm
-  END_OBJECT
+  xor ebx, ebx
+.face:
+  lea rax, [present]
+  cmp dword [rax + rbx * 4], 0
+  je .face_next
+  mov edi, ebx
+  call write_face
+.face_next:
+  inc ebx
+  cmp ebx, 4
+  jb .face
 
   xor r12d, r12d                  ; page
 .page:
-  lea r13, [r12 * 2 + FIXED]      ; page object, content is the next one
+  mov eax, [LOC]
+  lea r13, [rax + r12 * 2]        ; page object, content is the next one
   OBJECT r13d
   PUT out, t_page_a
+  xor ebx, ebx
+.resource:
+  lea rax, [present]
+  cmp dword [rax + rbx * 4], 0
+  je .resource_next
+  PUT out, t_res_f
+  NUM out, rbx
+  PUT out, t_space
+  lea rax, [base_obj]
+  mov eax, [rax + rbx * 4]
+  NUM out, rax
+  PUT out, t_ref
+.resource_next:
+  inc ebx
+  cmp ebx, 4
+  jb .resource
+  PUT out, t_page_b
   lea rax, [r13 + 1]
   NUM out, rax
-  PUT out, t_page_b
+  PUT out, t_end_ref
   END_OBJECT
   lea eax, [r13 + 1]
   OBJECT eax
@@ -583,7 +929,8 @@ PROC write_document, 16
 
   ; cross reference table
   mov r13, [out + B_LEN]          ; its position
-  lea r14, [r15 * 2 + FIXED]      ; number of objects
+  mov eax, [LOC]
+  lea r14, [rax + r15 * 2]        ; number of objects
   PUT out, t_xref
   NUM out, r14
   PUT out, t_free
@@ -617,92 +964,117 @@ PROC write_document, 16
   EPILOG
 ENDPROC write_document
 
+; release(): everything but the finished document
+PROC release
+  xor ebx, ebx
+.face:
+  lea r12, [fonts]
+  mov rdi, [r12 + rbx * 8]
+  call heap_free
+  mov qword [r12 + rbx * 8], 0
+  lea r12, [used]
+  mov rdi, [r12 + rbx * 8]
+  call heap_free
+  mov qword [r12 + rbx * 8], 0
+  inc ebx
+  cmp ebx, 4
+  jb .face
+  mov rdi, [offsets]
+  call heap_free
+  mov qword [offsets], 0
+  mov rdi, [page_start]
+  call heap_free
+  mov qword [page_start], 0
+  EPILOG
+ENDPROC release
+
 PLUGIN_EXPORT sf_abi, plugin_abi
 PLUGIN_EXPORT sf_pdf_export, pdf_export
 PLUGIN_EXPORT sf_free, plugin_free
 
 LEAF plugin_abi
-  mov eax, 1
+  mov eax, 2
   ret
 
-PROC pdf_export
-  mov r12, rdi                    ; text
-  mov r13, rsi
-  mov r14, rdx                    ; font
-  mov r15, rcx
+PROC pdf_export, 32
+  mov [LOC], rdi                  ; text
+  mov [LOC + 8], rsi
+  mov [text_base], rdi
+  mov [styles], rcx
+  mov rsi, rdx                    ; keep a copy of the face table
+  lea rdi, [files]
+  mov ecx, 8
+  rep movsq
   xor eax, eax
   mov [out + B_LEN], rax
   mov [body + B_LEN], rax
-  mov [cmap + B_LEN], rax
   mov [failed], eax
   mov [page_count], rax
   mov [line_len], eax
   mov [line_width], eax
   mov [last_space], eax
-  mov qword [row], ROWS           ; the first line opens the first page
-  mov rdi, r14
-  mov rsi, r15
-  call font_open
-  test rax, rax
-  jz .fail
-  mov [font], rax
-  mov eax, [rax + F_UPEM]
-  imul eax, eax, PAGE_W - MARGIN * 2
-  xor edx, edx
-  mov ecx, SIZE_PT
-  div ecx
-  mov [max_width], eax
+  mov [blank_style], eax
+  mov [present], rax
+  mov [present + 8], rax
+  mov dword [present], 1          ; the regular face is always there
 
+  xor ebx, ebx
+.open:
+  mov eax, ebx
+  shl eax, 4
+  lea rcx, [files]
+  mov rdi, [rcx + rax]
+  mov rsi, [rcx + rax + 8]
+  test rdi, rdi
+  jz .opened
+  call font_open
+  lea rcx, [fonts]
+  mov [rcx + rbx * 8], rax
+  test rax, rax
+  jz .opened
   mov edi, 65536 * 4
   call heap_alloc
   test rax, rax
-  jz .free_font
-  mov [used], rax
+  jz .fail
+  lea rcx, [used]
+  mov [rcx + rbx * 8], rax
   mov rdi, rax
   mov ecx, 65536
   xor eax, eax
   rep stosd
+.opened:
+  inc ebx
+  cmp ebx, 4
+  jb .open
+  cmp qword [fonts], 0
+  je .fail
   mov edi, (PAGE_MAX + 1) * 8
   call heap_alloc
   test rax, rax
-  jz .free_used
+  jz .fail
   mov [page_start], rax
-  mov edi, (PAGE_MAX * 2 + FIXED) * 8
+  mov edi, (PAGE_MAX * 2 + 32) * 8
   call heap_alloc
   test rax, rax
-  jz .free_pages
+  jz .fail
   mov [offsets], rax
 
-  mov rdi, r12
-  mov rsi, r13
+  mov rdi, [LOC]
+  mov rsi, [LOC + 8]
   call lay_out
   cmp dword [failed], 0
-  jne .free_all
-  mov rdi, r14
-  mov rsi, r15
+  jne .fail
   call write_document
-.free_all:
-  mov rdi, [offsets]
-  call heap_free
-.free_pages:
-  mov rdi, [page_start]
-  call heap_free
-.free_used:
-  mov rdi, [used]
-  call heap_free
-.free_font:
-  mov rdi, [font]
-  call heap_free
   cmp dword [failed], 0
   jne .fail
+  call release
   mov rax, [out + B_PTR]
   mov rdx, [out + B_LEN]
-  test rdx, rdx
-  jz .fail
   mov qword [out + B_PTR], 0      ; handed to the caller
   mov qword [out + B_CAP], 0
   EPILOG
 .fail:
+  call release
   xor eax, eax
   xor edx, edx
   EPILOG

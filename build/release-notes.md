@@ -12,10 +12,10 @@ opened now says so instead of closing.
 
 **Formatting:** bold, italic, underline and six sizes (`Ctrl+B` `Ctrl+I`
 `Ctrl+U` `Ctrl+G` `Ctrl+K`). It is saved in `.adoc` files; other files are
-saved as plain text. PDF export does not include formatting yet.
+saved as plain text.
 
-**PDF export:** `Ctrl+P` writes `<name>.pdf` (A4). The whole font is
-embedded, so files are about 600 KB.
+**PDF export:** `Ctrl+P` writes `<name>.pdf` (A4) with the formatting. Each
+face used is embedded whole, about 600 KB apiece.
 
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.

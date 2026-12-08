@@ -115,3 +115,57 @@ def test_clicking_and_wrapping_with_large_text(tmp_path):
     base = build(words, [(words, 3 << 3)])           # 44 px: far fewer per line
     text, _ = doc(tmp_path, "\x04" + HOME + "|", base)
     assert 0 < text.index("|") < 40
+
+
+def pdf_of(tmp_path, runs):
+    pypdf = pytest.importorskip("pypdf")
+    source = tmp_path / "f.adoc"
+    source.write_bytes(build("".join(t for t, _ in runs), runs))
+    assert cli(tmp_path, "export", source, tmp_path / "f.pdf").returncode == 0
+    return pypdf.PdfReader(str(tmp_path / "f.pdf"), strict=True)
+
+
+def chunks(reader):
+    """(text, font name, size) for every piece of text on the pages."""
+    found = []
+    for page in reader.pages:
+        def visit(text, cm, tm, font, size):
+            if text.strip():
+                found.append((text.strip(), font["/BaseFont"].lstrip("/"), round(size)))
+        page.extract_text(visitor_text=visit)
+    return found
+
+
+def test_pdf_keeps_faces_and_sizes(tmp_path):
+    reader = pdf_of(tmp_path, [("Đầu đề\n", BOLD | HUGE), ("thường ", 0), ("nghiêng ", ITALIC),
+                               ("cả hai", BOLD | ITALIC), ("\nnhỏ", SMALL)])
+    got = chunks(reader)
+    for expected in [("Đầu đề", "NotoSans-Bold", 20), ("thường", "NotoSans", 11),
+                     ("nghiêng", "NotoSans-Italic", 11), ("cả hai", "NotoSans-BoldItalic", 11),
+                     ("nhỏ", "NotoSans", 9)]:
+        assert expected in got, got
+
+
+def test_pdf_embeds_only_the_faces_used(tmp_path):
+    reader = pdf_of(tmp_path, [("plain only", 0)])
+    assert list(reader.pages[0]["/Resources"]["/Font"]) == ["/F0"]
+    assert (tmp_path / "f.pdf").stat().st_size < 700_000
+    reader = pdf_of(tmp_path, [("a", 0), ("b", ITALIC)])
+    assert list(reader.pages[0]["/Resources"]["/Font"]) == ["/F0", "/F2"]
+
+
+def test_pdf_draws_underlines(tmp_path):
+    reader = pdf_of(tmp_path, [("no ", 0), ("yes", UNDER), (" no", 0)])
+    content = reader.pages[0].get_contents().get_data().decode()
+    rects = [line.split() for line in content.split("\n") if line.endswith("re f")]
+    assert len(rects) == 1
+    x, y, w, h = map(float, rects[0][:4])
+    assert 72 < x < 100 and 10 < w < 30 and h == 0.6
+    reader = pdf_of(tmp_path, [("nothing underlined", BOLD)])
+    assert b"re f" not in reader.pages[0].get_contents().get_data()
+
+
+def test_pdf_page_breaks_follow_the_size(tmp_path):
+    small = pdf_of(tmp_path, [("x\n" * 100, 0)])
+    large = pdf_of(tmp_path, [("x\n" * 100, 3 << 3)])
+    assert len(small.pages) == 3 and len(large.pages) == 6

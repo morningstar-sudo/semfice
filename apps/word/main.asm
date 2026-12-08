@@ -148,7 +148,6 @@ face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
 ext_adoc:   db ".adoc", 0
 magic_doc:  db "SFDOC1", 0, 0
 s_plain:    db "Saved as plain text: formatting is kept only in .adoc files", 0
-s_pdfplain: db "Exported to PDF (formatting is not included yet)", 0
 s_nopdf:    db "PDF export is not available (plugins/pdf is missing)", 0
 s_pdffail:  db "Could not export the PDF", 0
 e_open:     db "word: cannot read that file (missing, unreadable or not UTF-8)", 10, 0
@@ -210,8 +209,7 @@ repl_len:   resd 1
 query:      resb FIELD_MAX + MAX_KEYS * 4 + 8
 repl:       resb FIELD_MAX + MAX_KEYS * 4 + 8
 alignb 8
-font_data:  resq 1
-font_len:   resq 1
+face_files: resq 8                ; {file, length} per face, for the PDF
 pdf_export: resq 1
 pdf_free:   resq 1
 pdf_name:   resb 4200
@@ -1009,7 +1007,7 @@ PROC load_pdf
   test rax, rax
   jz .no
   call rax
-  cmp eax, 1                      ; plugin interface version
+  cmp eax, 2                      ; plugin interface version
   jne .no
   mov rdi, rbx
   lea rsi, [n_free]
@@ -1037,13 +1035,13 @@ PROC export_to
   call load_pdf
   test eax, eax
   jz .missing
-  cmp qword [font_data], 0
+  cmp qword [face_files], 0
   je .fail
   call sync_text
   mov rdi, [text]
   mov rsi, [text_len]
-  mov rdx, [font_data]
-  mov rcx, [font_len]
+  lea rdx, [face_files]
+  mov rcx, [styles]
   call [pdf_export]
   test rax, rax
   jz .fail
@@ -1109,12 +1107,7 @@ PROC export_beside
   call export_to
   test rax, rax
   jnz .show
-  call has_formatting
-  mov ecx, eax
   lea rax, [s_exported]
-  test ecx, ecx
-  jz .show
-  lea rax, [s_pdfplain]
 .show:
   mov [message], rax
   EPILOG
@@ -2608,14 +2601,16 @@ PROC app_main, 48
 
   lea rdi, [font_path]            ; without the font the app still runs
   call asset_map
-  mov [font_data], rax
-  mov [font_len], rdx
+  mov [face_files], rax
+  mov [face_files + 8], rdx
   mov rdi, rax
   mov rsi, rdx
   call text_set_font
   %macro FACE 2
     lea rdi, [%2]
     call asset_map
+    mov [face_files + (%1) * 16], rax
+    mov [face_files + (%1) * 16 + 8], rdx
     mov edi, %1
     mov rsi, rax                  ; rdx already holds the length
     call text_set_face
