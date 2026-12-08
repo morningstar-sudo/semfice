@@ -5,9 +5,14 @@ CloseHandle
 CreateFileA
 CreateThread
 ExitProcess
+FindClose
+FindFirstFileW
+FindNextFileW
 GetCommandLineA
 AttachConsole
 GetConsoleMode
+GetCurrentDirectoryW
+GetFileAttributesW
 GetCurrentProcess
 GetCurrentThreadId
 GetModuleHandleW

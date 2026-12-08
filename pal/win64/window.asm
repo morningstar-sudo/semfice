@@ -182,8 +182,15 @@ PROC wndproc
   WCALL GetKeyState
   test ax, 0x8000
   jnz .default
+  mov r12d, MOD_CTRL
+  mov ecx, 0x10                   ; Shift as well?
+  WCALL GetKeyState
+  test ax, 0x8000
+  jz .ctrl_only
+  or r12d, MOD_SHIFT
+.ctrl_only:
   mov edi, EV_KEY
-  mov esi, MOD_CTRL
+  mov esi, r12d
   xor edx, edx
   mov ecx, r13d
   call ev_push
@@ -498,6 +505,26 @@ PROC win_readback
 .done:
   EPILOG
 ENDPROC win_readback
+
+; win_set_title(rdi=UTF-8)
+PROC win_set_title
+  mov ecx, 65001
+  xor edx, edx
+  mov r8, rdi
+  mov r9, -1
+  lea rax, [wtitle]
+  mov [rsp + 32], rax
+  mov qword [rsp + 40], 127
+  WCALL MultiByteToWideChar
+  test eax, eax
+  jnz .set
+  mov word [wtitle + 254], 0      ; too long: show what fitted
+.set:
+  mov rcx, [hwnd]
+  lea rdx, [wtitle]
+  WCALL SetWindowTextW
+  EPILOG
+ENDPROC win_set_title
 
 ; win_test_key(edi=character below 0x100, or K_*): inject (self test)
 PROC win_test_key

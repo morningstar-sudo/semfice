@@ -10,6 +10,12 @@ opened now says so instead of closing.
 
 **Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
 
+**Files:** New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`) and Save as
+(`Ctrl+Shift+S`) with a built-in file chooser. It asks before discarding
+unsaved changes or replacing a file. In the chooser, click a selected entry
+again (or press `Enter`) to open it; to change drive on Windows, type e.g.
+`D:\` as the file name.
+
 **Formatting:** bold, italic, underline and six sizes (`Ctrl+B` `Ctrl+I`
 `Ctrl+U` `Ctrl+G` `Ctrl+K`). It is saved in `.adoc` files; other files are
 saved as plain text.

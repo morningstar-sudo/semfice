@@ -9,6 +9,7 @@ section .rodata
 tmp_suffix: dw '.','t','m','p', 0
 
 section .bss
+global wname
 wname: resw WMAX + 8
 wtmp:  resw WMAX + 8
 done:  resd 1

@@ -26,6 +26,28 @@ PROC hist_new
   EPILOG
 ENDPROC hist_new
 
+; hist_free(rdi=history or 0)
+PROC hist_free
+  test rdi, rdi
+  jz .done
+  mov rbx, rdi
+  call clear_redo
+.next:
+  mov rax, [rbx + H_UNDO]
+  test rax, rax
+  jz .empty
+  dec rax
+  mov [rbx + H_UNDO], rax
+  mov rdi, [rbx + H_ULIST + rax * 8]
+  call heap_free
+  jmp .next
+.empty:
+  mov rdi, rbx
+  call heap_free
+.done:
+  EPILOG
+ENDPROC hist_free
+
 ; clear_redo(rdi=history)
 PROC clear_redo
   mov rbx, rdi

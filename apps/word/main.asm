@@ -3,6 +3,7 @@
 ;                                Ctrl+E input method, Ctrl+T theme)
 ; Formatting: Ctrl+B bold, Ctrl+I italic, Ctrl+U underline, Ctrl+G larger,
 ; Ctrl+K smaller. It is kept only in .adoc files.
+; Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as.
 ; Headless (no window; result on stdout, errors on stderr, non-zero exit):
 ;   word read FILE               print the text
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
@@ -18,6 +19,7 @@
 ;               1B c      Ctrl+c          1C m    Shift + motion m
 ;               1D x y    click at 8x,4y  1E x y  drag to 8x,4y
 ;               1F        Escape
+;               11        close request   12   Save as
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
@@ -69,6 +71,18 @@ extern win_close
 extern clip_set
 extern clip_get
 extern pal_print
+extern dlg_open
+extern dlg_active
+extern dlg_path
+extern dlg_char
+extern dlg_key
+extern dlg_click
+extern dlg_wheel
+extern dlg_draw
+extern dlg_set_view
+extern win_set_title
+extern pt_free
+extern hist_free
 extern pal_eprint
 extern plugin_load
 extern plugin_symbol
@@ -92,6 +106,12 @@ extern text_find
 
 ; undo groups: consecutive edits of one kind are a single step
 %define KIND_OTHER   0
+; what to do once a question about unsaved changes is answered
+%define ACT_NONE   0
+%define ACT_NEW    1
+%define ACT_OPEN   2
+%define ACT_CLOSE  3
+%define FILE_MAX   4200
 %define KIND_TYPING  1
 %define KIND_ERASING 2
 
@@ -137,7 +157,9 @@ n_export:   db "sf_pdf_export", 0
 n_free:     db "sf_free", 0
 s_exported: db "Exported to PDF", 0
 ; Ctrl+letter behind each CMD_* in order
-command_keys: db "SPZYXCVFHTEBIUGK"
+command_keys: db "SPZYXCVFHTEBIUGKNOS"
+s_untitled: db "Untitled", 0
+s_apptitle: db " - semfice word", 0
 ; size code -> pixels; code 0 is the default 18 so plain text needs no style
 size_px:    db 18, 24, 32, 44, 18, 18, 12, 14
 size_up:    db 1, 2, 3, 3, 0, 0, 7, 0
@@ -160,8 +182,7 @@ s_telex:    db "Telex  (Ctrl+E)", 0
 s_vni:      db "VNI  (Ctrl+E)", 0
 s_saved:    db "Saved", 0
 s_failed:   db "Could not save the file", 0
-s_noname:   db "No file name: start with  word <file>", 0
-s_unsaved:  db "Unsaved changes. Ctrl+S saves, close again to discard", 0
+s_noname:   db "The document has no name yet", 0
 ; keys injected by --keytest (Telex): "tieengs Vieetj" Enter "xy" Backspace
 align 4
 test_keys:  dd 't','i','e','e','n','g','s',' ','V','i','e','e','t','j', K_ENTER, 'x','y', K_BACK
@@ -217,6 +238,13 @@ mouse_x:    resd 1
 mouse_y:    resd 1
 hover:      resd 1
 typing:     resd 1                ; style for new text, -1 to inherit
+pending:    resd 1                ; ACT_*
+quitting:   resd 1
+alignb 8
+doc_buffer: resq 1                ; file contents the piece table borrows
+name_buf:   resb FILE_MAX
+title_now:  resb 512
+title_new:  resb 512
 native:     resd 1                ; the document is an .adoc file
 alignb 8
 styles:     resq 1                ; one byte per byte of `text`
@@ -1344,9 +1372,225 @@ PROC toggle
   EPILOG
 ENDPROC toggle
 
+; set_filename(rdi=path): keep our own copy
+LEAF set_filename
+  lea rdx, [name_buf]
+  mov [filename], rdx
+  mov ecx, FILE_MAX - 1
+.copy:
+  mov al, [rdi]
+  test al, al
+  jz .done
+  mov [rdx], al
+  inc rdi
+  inc rdx
+  dec ecx
+  jnz .copy
+.done:
+  mov byte [rdx], 0
+  ret
+
+; reset_view(): a different document is on screen
+LEAF reset_view
+  mov qword [top_line], 0
+  mov qword [message], 0
+  mov dword [dirty], 0
+  mov dword [nkeys], 0
+  mov dword [last_kind], KIND_OTHER
+  mov dword [scrolled], 0
+  mov dword [bar], BAR_CLOSED
+  ret
+
+; load(rdi=path or ""): replace the document; on failure the current one stays
+PROC load, 80
+  mov r12, rdi
+  mov rax, [doc]
+  mov [LOC], rax
+  mov rax, [history]
+  mov [LOC + 8], rax
+  mov rax, [doc_buffer]
+  mov [LOC + 16], rax
+  mov eax, [native]
+  mov [LOC + 24], eax
+  mov eax, [crlf]
+  mov [LOC + 28], eax
+  mov rax, [cursor]
+  mov [LOC + 32], rax
+  mov rax, [filename]             ; remember the old name text
+  mov [LOC + 40], rax
+  mov qword [doc_buffer], 0
+  mov dword [native], 0
+  mov dword [crlf], 0
+  mov [filename], r12
+  call open_document
+  test eax, eax
+  jz .failed
+  mov rdi, r12
+  call set_filename
+  mov rdi, [LOC]
+  test rdi, rdi
+  jz .loaded
+  call pt_free
+  mov rdi, [LOC + 8]
+  call hist_free
+  mov rdi, [LOC + 16]
+  call heap_free
+.loaded:
+  call reset_view
+  mov eax, 1
+  EPILOG
+.failed:
+  mov rdi, [doc_buffer]
+  call heap_free
+  mov rax, [LOC]
+  mov [doc], rax
+  mov rax, [LOC + 8]
+  mov [history], rax
+  mov rax, [LOC + 16]
+  mov [doc_buffer], rax
+  mov eax, [LOC + 24]
+  mov [native], eax
+  mov eax, [LOC + 28]
+  mov [crlf], eax
+  mov rax, [LOC + 32]
+  mov [cursor], rax
+  mov rax, [LOC + 40]
+  mov [filename], rax
+  lea rax, [s_cannot]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC load
+
+; open_dialog(edi=DLG_*)
+PROC open_dialog
+  mov ebx, edi
+  mov edi, [view_w]
+  mov esi, [view_h]
+  call dlg_set_view
+  mov edi, ebx
+  mov rsi, [filename]
+  call dlg_open
+  EPILOG
+ENDPROC open_dialog
+
+; proceed(): carry out the pending action
+PROC proceed
+  mov ebx, [pending]
+  mov dword [pending], ACT_NONE
+  cmp ebx, ACT_NEW
+  jne .not_new
+  lea rdi, [s_empty]
+  call load
+  EPILOG
+.not_new:
+  cmp ebx, ACT_OPEN
+  jne .not_open
+  mov edi, DLG_OPEN
+  call open_dialog
+  EPILOG
+.not_open:
+  cmp ebx, ACT_CLOSE
+  jne .done
+  mov dword [quitting], 1
+.done:
+  EPILOG
+ENDPROC proceed
+
+; request(edi=ACT_*): ask first if there are unsaved changes
+PROC request
+  mov [pending], edi
+  mov dword [nkeys], 0
+  cmp dword [dirty], 0
+  je .now
+  mov edi, DLG_UNSAVED
+  call open_dialog
+  EPILOG
+.now:
+  call proceed
+  EPILOG
+ENDPROC request
+
+; save_command(edi=1 for "save as")
+PROC save_command
+  mov dword [nkeys], 0
+  test edi, edi
+  jnz .ask
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .ask
+  call save
+  EPILOG
+.ask:
+  mov edi, DLG_SAVE
+  call open_dialog
+  EPILOG
+ENDPROC save_command
+
+; dialog_done(edi=DLG_* that was showing, esi=result)
+PROC dialog_done
+  mov r12d, edi
+  mov r13d, esi
+  cmp r13d, DLG_PENDING
+  je .done
+  cmp r13d, DLG_CANCEL
+  jne .answered
+  mov dword [pending], ACT_NONE
+  EPILOG
+.answered:
+  cmp r12d, DLG_UNSAVED
+  jne .file
+  cmp r13d, DLG_OTHER             ; do not save
+  jne .save_first
+  mov dword [dirty], 0
+  call proceed
+  EPILOG
+.save_first:
+  mov rax, [filename]
+  cmp byte [rax], 0
+  jne .save_named
+  mov edi, DLG_SAVE
+  call open_dialog
+  EPILOG
+.save_named:
+  call save
+  test eax, eax
+  jz .abandon
+  call proceed
+  EPILOG
+.file:
+  cmp r12d, DLG_OPEN
+  jne .saved_as
+  call dlg_path
+  mov rdi, rax
+  call load
+  EPILOG
+.saved_as:                        ; DLG_SAVE or its "replace?" question
+  call dlg_path
+  mov rdi, rax
+  call set_filename
+  mov dword [native], 0           ; the new name decides the format
+  call save
+  test eax, eax
+  jz .abandon
+  call proceed
+  EPILOG
+.abandon:
+  mov dword [pending], ACT_NONE
+.done:
+  EPILOG
+ENDPROC dialog_done
+
 ; type_char(edi=codepoint)
 PROC type_char, 16
   mov r12d, edi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  mov edi, r12d
+  call dlg_char
+  EPILOG
+.no_dialog:
   cmp dword [bar], BAR_CLOSED
   je .document
   call bar_char
@@ -1532,6 +1776,13 @@ PROC ribbon_command
   call ui_set_tab
   EPILOG
 .command:
+  cmp edi, CMD_SAVEAS
+  jne .letter
+  mov edi, 'S'
+  mov esi, MOD_CTRL | MOD_SHIFT
+  call key
+  EPILOG
+.letter:
   lea rax, [command_keys - 1]
   movzx edi, byte [rax + rdi]
   mov esi, MOD_CTRL
@@ -1543,6 +1794,25 @@ ENDPROC ribbon_command
 ; click(edi=x, esi=y, edx=extend the selection)
 PROC click
   mov r14d, edx
+  mov r12d, edi
+  mov r13d, esi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  test r14d, r14d
+  jnz .ignore                     ; no dragging inside a dialog
+  mov ebx, eax
+  mov edi, r12d
+  mov esi, r13d
+  call dlg_click
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.no_dialog:
+  mov edi, r12d
+  mov esi, r13d
+  mov edx, r14d
   cmp esi, RIBBON_H
   jge .document
   test edx, edx
@@ -1764,6 +2034,19 @@ ENDPROC save
 PROC key
   mov r12d, edi
   mov r13d, esi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  test r13d, MOD_CTRL
+  jnz .done                       ; shortcuts wait until the dialog closes
+  mov ebx, eax
+  mov edi, r12d
+  call dlg_key
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  jmp .done
+.no_dialog:
   cmp dword [bar], BAR_CLOSED
   je .no_bar
   call bar_key
@@ -1774,6 +2057,10 @@ PROC key
   mov qword [message], 0
   test r13d, MOD_CTRL
   jz .plain
+  cmp r12d, 'N'
+  je .new
+  cmp r12d, 'O'
+  je .open
   cmp r12d, 'S'
   je .save
   cmp r12d, 'E'
@@ -1886,7 +2173,18 @@ PROC key
   mov qword [anchor], 0
   jmp .done
 .save:
-  call save
+  mov edi, r13d
+  shr edi, 1
+  and edi, 1                      ; MOD_SHIFT: save as
+  call save_command
+  jmp .done
+.new:
+  mov edi, ACT_NEW
+  call request
+  jmp .done
+.open:
+  mov edi, ACT_OPEN
+  call request
   jmp .done
 .ime:
   mov eax, [ime]
@@ -2192,6 +2490,67 @@ PROC draw_line, 32
   EPILOG
 ENDPROC draw_line
 
+; update_title(): "*name - semfice word"
+PROC update_title
+  lea rbx, [title_new]
+  cmp dword [dirty], 0
+  je .clean
+  mov byte [rbx], '*'
+  inc rbx
+.clean:
+  mov rsi, [filename]
+  cmp byte [rsi], 0
+  jne .base
+  lea rsi, [s_untitled]
+.base:                            ; the part after the last separator
+  mov rax, rsi
+.scan:
+  mov cl, [rax]
+  test cl, cl
+  jz .copy
+  inc rax
+  cmp cl, '/'
+  je .mark
+  cmp cl, '\'
+  jne .scan
+.mark:
+  mov rsi, rax
+  jmp .scan
+.copy:
+  mov ecx, 120
+.name:
+  mov al, [rsi]
+  test al, al
+  jz .suffix
+  mov [rbx], al
+  inc rsi
+  inc rbx
+  dec ecx
+  jnz .name
+.suffix:
+  lea rsi, [s_apptitle]
+.tail:
+  mov al, [rsi]
+  mov [rbx], al
+  inc rsi
+  inc rbx
+  test al, al
+  jnz .tail
+  lea rdi, [title_new]
+  lea rsi, [title_now]
+  call str_eq
+  test eax, eax
+  jnz .done
+  lea rdi, [title_now]
+  lea rsi, [title_new]
+  mov ecx, 512
+  rep movsb
+  lea rdi, [title_now]
+  call win_set_title
+.done:
+  EPILOG
+ENDPROC update_title
+
 ; redraw(): lay out, keep the cursor visible, paint the whole window
 PROC redraw
   call win_surface
@@ -2334,6 +2693,11 @@ PROC redraw
   mov ecx, STATUS_INK
   call draw_string
 .paint:
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
+  call dlg_draw
+  call update_title
   call win_surface
   mov rsi, rax
   mov rdi, [cmds]
@@ -2363,6 +2727,7 @@ PROC open_document
   jmp .create                     ; new file
 .loaded:
   mov r12, rax
+  mov [doc_buffer], rax
   mov r13, rdx
   cmp r13, 20
   jb .plain_text
@@ -2495,6 +2860,10 @@ PROC run_script
   add r12, rdx
   cmp eax, 0x10
   je .toggle
+  cmp eax, 0x11
+  je .close_request
+  cmp eax, 0x12
+  je .save_as
   cmp eax, 0x1F
   je .escape
   cmp eax, 0x1B
@@ -2527,10 +2896,22 @@ PROC run_script
   mov edi, K_ENTER
   xor esi, esi
   call key
-  jmp .next
+  jmp .quit_check
 .back:
   mov edi, K_BACK
   xor esi, esi
+  call key
+  jmp .next
+.close_request:
+  mov edi, ACT_CLOSE
+  call request
+  cmp dword [quitting], 0
+  je .next
+  xor eax, eax
+  EPILOG
+.save_as:
+  mov edi, 'S'
+  mov esi, MOD_CTRL | MOD_SHIFT
   call key
   jmp .next
 .toggle:
@@ -2538,6 +2919,11 @@ PROC run_script
   mov esi, MOD_CTRL
   call key
   jmp .next
+.quit_check:
+  cmp dword [quitting], 0
+  je .next
+  xor eax, eax                    ; closed: nothing more is saved
+  EPILOG
 .escape:
   mov edi, K_ESCAPE
   xor esi, esi
@@ -2574,10 +2960,19 @@ PROC run_script
   shl esi, 2
   add r12, 2
   call click
-  jmp .next
+  cmp dword [quitting], 0
+  je .next
+  xor eax, eax
+  EPILOG
 .save:
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .unnamed
   call save
   xor eax, 1
+  EPILOG
+.unnamed:
+  xor eax, eax
   EPILOG
 .fail:
   mov eax, 1
@@ -2693,6 +3088,8 @@ PROC app_main, 48
   xor ebx, ebx                    ; keys received in keytest
 
 .loop:
+  cmp dword [quitting], 0
+  jne .quit
   lea rdi, [LOC]
   call win_wait_event
   mov eax, [LOC]
@@ -2718,6 +3115,9 @@ PROC app_main, 48
 .mouse_down:
   cmp dword [LOC + 12], 1         ; left button
   jne .loop
+  call dlg_active
+  test eax, eax
+  jnz .ribbon_down                ; a single click, never a drag
   cmp dword [LOC + 8], RIBBON_H
   jl .ribbon_down
   mov dword [dragging], 1
@@ -2762,6 +3162,14 @@ PROC app_main, 48
   call redraw
   jmp .loop
 .wheel:
+  call dlg_active
+  test eax, eax
+  jz .scroll_document
+  mov edi, [LOC + 8]
+  call dlg_wheel
+  call redraw
+  jmp .loop
+.scroll_document:
   movsxd rax, dword [LOC + 8]
   imul rax, rax, -3               ; three lines per notch
   add rax, [top_line]
@@ -2836,13 +3244,13 @@ PROC app_main, 48
 .close:
   test r15d, r15d
   jnz .keytest_closed
-  cmp dword [dirty], 0
-  je .quit
-  cmp dword [warned], 0
+  call dlg_active
+  test eax, eax
+  jnz .loop                       ; answer the dialog first
+  mov edi, ACT_CLOSE
+  call request
+  cmp dword [quitting], 0
   jne .quit
-  mov dword [warned], 1
-  lea rax, [s_unsaved]
-  mov [message], rax
   call redraw
   jmp .loop
 .quit:

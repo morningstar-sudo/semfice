@@ -252,7 +252,9 @@ PROC x_key
 .ctrl:
   lea r13d, [rax - 32]
   mov edi, EV_KEY
-  mov esi, MOD_CTRL
+  mov esi, r12d
+  and esi, 1
+  lea esi, [rsi * 2 + MOD_CTRL]   ; Shift as well
   xor edx, edx
   mov ecx, r13d
   call ev_push
@@ -1245,6 +1247,60 @@ PROC win_wait_event
   EPILOG
 ENDPROC win_wait_event
 
+; set_name(edi=property, esi=type, rdx=UTF-8, ecx=length)
+PROC set_name
+  mov r12d, edi
+  mov r13d, esi
+  mov r14, rdx
+  mov r15d, ecx
+  mov byte [req], 18              ; ChangeProperty, replace
+  mov byte [req + 1], 0
+  lea eax, [r15 + 3]
+  shr eax, 2
+  add eax, 6
+  mov [req + 2], ax
+  shl eax, 2
+  mov ebx, eax
+  mov eax, [win_id]
+  mov [req + 4], eax
+  mov [req + 8], r12d
+  mov [req + 12], r13d
+  mov dword [req + 16], 8
+  mov [req + 20], r15d
+  lea rdi, [req + 24]
+  mov rsi, r14
+  mov ecx, r15d
+  rep movsb
+  lea rdi, [req]
+  mov esi, ebx
+  call x_send
+  EPILOG
+ENDPROC set_name
+
+; win_set_title(rdi=UTF-8)
+PROC win_set_title
+  mov r12, rdi
+  xor r13d, r13d
+.length:
+  cmp byte [r12 + r13], 0
+  je .known
+  inc r13d
+  cmp r13d, 200
+  jb .length
+.known:
+  mov edi, 39                     ; WM_NAME, for old window managers
+  mov esi, 31
+  mov rdx, r12
+  mov ecx, r13d
+  call set_name
+  mov edi, [a_net_name]
+  mov esi, [a_utf8]
+  mov rdx, r12
+  mov ecx, r13d
+  call set_name
+  EPILOG
+ENDPROC win_set_title
+
 ; win_test_key(edi=character below 0x100, or K_*): a synthetic KeyPress
 ; sent through the server (self test)
 PROC win_test_key
@@ -1375,6 +1431,7 @@ n_utf8:      db "UTF8_STRING"
 n_targets:   db "TARGETS"
 n_incr:      db "INCR"
 n_prop:      db "SEMFICE_CLIP"
+n_net_name:  db "_NET_WM_NAME"
 
 section .bss
 alignb 8
@@ -1383,6 +1440,7 @@ a_utf8:      resd 1
 a_targets:   resd 1
 a_incr:      resd 1
 a_prop:      resd 1
+a_net_name:  resd 1
 owned:       resd 1
 own_data:    resq 1
 own_len:     resq 1
@@ -1413,6 +1471,7 @@ PROC clip_atoms
   ATOM n_targets, 7, a_targets
   ATOM n_incr, 4, a_incr
   ATOM n_prop, 12, a_prop
+  ATOM n_net_name, 12, a_net_name
   EPILOG
 ENDPROC clip_atoms
 

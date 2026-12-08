@@ -20,7 +20,20 @@
 %define CMD_UNDERLINE 14
 %define CMD_GROW     15
 %define CMD_SHRINK   16
+%define CMD_NEW      17
+%define CMD_OPEN     18
+%define CMD_SAVEAS   19
 %define UI_TAB_BASE  0x100        ; tab n was hit
+
+; dialogs and their results
+%define DLG_OPEN     1
+%define DLG_SAVE     2
+%define DLG_UNSAVED  3
+%define DLG_REPLACE  4
+%define DLG_PENDING  0
+%define DLG_ACCEPT   1
+%define DLG_CANCEL   2
+%define DLG_OTHER    3
 
 ; theme tokens (dword colours), index into g_tokens
 %define TK_PAPER      0

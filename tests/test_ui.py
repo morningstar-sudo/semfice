@@ -52,7 +52,7 @@ def test_each_tab_offers_its_commands(ui):
     assert set(buttons(ui)) == tabs | {UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE,
                                        BOLD, ITALIC, UNDERLINE, GROW, SHRINK}
     ui.of_ui_set_tab(1)
-    assert set(buttons(ui)) == tabs | {SAVE, EXPORT}
+    assert set(buttons(ui)) == tabs | {SAVE, EXPORT, 17, 18, 19}
     ui.of_ui_set_tab(2)
     assert set(buttons(ui)) == tabs | {THEME, IME}
     ui.of_ui_set_tab(0)

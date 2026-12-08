@@ -22,5 +22,6 @@ SetCapture
 SetClipboardData
 ReleaseDC
 SetWindowPos
+SetWindowTextW
 TranslateMessage
 UpdateWindow

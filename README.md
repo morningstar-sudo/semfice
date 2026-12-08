@@ -17,7 +17,8 @@ and pypdf.
     python build/build.py
     out/win64/word.exe notes.txt      # Linux: out/linux/word notes.txt
 
-First slice of the word processor: plain UTF-8 text. `Ctrl+S` saves,
+First slice of the word processor. `Ctrl+N` `Ctrl+O` `Ctrl+S` `Ctrl+Shift+S`
+for new, open, save, save as;
 `Ctrl+E` switches the input method (off, Telex, VNI). Leave it off if you use
 an input method of the OS such as Unikey.
 

@@ -37,6 +37,9 @@ s_redo:    db "Redo", 0
 s_find:    db "Find", 0
 s_replace: db "Replace", 0
 s_save:    db "Save", 0
+s_new:     db "New", 0
+s_open:    db "Open", 0
+s_saveas:  db "Save as", 0
 s_export:  db "Export PDF", 0
 s_theme:   db "Light / Dark", 0
 s_ime:     db "Input method", 0
@@ -77,7 +80,10 @@ home:
   ITEM R_GROUP, 0, g_search
   ITEM R_END, 0, s_home
 filetab:
+  ITEM R_BUTTON, CMD_NEW, s_new
+  ITEM R_BUTTON, CMD_OPEN, s_open
   ITEM R_BUTTON, CMD_SAVE, s_save
+  ITEM R_BUTTON, CMD_SAVEAS, s_saveas
   ITEM R_BUTTON, CMD_EXPORT, s_export
   ITEM R_GROUP, 0, g_file
   ITEM R_END, 0, s_filetab
