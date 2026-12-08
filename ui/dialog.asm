@@ -51,6 +51,7 @@ dotdot:    db "..", 0
 
 section .bss
 alignb 8
+extension: resq 1                 ; 5 characters, ".adoc" when unset
 kind:      resd 1                 ; DLG_*
 view_w:    resd 1
 view_h:    resd 1
@@ -67,6 +68,11 @@ entries:   resb MAX_ENTRIES * ENTRY_SIZE
 swapbuf:   resb ENTRY_SIZE
 
 section .text
+
+; dlg_set_extension(rdi=".xxxx"): added to names saved without one
+LEAF dlg_set_extension
+  mov [extension], rdi
+  ret
 
 ; dlg_active() -> eax=DLG_* or 0
 LEAF dlg_active
@@ -440,7 +446,11 @@ PROC activate
   cmp eax, NAME_MAX - 6
   ja .exists
   lea rdi, [rbx + rax]
+  mov rsi, [extension]
+  test rsi, rsi
+  jnz .chosen
   lea rsi, [ext_adoc]
+.chosen:
   mov edx, 6
   call str_copy
   add dword [name_len], 5

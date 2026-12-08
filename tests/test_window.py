@@ -20,7 +20,7 @@ def test_applications_do_not_stay_on_top_of_other_windows(tmp_path):
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
     enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    for name in ("word.exe", "demo.exe"):
+    for name in ("word.exe", "slides.exe", "demo.exe"):
         app = subprocess.Popen([os.path.join(OUT, name)], cwd=tmp_path)
         try:
             found = []

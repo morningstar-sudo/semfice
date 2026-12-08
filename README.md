@@ -39,6 +39,14 @@ valid UTF-8 is not opened and is never overwritten.
 The bundled fonts are Noto Sans, under the SIL Open Font License
 (`assets/fonts/OFL.txt`).
 
+## Slides
+
+    out/win64/slides.exe talk.asld       # Linux: out/linux/slides talk.asld
+
+`Ctrl+M` new slide, `Ctrl+B` text box, `Ctrl+Q` rectangle, `Ctrl+L` ellipse,
+`Ctrl+R` present (`Esc` ends). Headless: `slides outline FILE`,
+`slides render FILE OUT.bmp [N]`.
+
 ## Releases
 
 Every push to `main` builds and tests `windows_x86_64_<version>.zip` and

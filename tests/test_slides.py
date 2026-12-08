@@ -1,15 +1,280 @@
-"""MVP matrix, stage 3, slides (see docs/MVP_TESTS.md).
+"""MVP matrix, stage 3: slides (see docs/MVP_TESTS.md).
 
-The slides application does not exist yet (only ellipse drawing).
+Scripts run through the same handlers as the window; the view is 960 x 640,
+which puts the slide at (172, 130), 776 pixels wide.
 """
+import ctypes
+import os
+import struct
+import subprocess
+
 import pytest
 
+from conftest import OUT, ROOT
+from test_ui import ui  # noqa: F401
 
-@pytest.mark.skip(reason="T3.1 not implemented: no slides application")
-def test_t3_1_slide_and_object_manipulation():
-    pass
+EXE = os.path.join(OUT, "slides.exe" if os.name == "nt" else "slides")
+TEXT, RECT, ELLIPSE = 1, 2, 3
+LEFT, RIGHT, UP, DOWN, HOME, END, DEL, BACK = (chr(i) for i in range(1, 9))
+ENTER, IME, SAVEAS, PGUP, PGDN, RELEASE, ESC = "\n", "\x10", "\x12", "\x14", "\x15", "\x16", "\x1f"
 
 
-@pytest.mark.skip(reason="T3.2 not implemented: no slides application or .asld format")
-def test_t3_2_asld_round_trip_and_thumbnail():
+def ctrl(letter):
+    return "\x1b" + letter
+
+
+def screen(x, y):
+    """Pixels of the slide point (x, y)."""
+    return round(172 + x * 776 / 960), round(130 + y * 776 / 960)
+
+
+def pointer(code, px, py):
+    x, y = (px + 4) // 8, (py + 4) // 8
+    assert 0 <= x < 128 and 0 <= y < 128      # one script byte each
+    return code + chr(x) + chr(y)
+
+
+def press(x, y):
+    return pointer("\x1d", *screen(x, y))
+
+
+def move(x, y):
+    return pointer("\x1e", *screen(x, y))
+
+
+def click(x, y):
+    return press(x, y) + RELEASE
+
+
+def parse(data):
+    assert data[:8] == b"SFSLD1\0\0"
+    slides, at = [], 12
+    for _ in range(struct.unpack_from("<I", data, 8)[0]):
+        count = struct.unpack_from("<I", data, at)[0]
+        at += 4
+        objects = []
+        for _ in range(count):
+            kind, x, y, w, h, colour, length = struct.unpack_from("<IiiiiII", data, at)
+            at += 28
+            objects.append(dict(type=kind, x=x, y=y, w=w, h=h, colour=colour,
+                                text=data[at:at + length].decode()))
+            at += length
+        slides.append(objects)
+    assert at == len(data)
+    return slides
+
+
+def build(slides):
+    out = b"SFSLD1\0\0" + struct.pack("<I", len(slides))
+    for objects in slides:
+        out += struct.pack("<I", len(objects))
+        for o in objects:
+            raw = o.get("text", "").encode()
+            out += struct.pack("<IiiiiII", o.get("type", RECT), o.get("x", 100), o.get("y", 100),
+                               o.get("w", 200), o.get("h", 100), o.get("colour", 4), len(raw)) + raw
+    return out
+
+
+def run(tmp_path, keys, initial=None, name="deck.asld"):
+    deck = tmp_path / name
+    if initial is not None:
+        deck.write_bytes(initial)
+    script = tmp_path / "keys.bin"
+    script.write_bytes(keys.encode())
+    p = subprocess.run([EXE, "--script", str(script), str(deck)], cwd=tmp_path, timeout=30)
+    assert not list(tmp_path.glob("crash-*.log"))
+    return p.returncode, (deck.read_bytes() if deck.exists() else None)
+
+
+def edit(tmp_path, keys, initial=None):
+    code, data = run(tmp_path, keys, initial)
+    assert code == 0
+    return parse(data)
+
+
+def test_new_presentation_has_one_empty_slide(tmp_path):
+    assert edit(tmp_path, "") == [[]]
+
+
+def test_text_box_with_vietnamese(tmp_path):
+    [[box]] = edit(tmp_path, IME + ctrl("b") + "Tieeu ddeef" + ENTER + "DDoongf ys")
+    assert (box["type"], box["text"]) == (TEXT, "Tiêu đề\nĐồng ý")
+
+
+def test_shapes_take_text_when_selected(tmp_path):
+    [[square, oval]] = edit(tmp_path, ctrl("q") + "vuông" + ESC + ctrl("l") + "tròn")
+    assert (square["type"], square["text"]) == (RECT, "vuông")
+    assert (oval["type"], oval["text"]) == (ELLIPSE, "tròn")
+
+
+def test_t3_1_drag_moves_the_object(tmp_path):
+    start = build([[dict(x=100, y=100, w=300, h=200)]])
+    [[o]] = edit(tmp_path, press(250, 200) + move(350, 260) + RELEASE, start)
+    assert abs(o["x"] - 200) <= 12 and abs(o["y"] - 160) <= 8
+    assert (o["w"], o["h"]) == (300, 200)
+    # a click without moving changes nothing and records no undo step
+    assert edit(tmp_path, click(250, 200) + ctrl("z"), start) == parse(start)
+
+
+@pytest.mark.parametrize("handle,to,expect", [
+    ((400, 300), (500, 400), (100, 100, 400, 300)),     # bottom right
+    ((100, 100), (50, 50), (50, 50, 350, 250)),         # top left
+    ((400, 200), (460, 420), (100, 100, 360, 200)),     # right edge only
+    ((250, 100), (700, 160), (100, 160, 300, 140)),     # top edge only
+    ((400, 300), (0, 0), (100, 100, 16, 16)),           # never smaller than 16
+])
+def test_t3_1_resize_with_the_eight_handles(tmp_path, handle, to, expect):
+    start = build([[dict(x=100, y=100, w=300, h=200)]])
+    keys = click(250, 200) + press(*handle) + move(*to) + RELEASE
+    [[o]] = edit(tmp_path, keys, start)
+    for got, want in zip((o["x"], o["y"], o["w"], o["h"]), expect):
+        assert abs(got - want) <= 12, (o, expect)
+
+
+def test_t3_1_delete_nudge_order_and_undo(tmp_path):
+    start = build([[dict(x=40, y=40, text="a"), dict(x=500, y=300, text="b")]])
+    pick = click(100, 80)
+    assert [o["text"] for o in edit(tmp_path, pick + DEL, start)[0]] == ["b"]
+    assert edit(tmp_path, pick + DEL + ctrl("z"), start) == parse(start)
+    assert [o["text"] for o in edit(tmp_path, pick + DEL + ctrl("z") + ctrl("y"), start)[0]] == ["b"]
+    moved = edit(tmp_path, pick + RIGHT * 3 + DOWN, start)[0][0]
+    assert (moved["x"], moved["y"]) == (64, 48)
+    assert edit(tmp_path, pick + RIGHT * 3 + ctrl("z"), start) == parse(start)
+    order = edit(tmp_path, pick + "\x13" + UP, start)[0]
+    assert [o["text"] for o in order] == ["b", "a"]
+
+
+def test_t3_1_topmost_object_is_picked(tmp_path):
+    start = build([[dict(x=100, y=100, text="under"), dict(x=100, y=100, text="over")]])
+    assert [o["text"] for o in edit(tmp_path, click(200, 150) + DEL, start)[0]] == ["under"]
+
+
+def test_text_editing_keys(tmp_path):
+    start = build([[dict(type=TEXT, text="đỏ xanh", w=600)]])
+    pick = click(300, 150) + ENTER
+    assert edit(tmp_path, pick + BACK, start)[0][0]["text"] == "đỏ xan"
+    assert edit(tmp_path, pick + HOME + RIGHT + "|", start)[0][0]["text"] == "đ|ỏ xanh"
+    assert edit(tmp_path, pick + HOME + DEL + END + "!", start)[0][0]["text"] == "ỏ xanh!"
+    assert edit(tmp_path, pick + " vàng" + ctrl("z"), start)[0][0]["text"] == "đỏ xanh"
+    # Esc leaves the text; Delete then removes the object itself
+    assert edit(tmp_path, pick + ESC + DEL, start) == [[]]
+
+
+def test_t3_1_five_slides_and_reordering(tmp_path):
+    keys = "".join(ctrl("b") + str(i) + ESC + ESC + (ctrl("m") if i < 5 else "") for i in range(1, 6))
+    deck = edit(tmp_path, keys)
+    assert [s[0]["text"] for s in deck] == list("12345")
+    start = build(deck)
+    assert [s[0]["text"] for s in edit(tmp_path, ctrl("d"), start)] == list("2345")
+    assert [s[0]["text"] for s in edit(tmp_path, PGDN * 2 + ctrl("d"), start)] == list("1245")
+    longer = edit(tmp_path, PGDN * 9 + ctrl("m"), start)
+    assert longer[:5] == deck and longer[5] == []
+    assert edit(tmp_path, ctrl("d") * 7, start) == [[]]
+    assert edit(tmp_path, ctrl("d") + ctrl("z"), start) == deck
+
+
+def test_thumbnail_click_selects_a_slide(tmp_path):
+    start = build([[], [], []])
+    second = pointer("\x1d", 80, 80 + 10 + 82 + 36) + RELEASE
+    deck = edit(tmp_path, second + ctrl("b") + "here", start)
+    assert [len(s) for s in deck] == [0, 1, 0]
+
+
+def ribbon_button(ui_lib, command):
+    ui_lib.of_ui_set_profile.argtypes = [ctypes.c_int]
+    ui_lib.of_ui_set_profile(1)
+    try:
+        points = [(x, y) for y in range(28, 76, 4) for x in range(0, 960, 2)
+                  if ui_lib.of_ui_ribbon(None, 960, x, y) == command]
+    finally:
+        ui_lib.of_ui_set_profile(0)
+    assert points, command
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return pointer("\x1d", (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2) + RELEASE
+
+
+def test_ribbon_buttons_and_colours(ui, tmp_path):  # noqa: F811
+    add_rect, red, move_down = (ribbon_button(ui, c) for c in (45, 32 + 1, 43))
+    [[o]] = edit(tmp_path, add_rect + red)
+    assert (o["type"], o["colour"]) == (RECT, 1)
+    start = build([[dict(text="one")], [dict(text="two")]])
+    assert [s[0]["text"] for s in edit(tmp_path, move_down, start)] == ["two", "one"]
+
+
+def test_presentation_mode(tmp_path):
+    start = build([[], [], []])
+    # arrows, space and click advance; nothing can be edited while showing
+    keys = ctrl("r") + RIGHT + " " + LEFT + ctrl("b") + "ignored" + ESC + ctrl("b") + "here"
+    deck = edit(tmp_path, keys, start)
+    assert [[o["text"] for o in s] for s in deck] == [[], ["here"], []]
+
+
+def test_save_as_uses_the_presentation_extension(tmp_path):
+    code, _ = run(tmp_path, ctrl("b") + "x" + ESC + SAVEAS + BACK * 20 + "bài nói" + ENTER)
+    assert code == 0
+    assert parse((tmp_path / "bài nói.asld").read_bytes())[0][0]["text"] == "x"
+
+
+@pytest.mark.parametrize("damage", [
+    lambda d: d[:-1], lambda d: d + b"x", lambda d: b"SFSLD2" + d[6:],
+    lambda d: d[:8] + struct.pack("<I", 999) + d[12:],
+    lambda d: d[:16] + struct.pack("<I", 9) + d[20:],          # object type
+    lambda d: d[:28] + struct.pack("<i", -5) + d[32:],         # width
+    lambda d: d.replace(b"abc", b"a\xffc"),
+])
+def test_damaged_presentations_are_refused(tmp_path, damage):
+    bad = damage(build([[dict(text="abc")]]))
+    code, after = run(tmp_path, ctrl("b") + "x", bad)
+    assert code != 0 and after == bad
+
+
+def test_t3_2_outline(tmp_path):
+    deck = tmp_path / "d.asld"
+    deck.write_bytes(build([[dict(text="Tiêu đề"), dict(text="dòng 1\ndòng 2")], [], [dict(text="Hết")]]))
+    p = subprocess.run([EXE, "outline", str(deck)], capture_output=True, timeout=30)
+    assert p.returncode == 0
+    assert p.stdout.decode() == "## Slide 1\n- Tiêu đề\n- dòng 1\n- dòng 2\n\n## Slide 2\n\n## Slide 3\n- Hết\n"
+    missing = subprocess.run([EXE, "outline", str(tmp_path / "no.asld")], capture_output=True, timeout=30)
+    assert missing.returncode != 0 and missing.stderr and not missing.stdout
+
+
+def render(tmp_path, slides, number=1):
+    deck, out = tmp_path / "r.asld", tmp_path / "r.bmp"
+    deck.write_bytes(build(slides))
+    p = subprocess.run([EXE, "render", str(deck), str(out), str(number)], cwd=tmp_path, timeout=30)
+    assert p.returncode == 0
+    data = out.read_bytes()
+    assert struct.unpack_from("<ii", data, 18) == (960, -540)
+    return data, [v & 0xFFFFFF for v in struct.unpack_from(f"<{960 * 540}I", data, 54)]
+
+
+def test_t3_2_rendering_places_the_shapes(tmp_path):
+    slides = [[dict(type=RECT, x=100, y=100, w=200, h=100, colour=1),
+               dict(type=ELLIPSE, x=600, y=300, w=200, h=200, colour=3)], []]
+    _, px = render(tmp_path, slides)
+    at = lambda x, y: px[y * 960 + x]
+    assert at(200, 150) == 0xC00000 and at(99, 150) == 0xFFFFFF and at(299, 199) == 0xC00000
+    assert at(700, 400) == 0x00803C and at(605, 305) == 0xFFFFFF      # outside the ellipse
+    _, second = render(tmp_path, slides, 2)
+    assert set(second) == {0xFFFFFF}
+
+
+def test_t3_2_golden_slide(tmp_path):
+    """The same picture on both systems (SEMFICE_UPDATE_GOLDEN=1 to renew)."""
+    scene = [[dict(type=TEXT, x=60, y=40, w=840, h=80, colour=4, text="Bài thuyết trình đầu tiên"),
+              dict(type=TEXT, x=60, y=140, w=420, h=300, colour=0,
+                   text="Dòng một: tiếng Việt có dấu\nDòng hai dài hơn để phải tự xuống hàng trong khung chữ"),
+              dict(type=RECT, x=540, y=160, w=320, h=140, colour=2, text="Chữ trong hình"),
+              dict(type=ELLIPSE, x=620, y=330, w=180, h=150, colour=5)]]
+    data, _ = render(tmp_path, scene)
+    path = os.path.join(ROOT, "tests", "golden", "slide.bmp")
+    if os.environ.get("SEMFICE_UPDATE_GOLDEN"):
+        with open(path, "wb") as fh:
+            fh.write(data)
+    with open(path, "rb") as fh:
+        assert fh.read() == data
+
+
+@pytest.mark.skip(reason="T3.1/T3.2 remainder not implemented: lines, arrows, BMP images, PDF export")
+def test_t3_remaining_objects_and_pdf():
     pass

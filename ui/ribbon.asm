@@ -46,6 +46,20 @@ g_list:    db "List", 0
 g_colour:  db "Colour", 0
 g_zoom:    db "Zoom", 0
 s_none:    db 0
+s_newslide: db "New slide", 0
+s_delslide: db "Delete", 0
+s_up:       db "Up", 0
+s_down:     db "Down", 0
+s_textbox:  db "Text box", 0
+s_rect:     db "Rectangle", 0
+s_ellipse:  db "Ellipse", 0
+s_front:    db "Forward", 0
+s_backward: db "Backward", 0
+s_present:  db "Present", 0
+g_slides:   db "Slides", 0
+g_insert:   db "Insert", 0
+g_order:    db "Order", 0
+g_show:     db "Show", 0
 s_view:    db "View", 0
 s_paste:   db "Paste", 0
 s_cut:     db "Cut", 0
@@ -78,6 +92,8 @@ tabs:
 %define TAB_COUNT 4
 tab_items:
   dw home - items, filetab - items, view - items, layout - items
+slide_tab_items:
+  dw slide_home - items, slide_file - items, view_slides - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -105,6 +121,41 @@ filetab:
   ITEM R_BUTTON, CMD_EXPORT, s_export
   ITEM R_GROUP, 0, g_file
   ITEM R_END, 0, s_filetab
+slide_home:
+  ITEM R_BUTTON, CMD_SLIDE_NEW, s_newslide
+  ITEM R_BUTTON, CMD_SLIDE_DEL, s_delslide
+  ITEM R_BUTTON, CMD_SLIDE_UP, s_up
+  ITEM R_BUTTON, CMD_SLIDE_DOWN, s_down
+  ITEM R_GROUP, 0, g_slides
+  ITEM R_BUTTON, CMD_ADD_TEXT, s_textbox
+  ITEM R_BUTTON, CMD_ADD_RECT, s_rect
+  ITEM R_BUTTON, CMD_ADD_ELLIPSE, s_ellipse
+  ITEM R_GROUP, 0, g_insert
+  ITEM R_BUTTON, CMD_FRONT, s_front
+  ITEM R_BUTTON, CMD_BACKWARD, s_backward
+  ITEM R_GROUP, 0, g_order
+%assign i 0
+%rep 8
+  ITEM R_SWATCH, CMD_COLOR + i, s_none
+%assign i i + 1
+%endrep
+  ITEM R_GROUP, 0, g_colour
+  ITEM R_BUTTON, CMD_PRESENT, s_present
+  ITEM R_GROUP, 0, g_show
+  ITEM R_END, 0, s_home
+slide_file:
+  ITEM R_BUTTON, CMD_NEW, s_new
+  ITEM R_BUTTON, CMD_OPEN, s_open
+  ITEM R_BUTTON, CMD_SAVE, s_save
+  ITEM R_BUTTON, CMD_SAVEAS, s_saveas
+  ITEM R_GROUP, 0, g_file
+  ITEM R_END, 0, s_filetab
+view_slides:
+  ITEM R_BUTTON, CMD_THEME, s_theme
+  ITEM R_GROUP, 0, g_look
+  ITEM R_BUTTON, CMD_IME, s_ime
+  ITEM R_GROUP, 0, g_typing
+  ITEM R_END, 0, s_view
 layout:
   ITEM R_BUTTON, CMD_LEFT, s_left
   ITEM R_BUTTON, CMD_CENTER, s_center
@@ -134,12 +185,27 @@ view:
 
 section .bss
 active_tab: resd 1
+profile:    resd 1                ; 0 word, 1 slides
 
 section .text
 
+; ui_set_profile(edi=0 word, 1 slides): which application's buttons
+LEAF ui_set_profile
+  and edi, 1
+  mov [profile], edi
+  mov dword [active_tab], 0
+  ret
+
+; tab_count() -> eax
+LEAF tab_count
+  mov eax, TAB_COUNT
+  sub eax, [profile]              ; slides has no Layout tab
+  ret
+
 ; ui_set_tab(edi=tab)
 LEAF ui_set_tab
-  cmp edi, TAB_COUNT
+  call tab_count
+  cmp edi, eax
   jae .done
   mov [active_tab], edi
 .done:
@@ -281,13 +347,18 @@ PROC ui_ribbon, 64
   mov eax, [U_W]
   add [U_X], eax
   inc r12d
-  cmp r12d, TAB_COUNT
+  call tab_count
+  cmp r12d, eax
   jb .tab
 
   mov dword [U_X], 8
   mov dword [U_GROUP], 8
   mov eax, [active_tab]
   lea rcx, [tab_items]
+  cmp dword [profile], 0
+  je .items_of
+  lea rcx, [slide_tab_items]
+.items_of:
   movzx eax, word [rcx + rax * 2]
   lea r13, [items]
   add r13, rax                    ; current record
@@ -409,3 +480,4 @@ ENDPROC ui_ribbon
 
 EXPORT of_ui_ribbon, ui_ribbon
 EXPORT of_ui_set_tab, ui_set_tab
+EXPORT of_ui_set_profile, ui_set_profile

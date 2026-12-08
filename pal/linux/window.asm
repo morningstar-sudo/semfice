@@ -74,6 +74,11 @@ wm_delete:   resd 1
 display_num: resd 1
 fb_bytes:    resq 1
 min_key:     resd 1
+screen_w:    resd 1
+screen_h:    resd 1
+old_w:       resd 1
+old_h:       resd 1
+is_full:     resd 1
 max_key:     resd 1
 per_key:     resd 1
 keymap:      resd EXTRA_MAX / 4
@@ -759,6 +764,10 @@ PROC x_connect
   lea r13, [rbx + 32 + rax]       ; pixmap formats
   movzx r14d, byte [rbx + 21]
   lea r15, [r13 + r14 * 8]        ; first screen
+  movzx eax, word [r15 + 20]
+  mov [screen_w], eax
+  movzx eax, word [r15 + 22]
+  mov [screen_h], eax
   mov eax, [r15]
   mov [root], eax
   movzx eax, byte [r15 + 38]      ; root depth
@@ -966,6 +975,70 @@ ENDPROC pal_ticks
 ; win_set_topmost(): nothing to do, the self test runs on a bare X server
 LEAF win_set_topmost
   ret
+
+; resize_to(edi=width, esi=height): ConfigureWindow at the origin
+PROC resize_to
+  mov r12d, edi
+  mov r13d, esi
+  mov dword [req], 12 | (7 << 16)
+  mov eax, [win_id]
+  mov [req + 4], eax
+  mov dword [req + 8], 0x0F       ; x, y, width, height
+  mov dword [req + 12], 0
+  mov dword [req + 16], 0
+  mov [req + 20], r12d
+  mov [req + 24], r13d
+  lea rdi, [req]
+  mov esi, 28
+  call x_send
+  EPILOG
+ENDPROC resize_to
+
+; win_fullscreen(edi=1 on, 0 off): ask the window manager, and set the size
+; as well for servers without one
+PROC win_fullscreen
+  mov ebx, edi
+  cmp ebx, [is_full]
+  je .done
+  mov [is_full], ebx
+  mov dword [req], 25 | (11 << 16)          ; SendEvent to the root window
+  mov eax, [root]
+  mov [req + 4], eax
+  mov dword [req + 8], 0x180000
+  lea rdi, [req + 12]
+  mov ecx, 8
+  xor eax, eax
+  rep stosd
+  mov byte [req + 12], 33         ; ClientMessage
+  mov byte [req + 13], 32
+  mov eax, [win_id]
+  mov [req + 16], eax
+  mov eax, [a_net_state]
+  mov [req + 20], eax
+  mov [req + 24], ebx             ; add or remove
+  mov eax, [a_net_full]
+  mov [req + 28], eax
+  mov dword [req + 36], 1
+  lea rdi, [req]
+  mov esi, 44
+  call x_send
+  test ebx, ebx
+  jz .restore
+  mov eax, [g_surface + SF_W]
+  mov [old_w], eax
+  mov eax, [g_surface + SF_H]
+  mov [old_h], eax
+  mov edi, [screen_w]
+  mov esi, [screen_h]
+  call resize_to
+  EPILOG
+.restore:
+  mov edi, [old_w]
+  mov esi, [old_h]
+  call resize_to
+.done:
+  EPILOG
+ENDPROC win_fullscreen
 
 ; win_disable_shm(): must be called before win_open
 LEAF win_disable_shm
@@ -1451,6 +1524,8 @@ n_targets:   db "TARGETS"
 n_incr:      db "INCR"
 n_prop:      db "SEMFICE_CLIP"
 n_net_name:  db "_NET_WM_NAME"
+n_net_state: db "_NET_WM_STATE"
+n_net_full:  db "_NET_WM_STATE_FULLSCREEN"
 
 section .bss
 alignb 8
@@ -1460,6 +1535,8 @@ a_targets:   resd 1
 a_incr:      resd 1
 a_prop:      resd 1
 a_net_name:  resd 1
+a_net_state: resd 1
+a_net_full:  resd 1
 owned:       resd 1
 own_data:    resq 1
 own_len:     resq 1
@@ -1491,6 +1568,8 @@ PROC clip_atoms
   ATOM n_incr, 4, a_incr
   ATOM n_prop, 12, a_prop
   ATOM n_net_name, 12, a_net_name
+  ATOM n_net_state, 13, a_net_state
+  ATOM n_net_full, 24, a_net_full
   EPILOG
 ENDPROC clip_atoms
 

@@ -1,5 +1,11 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**New: `slides`**, a first slice of the presentation program: slides with
+thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,
+colour, order), Vietnamese typing, undo, full screen presentation
+(`Ctrl+R`, `Esc`), `.asld` files, `slides outline` and `slides render`.
+No lines, arrows, pictures or PDF export yet.
+
 **Included:** `word`, a first slice of the word processor — plain UTF-8 text,
 built-in Telex/VNI (`Ctrl+E`), selection, undo/redo, mouse, clipboard
 (`Ctrl+C` `Ctrl+X` `Ctrl+V`), `Ctrl+S` to save. The cursor and Backspace
@@ -42,7 +48,7 @@ saved as plain text.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** font choice, page view, slides, spreadsheet.
+**Not yet:** font choice, page view, spreadsheet.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).

@@ -26,6 +26,8 @@ def main():
                        os.path.join(root, "LICENSE")):
             assert os.path.isfile(needed), needed
         assert not any(n.startswith(("demo", "crashtest")) for n in os.listdir(root))
+        slides = os.path.join(root, "slides.exe" if os.name == "nt" else "slides")
+        assert os.path.isfile(slides), slides
 
         work = os.path.join(tmp, "work")
         os.mkdir(work)

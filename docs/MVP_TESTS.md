@@ -51,10 +51,10 @@ Hiệu năng ghi nhận: vẽ lại cửa sổ với tài liệu 100 trang mất
 
 ## Giai đoạn 3: Slides
 
-| ID | Test | Trạng thái |
-|---|---|---|
-| T3.1 | Thao tác slide và đối tượng | **Chưa** (mới có vẽ ellipse) |
-| T3.2 | `.asld`, thumbnail, PDF | **Chưa** |
+| ID | Test | Trạng thái | File | Ghi chú |
+|---|---|---|---|---|
+| T3.1 | Thao tác slide và đối tượng | Một phần | `test_slides.py` | Textbox, chữ nhật, ellipse, 8 handle, thứ tự lớp, đổi chỗ slide. **Chưa có** đường thẳng, mũi tên, ảnh BMP. Kiểm qua script thay vì `ctypes` |
+| T3.2 | `.asld`, golden, PDF | Một phần | `test_slides.py` | Lưu/mở, `outline`, `render` + golden. **Chưa xuất PDF** |
 
 ## Giai đoạn 4: Excel
 

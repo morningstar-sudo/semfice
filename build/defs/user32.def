@@ -13,6 +13,9 @@ GetClipboardData
 GetDC
 GetKeyState
 GetMessageW
+GetSystemMetrics
+GetWindowLongPtrW
+GetWindowRect
 LoadCursorW
 OpenClipboard
 PostMessageW
@@ -21,6 +24,7 @@ ReleaseCapture
 SetCapture
 SetClipboardData
 ReleaseDC
+SetWindowLongPtrW
 SetWindowPos
 SetWindowTextW
 TranslateMessage

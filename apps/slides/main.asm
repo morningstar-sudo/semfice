@@ -1,0 +1,3025 @@
+; semfice slides - first slice of the presentation program.
+;   slides [file]                 edit
+;   slides outline FILE           the text of every slide, as Markdown
+;   slides render FILE OUT.bmp [N]  picture of slide N (960 x 540)
+;   slides --script KEYS FILE     apply a key script without a window, save
+; Keys: Ctrl+M new slide, Ctrl+D delete slide, PageUp/Down change slide,
+; Ctrl+B text box, Ctrl+Q rectangle, Ctrl+L ellipse, Ctrl+Up/Down order,
+; Ctrl+R present (Esc ends), Ctrl+N/O/S/Shift+S files, Ctrl+Z/Y undo.
+; A selected object: arrows nudge, Delete removes, Enter or typing edits its
+; text, Esc leaves the text, then the object.
+; Script bytes are those of word, except that pointer positions are 8x, 8y;
+; 16 releases the mouse button.
+%include "inc/abi.inc"
+%include "inc/gfx.inc"
+%include "inc/ui.inc"
+extern heap_alloc
+extern heap_free
+extern utf8_next
+extern utf8_encode
+extern utf8_count
+extern fmt_dec
+extern ime_compose
+extern pt_new
+extern pt_free
+extern pt_length
+extern pt_read
+extern pt_insert
+extern pt_delete
+extern grapheme_set_table
+extern grapheme_next
+extern grapheme_prev
+extern linebreak
+extern linebreak_set_table
+extern asset_map
+extern text_set_font
+extern text_measure
+extern cmd_new
+extern cmd_reset
+extern cmd_rect
+extern cmd_ellipse
+extern cmd_text
+extern cmd_font_size
+extern cmd_clip_push
+extern cmd_clip_pop
+extern gfx_execute
+extern gfx_bmp_encode
+extern pal_read_file
+extern pal_write_file
+extern pal_print
+extern pal_eprint
+extern win_open
+extern win_surface
+extern win_present
+extern win_wait_event
+extern win_set_title
+extern win_fullscreen
+extern win_close
+extern ui_ribbon
+extern ui_set_tab
+extern ui_set_profile
+extern ui_set_theme
+extern ui_theme
+extern dlg_open
+extern dlg_active
+extern dlg_path
+extern dlg_char
+extern dlg_key
+extern dlg_click
+extern dlg_wheel
+extern dlg_draw
+extern dlg_set_view
+extern dlg_set_extension
+extern g_tokens
+extern g_palette
+
+%define SLIDE_W     960
+%define SLIDE_H     540
+%define MAX_SLIDES  200
+%define MAX_OBJECTS 64
+%define MAX_TEXT    16000
+%define TEXT_UNITS  28
+%define PAD_UNITS   8
+%define MIN_SIZE    16
+%define PANEL_W     160
+%define STATUS_H    24
+%define THUMB_W     128
+%define THUMB_H     72
+%define THUMB_STEP  82
+%define UNDO_MAX    100
+%define MAX_KEYS    32
+
+%define T_TEXT    1
+%define T_RECT    2
+%define T_ELLIPSE 3
+
+; object (32 bytes)
+%define O_TYPE   0
+%define O_X      4
+%define O_Y      8
+%define O_W      12
+%define O_H      16
+%define O_COLOR  20
+%define O_TEXT   24               ; piece table
+%define O_SIZE   32
+; slide: count, objects
+%define S_COUNT  0
+%define S_OBJ    8
+%define S_SIZE   (8 + MAX_OBJECTS * O_SIZE)
+
+%define KIND_OTHER   0
+%define KIND_TYPING  1
+%define KIND_NUDGE   2
+
+%define ACT_NONE   0
+%define ACT_NEW    1
+%define ACT_OPEN   2
+%define ACT_CLOSE  3
+
+%define DRAG_NONE  0
+%define DRAG_MOVE  1
+%define DRAG_SIZE  2              ; 2 + handle (0..7, clockwise from top left)
+
+section .rodata
+app_suffix:  db " - semfice slides", 0
+s_untitled:  db "Untitled", 0
+s_slide:     db "Slide ", 0
+s_of:        db " / ", 0
+s_saved:     db "Saved", 0
+s_failed:    db "Could not save the file", 0
+s_cannot:    db "Cannot open that file (not a presentation, or damaged)", 0
+s_empty:     db 0
+ext_asld:    db ".asld", 0
+font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
+graph_path:  db "assets/unicode/grapheme.bin", 0
+break_path:  db "assets/unicode/linebreak.bin", 0
+magic:       db "SFSLD1", 0, 0
+c_outline:   db "outline", 0
+c_render:    db "render", 0
+c_script:    db "--script", 0
+e_open:      db "slides: cannot read that presentation", 10, 0
+e_write:     db "slides: cannot write the file", 10, 0
+e_usage:     db "usage: slides outline FILE | render FILE OUT.bmp [N]", 10, 0
+m_slide:     db "## Slide ", 0
+m_item:      db "- ", 0
+; handle position in halves of the width and height
+handle_x:    db 0, 1, 2, 2, 2, 1, 0, 0
+handle_y:    db 0, 0, 0, 1, 2, 2, 2, 1
+
+section .bss
+alignb 16
+deck:        resq MAX_SLIDES
+deck_count:  resd 1
+current:     resd 1
+selected:    resd 1               ; object index or -1
+editing:     resd 1
+caret:       resq 1
+presenting:  resd 1
+dirty:       resd 1
+quitting:    resd 1
+pending:     resd 1
+drag:        resd 1
+drag_x:      resd 1               ; slide units where the drag started
+drag_y:      resd 1
+drag_rect:   resd 4
+drag_saved:  resd 1               ; an undo step was recorded for it
+view_w:      resd 1
+view_h:      resd 1
+ox:          resd 1               ; slide on screen
+oy:          resd 1
+ow:          resd 1
+offscreen:   resd 1
+canvas:      resb 24
+alignb 8
+cmds:        resq 1
+filename:    resq 1
+message:     resq 1
+ime:         resd 1
+nkeys:       resd 1
+last_kind:   resd 1
+alignb 8
+syl_start:   resq 1
+syl_len:     resq 1
+undo_count:  resq 1
+redo_count:  resq 1
+undo_data:   resq UNDO_MAX
+undo_len:    resq UNDO_MAX
+redo_data:   resq UNDO_MAX
+redo_len:    resq UNDO_MAX
+keys:        resb MAX_KEYS
+composed:    resb MAX_KEYS * 4 + 8
+number:      resb 64
+name_buf:    resb 4200
+title_now:   resb 512
+title_new:   resb 512
+scratch:     resb 65536
+breaks:      resb 65537
+
+section .text
+
+; ------------------------------------------------------------------ strings
+LEAF cstr_len                     ; rdi -> rax
+  xor eax, eax
+.loop:
+  cmp byte [rdi + rax], 0
+  je .done
+  inc rax
+  jmp .loop
+.done:
+  ret
+
+LEAF str_eq                       ; rdi, rsi -> eax
+.loop:
+  mov al, [rdi]
+  cmp al, [rsi]
+  jne .no
+  inc rdi
+  inc rsi
+  test al, al
+  jnz .loop
+  mov eax, 1
+  ret
+.no:
+  xor eax, eax
+  ret
+
+LEAF str_append                       ; rdi=cursor, rsi=cstr -> rax=new cursor
+.loop:
+  mov al, [rsi]
+  test al, al
+  jz .done
+  mov [rdi], al
+  inc rdi
+  inc rsi
+  jmp .loop
+.done:
+  mov rax, rdi
+  ret
+
+PROC print_line                   ; rdi=cstr to stdout
+  mov rbx, rdi
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_print
+  EPILOG
+ENDPROC print_line
+
+PROC fail_with                    ; rdi=cstr to stderr -> eax=1
+  mov rbx, rdi
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_eprint
+  mov eax, 1
+  EPILOG
+ENDPROC fail_with
+
+; ------------------------------------------------------------------- model
+; slide_new() -> rax=empty slide
+PROC slide_new
+  mov edi, S_SIZE
+  call heap_alloc
+  test rax, rax
+  jz .oom
+  mov rbx, rax
+  mov rdi, rax
+  mov ecx, S_SIZE / 8
+  xor eax, eax
+  rep stosq
+  mov rax, rbx
+  EPILOG
+.oom:
+  ud2
+ENDPROC slide_new
+
+PROC slide_free                   ; rdi=slide
+  mov rbx, rdi
+  xor r12d, r12d
+.object:
+  cmp r12d, [rbx + S_COUNT]
+  jae .done
+  mov rax, r12
+  shl rax, 5
+  mov rdi, [rbx + S_OBJ + rax + O_TEXT]
+  call pt_free
+  inc r12d
+  jmp .object
+.done:
+  mov rdi, rbx
+  call heap_free
+  EPILOG
+ENDPROC slide_free
+
+PROC deck_clear
+.next:
+  mov eax, [deck_count]
+  test eax, eax
+  jz .done
+  dec eax
+  mov [deck_count], eax
+  lea rcx, [deck]
+  mov rdi, [rcx + rax * 8]
+  call slide_free
+  jmp .next
+.done:
+  EPILOG
+ENDPROC deck_clear
+
+PROC deck_init                    ; one empty slide
+  call deck_clear
+  call slide_new
+  mov [deck], rax
+  mov dword [deck_count], 1
+  mov dword [current], 0
+  mov dword [selected], -1
+  mov dword [editing], 0
+  EPILOG
+ENDPROC deck_init
+
+LEAF cur_slide                    ; -> rax
+  mov eax, [current]
+  lea rcx, [deck]
+  mov rax, [rcx + rax * 8]
+  ret
+
+; object_at(edi=index) -> rax=object of the current slide
+LEAF object_at
+  mov eax, [current]
+  lea rcx, [deck]
+  mov rax, [rcx + rax * 8]
+  mov ecx, edi
+  shl rcx, 5
+  lea rax, [rax + rcx + S_OBJ]
+  ret
+
+; chosen() -> rax=selected object or 0
+LEAF chosen
+  xor eax, eax
+  cmp dword [selected], -1
+  je .none
+  mov edi, [selected]
+  jmp object_at
+.none:
+  ret
+
+; text_of(rdi=object) -> rax=length, bytes in `scratch`
+PROC text_of
+  mov rbx, rdi
+  mov rdi, [rbx + O_TEXT]
+  call pt_length
+  mov r12d, 65535
+  cmp rax, r12
+  cmovb r12, rax
+  mov rdi, [rbx + O_TEXT]
+  xor esi, esi
+  lea rdx, [scratch]
+  mov rcx, r12
+  call pt_read
+  mov rax, r12
+  EPILOG
+ENDPROC text_of
+
+; ------------------------------------------------------- serialisation
+; file: magic, u32 slides; per slide u32 objects; per object
+;       u32 type, i32 x y w h, u32 colour, u32 length, text
+; serialize() -> rax=image (heap), rdx=length
+PROC serialize, 16
+  mov r15d, 12                    ; size
+  xor r12d, r12d
+.count_slide:
+  cmp r12d, [deck_count]
+  jae .allocate
+  lea rax, [deck]
+  mov r13, [rax + r12 * 8]
+  add r15, 4
+  xor r14d, r14d
+.count_object:
+  cmp r14d, [r13 + S_COUNT]
+  jae .counted
+  mov rax, r14
+  shl rax, 5
+  mov rdi, [r13 + S_OBJ + rax + O_TEXT]
+  call pt_length
+  lea r15, [r15 + rax + 28]
+  inc r14d
+  jmp .count_object
+.counted:
+  inc r12d
+  jmp .count_slide
+.allocate:
+  mov rdi, r15
+  call heap_alloc
+  test rax, rax
+  jz .oom
+  mov [LOC], rax
+  mov rbx, rax                    ; cursor
+  lea rax, [magic]
+  mov rax, [rax]
+  mov [rbx], rax
+  mov eax, [deck_count]
+  mov [rbx + 8], eax
+  add rbx, 12
+  xor r12d, r12d
+.slide:
+  cmp r12d, [deck_count]
+  jae .done
+  lea rax, [deck]
+  mov r13, [rax + r12 * 8]
+  mov eax, [r13 + S_COUNT]
+  mov [rbx], eax
+  add rbx, 4
+  xor r14d, r14d
+.object:
+  cmp r14d, [r13 + S_COUNT]
+  jae .next_slide
+  mov rax, r14
+  shl rax, 5
+  lea r15, [r13 + rax + S_OBJ]
+  movups xmm0, [r15]              ; type x y w
+  movups [rbx], xmm0
+  mov rax, [r15 + O_H]            ; h, colour
+  mov [rbx + 16], rax
+  mov rdi, [r15 + O_TEXT]
+  call pt_length
+  mov [rbx + 24], eax
+  mov rcx, rax
+  mov rdi, [r15 + O_TEXT]
+  xor esi, esi
+  lea rdx, [rbx + 28]
+  call pt_read
+  lea rbx, [rbx + rax + 28]
+  inc r14d
+  jmp .object
+.next_slide:
+  inc r12d
+  jmp .slide
+.done:
+  mov rax, [LOC]
+  mov rdx, rbx
+  sub rdx, rax
+  EPILOG
+.oom:
+  ud2
+ENDPROC serialize
+
+; check_image(rdi=data, rsi=length) -> eax=1 if it is a sound presentation
+PROC check_image, 16
+  cmp rsi, 12
+  jb .bad
+  mov rbx, rdi
+  lea r12, [rdi + rsi]            ; end
+  lea rax, [magic]
+  mov rax, [rax]
+  cmp [rbx], rax
+  jne .bad
+  mov r13d, [rbx + 8]             ; slides
+  test r13d, r13d
+  jz .bad
+  cmp r13d, MAX_SLIDES
+  ja .bad
+  add rbx, 12
+.slide:
+  lea rax, [rbx + 4]
+  cmp rax, r12
+  ja .bad
+  mov r14d, [rbx]                 ; objects
+  add rbx, 4
+  cmp r14d, MAX_OBJECTS
+  ja .bad
+.object:
+  test r14d, r14d
+  jz .next_slide
+  lea rax, [rbx + 28]
+  cmp rax, r12
+  ja .bad
+  mov eax, [rbx]
+  dec eax
+  cmp eax, 2                      ; types 1..3
+  ja .bad
+  %macro RANGE 3                  ; offset, low, high
+    mov eax, [rbx + %1]
+    cmp eax, %2
+    jl .bad
+    cmp eax, %3
+    jg .bad
+  %endmacro
+  RANGE 4, -4000, 4000
+  RANGE 8, -4000, 4000
+  RANGE 12, MIN_SIZE, 4000
+  RANGE 16, MIN_SIZE, 4000
+  RANGE 20, 0, 7
+  RANGE 24, 0, MAX_TEXT
+  mov r15d, [rbx + 24]
+  add rbx, 28
+  lea rax, [rbx + r15]
+  cmp rax, r12
+  ja .bad
+  mov rdi, rbx
+  mov rsi, r15
+  call utf8_count
+  cmp rax, -1
+  je .bad
+  add rbx, r15
+  dec r14d
+  jmp .object
+.next_slide:
+  dec r13d
+  jnz .slide
+  cmp rbx, r12
+  jne .bad
+  mov eax, 1
+  EPILOG
+.bad:
+  xor eax, eax
+  EPILOG
+ENDPROC check_image
+
+; deserialize(rdi=data, rsi=length) -> eax=1; the deck is unchanged on failure
+PROC deserialize
+  mov r12, rdi
+  mov r13, rsi
+  call check_image
+  test eax, eax
+  jz .done
+  call deck_clear
+  lea rbx, [r12 + 12]
+.slide:
+  mov eax, [deck_count]
+  cmp eax, [r12 + 8]
+  jae .loaded
+  call slide_new
+  mov r14, rax
+  mov ecx, [deck_count]
+  lea rdx, [deck]
+  mov [rdx + rcx * 8], rax
+  inc dword [deck_count]
+  mov r15d, [rbx]                 ; objects
+  add rbx, 4
+.object:
+  test r15d, r15d
+  jz .slide
+  mov eax, [r14 + S_COUNT]
+  shl rax, 5
+  lea r13, [r14 + rax + S_OBJ]
+  movups xmm0, [rbx]
+  movups [r13], xmm0
+  mov rax, [rbx + 16]
+  mov [r13 + O_H], rax
+  xor edi, edi
+  xor esi, esi
+  call pt_new                     ; the image is not borrowed: copy the text
+  test rax, rax
+  jz .oom
+  mov [r13 + O_TEXT], rax
+  inc dword [r14 + S_COUNT]
+  mov rdi, rax
+  xor esi, esi
+  lea rdx, [rbx + 28]
+  mov ecx, [rbx + 24]
+  xor r8d, r8d
+  call pt_insert
+  mov eax, [rbx + 24]
+  lea rbx, [rbx + rax + 28]
+  dec r15d
+  jmp .object
+.loaded:
+  mov eax, [current]              ; stay on the same slide if it exists
+  mov ecx, [deck_count]
+  dec ecx
+  cmp eax, ecx
+  cmova eax, ecx
+  mov [current], eax
+  mov dword [selected], -1
+  mov dword [editing], 0
+  mov dword [nkeys], 0
+  mov eax, 1
+.done:
+  EPILOG
+.oom:
+  ud2
+ENDPROC deserialize
+
+; ----------------------------------------------------------------- history
+; stack_free(rdi=data array, rsi=count variable)
+PROC stack_free
+  mov rbx, rdi
+  mov r12, rsi
+.next:
+  mov rax, [r12]
+  test rax, rax
+  jz .done
+  dec rax
+  mov [r12], rax
+  mov rdi, [rbx + rax * 8]
+  call heap_free
+  jmp .next
+.done:
+  EPILOG
+ENDPROC stack_free
+
+PROC history_clear
+  lea rdi, [undo_data]
+  lea rsi, [undo_count]
+  call stack_free
+  lea rdi, [redo_data]
+  lea rsi, [redo_count]
+  call stack_free
+  EPILOG
+ENDPROC history_clear
+
+; checkpoint(edi=kind): remember the deck before a change; changes of one
+; kind in a row are one step
+PROC checkpoint
+  mov dword [dirty], 1
+  cmp edi, KIND_OTHER
+  je .record
+  cmp edi, [last_kind]
+  je .done
+.record:
+  mov [last_kind], edi
+  lea rdi, [redo_data]
+  lea rsi, [redo_count]
+  call stack_free
+  cmp qword [undo_count], UNDO_MAX
+  jb .room
+  mov rdi, [undo_data]            ; forget the oldest
+  call heap_free
+  lea rdi, [undo_data]
+  lea rsi, [undo_data + 8]
+  mov ecx, UNDO_MAX - 1
+  rep movsq
+  lea rdi, [undo_len]
+  lea rsi, [undo_len + 8]
+  mov ecx, UNDO_MAX - 1
+  rep movsq
+  dec qword [undo_count]
+.room:
+  call serialize
+  mov rcx, [undo_count]
+  lea r8, [undo_data]
+  mov [r8 + rcx * 8], rax
+  lea r8, [undo_len]
+  mov [r8 + rcx * 8], rdx
+  inc qword [undo_count]
+.done:
+  EPILOG
+ENDPROC checkpoint
+
+; step(edi=0 undo, 1 redo)
+PROC step, 32
+  lea r12, [undo_data]            ; from
+  lea r13, [undo_count]
+  lea r14, [redo_data]            ; to
+  lea r15, [redo_count]
+  mov rax, undo_len - undo_data
+  mov rcx, redo_len - redo_data
+  test edi, edi
+  jz .chosen
+  xchg r12, r14
+  xchg r13, r15
+  xchg rax, rcx
+.chosen:
+  mov [LOC], rax                  ; offset from data to length, source
+  mov [LOC + 8], rcx              ; and destination
+  cmp qword [r13], 0
+  je .done
+  cmp qword [r15], UNDO_MAX
+  jae .done
+  call serialize
+  mov rcx, [r15]
+  mov [r14 + rcx * 8], rax
+  mov r8, r14
+  add r8, [LOC + 8]
+  mov [r8 + rcx * 8], rdx
+  inc qword [r15]
+  dec qword [r13]
+  mov rcx, [r13]
+  mov rbx, [r12 + rcx * 8]
+  mov r8, r12
+  add r8, [LOC]
+  mov rsi, [r8 + rcx * 8]
+  mov rdi, rbx
+  call deserialize
+  mov rdi, rbx
+  call heap_free
+  mov dword [dirty], 1
+  mov dword [last_kind], KIND_OTHER
+.done:
+  EPILOG
+ENDPROC step
+
+; ---------------------------------------------------------------- editing
+; leave_text(): finish typing into the selected object
+LEAF leave_text
+  mov dword [editing], 0
+  mov dword [nkeys], 0
+  mov dword [last_kind], KIND_OTHER
+  ret
+
+PROC enter_text                   ; edit the selected object, caret at the end
+  call chosen
+  test rax, rax
+  jz .done
+  mov rdi, [rax + O_TEXT]
+  call pt_length
+  mov [caret], rax
+  mov dword [editing], 1
+  mov dword [nkeys], 0
+.done:
+  EPILOG
+ENDPROC enter_text
+
+; add_object(edi=type)
+PROC add_object
+  mov r12d, edi
+  call leave_text
+  call cur_slide
+  cmp dword [rax + S_COUNT], MAX_OBJECTS
+  jae .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call cur_slide
+  mov r13, rax
+  mov r14d, [rax + S_COUNT]
+  mov edi, r14d
+  call object_at
+  mov r15, rax
+  mov [r15 + O_TYPE], r12d
+  mov ebx, r14d                   ; cascade so new ones do not hide old ones
+  and ebx, 7
+  imul ebx, ebx, 20
+  cmp r12d, T_TEXT
+  jne .shape
+  lea eax, [rbx + 200]
+  mov [r15 + O_X], eax
+  lea eax, [rbx + 160]
+  mov [r15 + O_Y], eax
+  mov dword [r15 + O_W], 480
+  mov dword [r15 + O_H], 90
+  mov dword [r15 + O_COLOR], 0
+  jmp .text
+.shape:
+  lea eax, [rbx + 330]
+  mov [r15 + O_X], eax
+  lea eax, [rbx + 170]
+  mov [r15 + O_Y], eax
+  mov dword [r15 + O_W], 300
+  mov dword [r15 + O_H], 200
+  mov dword [r15 + O_COLOR], 4
+.text:
+  xor edi, edi
+  xor esi, esi
+  call pt_new
+  test rax, rax
+  jz .done
+  mov [r15 + O_TEXT], rax
+  inc dword [r13 + S_COUNT]
+  mov [selected], r14d
+  cmp r12d, T_TEXT
+  jne .done
+  call enter_text
+.done:
+  EPILOG
+ENDPROC add_object
+
+PROC delete_object
+  cmp dword [selected], -1
+  je .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call chosen
+  mov rdi, [rax + O_TEXT]
+  call pt_free
+  call chosen
+  mov r12, rax                    ; the hole
+  call cur_slide
+  mov ecx, [rax + S_COUNT]
+  dec ecx
+  mov [rax + S_COUNT], ecx
+  sub ecx, [selected]             ; objects above it move down
+  shl ecx, 2                      ; qwords
+  mov rdi, r12
+  lea rsi, [r12 + O_SIZE]
+  rep movsq
+  mov dword [selected], -1
+  call leave_text
+.done:
+  EPILOG
+ENDPROC delete_object
+
+; reorder(edi=+1 towards the front, -1 towards the back)
+PROC reorder
+  cmp dword [selected], -1
+  je .done
+  mov r12d, edi
+  add r12d, [selected]            ; new index
+  js .done
+  call cur_slide
+  cmp r12d, [rax + S_COUNT]
+  jae .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call chosen
+  mov r13, rax
+  mov edi, r12d
+  call object_at
+  movups xmm0, [r13]
+  movups xmm1, [r13 + 16]
+  movups xmm2, [rax]
+  movups xmm3, [rax + 16]
+  movups [r13], xmm2
+  movups [r13 + 16], xmm3
+  movups [rax], xmm0
+  movups [rax + 16], xmm1
+  mov [selected], r12d
+.done:
+  EPILOG
+ENDPROC reorder
+
+; show_slide(edi=index), clamped
+PROC show_slide
+  mov r12d, edi
+  call leave_text
+  mov dword [selected], -1
+  xor eax, eax
+  test r12d, r12d
+  cmovs r12d, eax
+  mov eax, [deck_count]
+  dec eax
+  cmp r12d, eax
+  cmovg r12d, eax
+  mov [current], r12d
+  EPILOG
+ENDPROC show_slide
+
+PROC new_slide                    ; after the current one
+  cmp dword [deck_count], MAX_SLIDES
+  jae .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call slide_new
+  mov r12, rax
+  lea rbx, [deck]
+  mov ecx, [deck_count]
+.shift:
+  mov eax, [current]
+  inc eax
+  cmp ecx, eax
+  jbe .insert
+  mov rax, [rbx + rcx * 8 - 8]
+  mov [rbx + rcx * 8], rax
+  dec ecx
+  jmp .shift
+.insert:
+  mov [rbx + rcx * 8], r12
+  inc dword [deck_count]
+  mov edi, ecx
+  call show_slide
+.done:
+  EPILOG
+ENDPROC new_slide
+
+PROC delete_slide
+  call leave_text
+  mov edi, KIND_OTHER
+  call checkpoint
+  call cur_slide
+  mov rdi, rax
+  call slide_free
+  lea rbx, [deck]
+  mov ecx, [current]
+.shift:
+  mov eax, [deck_count]
+  dec eax
+  cmp ecx, eax
+  jae .shifted
+  mov rax, [rbx + rcx * 8 + 8]
+  mov [rbx + rcx * 8], rax
+  inc ecx
+  jmp .shift
+.shifted:
+  dec dword [deck_count]
+  jnz .show
+  call slide_new                  ; a deck always has one slide
+  mov [deck], rax
+  mov dword [deck_count], 1
+.show:
+  mov edi, [current]
+  call show_slide
+  EPILOG
+ENDPROC delete_slide
+
+; move_slide(edi=-1 or +1)
+PROC move_slide
+  mov r12d, edi
+  add r12d, [current]
+  js .done
+  cmp r12d, [deck_count]
+  jae .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  lea rbx, [deck]
+  mov eax, [current]
+  mov rcx, [rbx + rax * 8]
+  mov rdx, [rbx + r12 * 8]
+  mov [rbx + rax * 8], rdx
+  mov [rbx + r12 * 8], rcx
+  mov [current], r12d
+  mov dword [selected], -1
+  call leave_text
+.done:
+  EPILOG
+ENDPROC move_slide
+
+; insert_bytes(rdi=data, rsi=length): into the text at the caret
+PROC insert_bytes
+  mov r12, rdi
+  mov r13, rsi
+  call chosen
+  test rax, rax
+  jz .done
+  mov rbx, [rax + O_TEXT]
+  mov rdi, rbx
+  call pt_length
+  add rax, r13
+  cmp rax, MAX_TEXT
+  ja .done
+  mov rdi, rbx
+  mov rsi, [caret]
+  mov rdx, r12
+  mov rcx, r13
+  xor r8d, r8d
+  call pt_insert
+  test eax, eax
+  jz .done
+  add [caret], r13
+.done:
+  EPILOG
+ENDPROC insert_bytes
+
+; delete_text(rdi=from, rsi=to)
+PROC delete_text
+  mov r12, rdi
+  mov r13, rsi
+  call chosen
+  test rax, rax
+  jz .done
+  mov rdx, r13
+  sub rdx, r12
+  jbe .done
+  mov rdi, [rax + O_TEXT]
+  mov rsi, r12
+  call pt_delete
+  mov [caret], r12
+.done:
+  EPILOG
+ENDPROC delete_text
+
+; type_char(edi=code point)
+PROC type_char, 16
+  mov r12d, edi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  mov edi, r12d
+  call dlg_char
+  EPILOG
+.no_dialog:
+  cmp dword [presenting], 0
+  je .editing
+  cmp r12d, ' '
+  jne .done
+  mov edi, [current]
+  inc edi
+  call show_slide
+  EPILOG
+.editing:
+  mov qword [message], 0
+  cmp dword [selected], -1
+  je .done
+  cmp dword [editing], 0
+  jne .typing
+  call enter_text
+.typing:
+  mov edi, KIND_TYPING
+  call checkpoint
+  cmp dword [ime], 0
+  je .plain
+  mov eax, r12d
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  ja .digit
+  cmp r12d, 0x80
+  jb .compose
+.digit:
+  cmp dword [ime], 2
+  jne .plain
+  cmp dword [nkeys], 0
+  je .plain
+  mov eax, r12d
+  sub eax, '0'
+  cmp eax, 9
+  ja .plain
+.compose:
+  cmp dword [nkeys], MAX_KEYS
+  jae .plain
+  cmp dword [nkeys], 0
+  jne .extend
+  mov rax, [caret]
+  mov [syl_start], rax
+  mov qword [syl_len], 0
+.extend:
+  mov eax, [nkeys]
+  lea rcx, [keys]
+  mov [rcx + rax], r12b
+  inc dword [nkeys]
+  lea rdi, [keys]
+  mov esi, [nkeys]
+  mov edx, [ime]
+  lea rcx, [composed]
+  call ime_compose
+  mov r13, rax
+  mov rdi, [syl_start]
+  mov rsi, rdi
+  add rsi, [syl_len]
+  call delete_text
+  mov rax, [syl_start]
+  mov [caret], rax
+  lea rdi, [composed]
+  mov rsi, r13
+  call insert_bytes
+  mov [syl_len], r13
+  EPILOG
+.plain:
+  mov dword [nkeys], 0
+  mov edi, r12d
+  lea rsi, [LOC]
+  call utf8_encode
+  test eax, eax
+  jz .done
+  lea rdi, [LOC]
+  mov esi, eax
+  call insert_bytes
+.done:
+  EPILOG
+ENDPROC type_char
+
+; ------------------------------------------------------------------- files
+LEAF set_filename                 ; rdi=path
+  lea rdx, [name_buf]
+  mov [filename], rdx
+  mov ecx, 4199
+.copy:
+  mov al, [rdi]
+  test al, al
+  jz .done
+  mov [rdx], al
+  inc rdi
+  inc rdx
+  dec ecx
+  jnz .copy
+.done:
+  mov byte [rdx], 0
+  ret
+
+PROC reset_state
+  call history_clear
+  mov dword [dirty], 0
+  mov dword [current], 0
+  mov dword [selected], -1
+  mov dword [editing], 0
+  mov dword [last_kind], KIND_OTHER
+  mov qword [message], 0
+  EPILOG
+ENDPROC reset_state
+
+; load(rdi=path or "") -> eax=1; on failure the current deck stays
+PROC load
+  mov r12, rdi
+  cmp byte [r12], 0
+  je .fresh
+  call pal_read_file
+  test rax, rax
+  jnz .read
+  test rdx, rdx
+  jnz .failed
+.fresh:                           ; a new presentation (or a new file name)
+  call deck_init
+  jmp .named
+.read:
+  mov r13, rax
+  mov rdi, rax
+  mov rsi, rdx
+  call deserialize
+  mov r14d, eax
+  mov rdi, r13
+  call heap_free
+  test r14d, r14d
+  jz .failed
+.named:
+  mov rdi, r12
+  call set_filename
+  call reset_state
+  mov eax, 1
+  EPILOG
+.failed:
+  lea rax, [s_cannot]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC load
+
+PROC save
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .fail
+  call serialize
+  mov rbx, rax
+  mov rdi, [filename]
+  mov rsi, rax
+  call pal_write_file
+  mov r12d, eax
+  mov rdi, rbx
+  call heap_free
+  test r12d, r12d
+  jz .fail
+  mov dword [dirty], 0
+  lea rax, [s_saved]
+  mov [message], rax
+  mov eax, 1
+  EPILOG
+.fail:
+  lea rax, [s_failed]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC save
+
+PROC open_dialog                  ; edi=DLG_*
+  mov ebx, edi
+  mov edi, [view_w]
+  mov esi, [view_h]
+  call dlg_set_view
+  mov edi, ebx
+  mov rsi, [filename]
+  call dlg_open
+  EPILOG
+ENDPROC open_dialog
+
+PROC proceed                      ; carry out the pending action
+  mov ebx, [pending]
+  mov dword [pending], ACT_NONE
+  cmp ebx, ACT_NEW
+  jne .not_new
+  lea rdi, [s_empty]
+  call load
+  EPILOG
+.not_new:
+  cmp ebx, ACT_OPEN
+  jne .not_open
+  mov edi, DLG_OPEN
+  call open_dialog
+  EPILOG
+.not_open:
+  cmp ebx, ACT_CLOSE
+  jne .done
+  mov dword [quitting], 1
+.done:
+  EPILOG
+ENDPROC proceed
+
+PROC request                      ; edi=ACT_*
+  mov [pending], edi
+  call leave_text
+  cmp dword [dirty], 0
+  je .now
+  mov edi, DLG_UNSAVED
+  call open_dialog
+  EPILOG
+.now:
+  call proceed
+  EPILOG
+ENDPROC request
+
+PROC save_command                 ; edi=1 for "save as"
+  mov dword [nkeys], 0
+  test edi, edi
+  jnz .ask
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .ask
+  call save
+  EPILOG
+.ask:
+  mov edi, DLG_SAVE
+  call open_dialog
+  EPILOG
+ENDPROC save_command
+
+PROC dialog_done                  ; edi=dialog that was showing, esi=result
+  mov r12d, edi
+  mov r13d, esi
+  cmp r13d, DLG_PENDING
+  je .done
+  cmp r13d, DLG_CANCEL
+  jne .answered
+  mov dword [pending], ACT_NONE
+  EPILOG
+.answered:
+  cmp r12d, DLG_UNSAVED
+  jne .file
+  cmp r13d, DLG_OTHER
+  jne .save_first
+  mov dword [dirty], 0
+  call proceed
+  EPILOG
+.save_first:
+  mov rax, [filename]
+  cmp byte [rax], 0
+  jne .save_named
+  mov edi, DLG_SAVE
+  call open_dialog
+  EPILOG
+.save_named:
+  call save
+  test eax, eax
+  jz .abandon
+  call proceed
+  EPILOG
+.file:
+  cmp r12d, DLG_OPEN
+  jne .saved_as
+  call dlg_path
+  mov rdi, rax
+  call load
+  EPILOG
+.saved_as:
+  call dlg_path
+  mov rdi, rax
+  call set_filename
+  call save
+  test eax, eax
+  jz .abandon
+  call proceed
+  EPILOG
+.abandon:
+  mov dword [pending], ACT_NONE
+.done:
+  EPILOG
+ENDPROC dialog_done
+
+; ---------------------------------------------------------------- commands
+PROC present                      ; edi=1 start, 0 stop
+  mov ebx, edi
+  call leave_text
+  mov dword [selected], -1
+  mov [presenting], ebx
+  cmp dword [offscreen], 0
+  jne .done
+  mov edi, ebx
+  call win_fullscreen
+.done:
+  EPILOG
+ENDPROC present
+
+; set_colour(edi=palette index)
+PROC set_colour
+  mov ebx, edi
+  cmp dword [selected], -1
+  je .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call chosen
+  mov [rax + O_COLOR], ebx
+.done:
+  EPILOG
+ENDPROC set_colour
+
+; command(edi=CMD_*): ribbon buttons and shortcuts end up here
+PROC command
+  mov ebx, edi
+  mov qword [message], 0
+  cmp ebx, UI_TAB_BASE
+  jb .command
+  lea edi, [rbx - UI_TAB_BASE]
+  call ui_set_tab
+  EPILOG
+.command:
+  %macro ON 2                     ; command, label
+    cmp ebx, %1
+    je %2
+  %endmacro
+  ON CMD_SLIDE_NEW, .slide_new
+  ON CMD_SLIDE_DEL, .slide_del
+  ON CMD_SLIDE_UP, .slide_up
+  ON CMD_SLIDE_DOWN, .slide_down
+  ON CMD_ADD_TEXT, .add_text
+  ON CMD_ADD_RECT, .add_rect
+  ON CMD_ADD_ELLIPSE, .add_ellipse
+  ON CMD_FRONT, .front
+  ON CMD_BACKWARD, .backward
+  ON CMD_PRESENT, .present
+  ON CMD_NEW, .new
+  ON CMD_OPEN, .open
+  ON CMD_SAVE, .save
+  ON CMD_SAVEAS, .saveas
+  ON CMD_UNDO, .undo
+  ON CMD_REDO, .redo
+  ON CMD_THEME, .theme
+  ON CMD_IME, .ime
+  mov eax, ebx
+  sub eax, CMD_COLOR
+  cmp eax, 8
+  jae .done
+  mov edi, eax
+  call set_colour
+  EPILOG
+.slide_new:
+  call new_slide
+  EPILOG
+.slide_del:
+  call delete_slide
+  EPILOG
+.slide_up:
+  mov edi, -1
+  call move_slide
+  EPILOG
+.slide_down:
+  mov edi, 1
+  call move_slide
+  EPILOG
+.add_text:
+  mov edi, T_TEXT
+  call add_object
+  EPILOG
+.add_rect:
+  mov edi, T_RECT
+  call add_object
+  EPILOG
+.add_ellipse:
+  mov edi, T_ELLIPSE
+  call add_object
+  EPILOG
+.front:
+  mov edi, 1
+  call reorder
+  EPILOG
+.backward:
+  mov edi, -1
+  call reorder
+  EPILOG
+.present:
+  mov edi, 1
+  call present
+  EPILOG
+.new:
+  mov edi, ACT_NEW
+  call request
+  EPILOG
+.open:
+  mov edi, ACT_OPEN
+  call request
+  EPILOG
+.save:
+  xor edi, edi
+  call save_command
+  EPILOG
+.saveas:
+  mov edi, 1
+  call save_command
+  EPILOG
+.undo:
+  xor edi, edi
+  call step
+  EPILOG
+.redo:
+  mov edi, 1
+  call step
+  EPILOG
+.theme:
+  call ui_theme
+  mov edi, eax
+  xor edi, 1
+  call ui_set_theme
+  EPILOG
+.ime:
+  mov eax, [ime]
+  inc eax
+  cmp eax, 3
+  jb .set_ime
+  xor eax, eax
+.set_ime:
+  mov [ime], eax
+  mov dword [nkeys], 0
+.done:
+  EPILOG
+ENDPROC command
+
+; nudge(edi=dx, esi=dy)
+PROC nudge
+  mov r12d, edi
+  mov r13d, esi
+  mov edi, KIND_NUDGE
+  call checkpoint
+  call chosen
+  mov ecx, [rax + O_X]
+  add ecx, r12d
+  mov edx, 3900
+  cmp ecx, edx
+  cmovg ecx, edx
+  neg edx
+  cmp ecx, edx
+  cmovl ecx, edx
+  mov [rax + O_X], ecx
+  mov ecx, [rax + O_Y]
+  add ecx, r13d
+  mov edx, 3900
+  cmp ecx, edx
+  cmovg ecx, edx
+  neg edx
+  cmp ecx, edx
+  cmovl ecx, edx
+  mov [rax + O_Y], ecx
+  EPILOG
+ENDPROC nudge
+
+; ctrl_command(edi=letter) -> eax=CMD_* or 0
+LEAF ctrl_command
+  lea r8, [shortcut_letters]
+  lea r9, [shortcut_commands]
+.next:
+  mov al, [r8]
+  test al, al
+  jz .none
+  cmp al, dil
+  je .found
+  inc r8
+  inc r9
+  jmp .next
+.found:
+  movzx eax, byte [r9]
+  ret
+.none:
+  xor eax, eax
+  ret
+
+section .rodata
+shortcut_letters:  db "MDBQLRNOSZYTE", 0
+shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
+                   db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME
+section .text
+
+; key(edi=K_* or letter, esi=modifiers)
+PROC key
+  mov r12d, edi
+  mov r13d, esi
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  test r13d, MOD_CTRL
+  jnz .done
+  mov ebx, eax
+  mov edi, r12d
+  call dlg_key
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.no_dialog:
+  cmp dword [presenting], 0
+  jne .showing
+  mov dword [nkeys], 0
+  cmp r12d, 0x100
+  jae .special
+  test r13d, MOD_CTRL
+  jz .done
+  cmp r12d, 'S'
+  jne .letter
+  test r13d, MOD_SHIFT
+  jz .letter
+  mov edi, CMD_SAVEAS
+  call command
+  EPILOG
+.letter:
+  mov edi, r12d
+  call ctrl_command
+  test eax, eax
+  jz .done
+  mov edi, eax
+  call command
+  EPILOG
+
+.showing:
+  cmp r12d, K_ESCAPE
+  jne .not_stop
+  xor edi, edi
+  call present
+  EPILOG
+.not_stop:
+  mov edi, [current]
+  cmp r12d, K_RIGHT
+  je .forward
+  cmp r12d, K_DOWN
+  je .forward
+  cmp r12d, K_ENTER
+  je .forward
+  cmp r12d, K_PGDN
+  je .forward
+  cmp r12d, K_LEFT
+  je .backward
+  cmp r12d, K_UP
+  je .backward
+  cmp r12d, K_BACK
+  je .backward
+  cmp r12d, K_PGUP
+  je .backward
+  EPILOG
+.forward:
+  inc edi
+  call show_slide
+  EPILOG
+.backward:
+  dec edi
+  call show_slide
+  EPILOG
+
+.special:
+  mov qword [message], 0
+  cmp r12d, K_PGUP
+  jne .not_pgup
+  mov edi, [current]
+  dec edi
+  call show_slide
+  EPILOG
+.not_pgup:
+  cmp r12d, K_PGDN
+  jne .not_pgdn
+  mov edi, [current]
+  inc edi
+  call show_slide
+  EPILOG
+.not_pgdn:
+  cmp dword [selected], -1
+  je .no_object
+  cmp dword [editing], 0
+  jne .in_text
+  ; an object is selected but its text is not being edited
+  cmp r12d, K_ESCAPE
+  jne .o1
+  mov dword [selected], -1
+  EPILOG
+.o1:
+  cmp r12d, K_DELETE
+  je .remove
+  cmp r12d, K_BACK
+  je .remove
+  cmp r12d, K_ENTER
+  jne .o2
+  call enter_text
+  EPILOG
+.o2:
+  test r13d, MOD_CTRL
+  jz .move
+  mov edi, 1
+  cmp r12d, K_UP
+  je .order
+  mov edi, -1
+  cmp r12d, K_DOWN
+  jne .done
+.order:
+  call reorder
+  EPILOG
+.move:
+  xor edi, edi
+  xor esi, esi
+  cmp r12d, K_LEFT
+  jne .m1
+  mov edi, -8
+.m1:
+  cmp r12d, K_RIGHT
+  jne .m2
+  mov edi, 8
+.m2:
+  cmp r12d, K_UP
+  jne .m3
+  mov esi, -8
+.m3:
+  cmp r12d, K_DOWN
+  jne .m4
+  mov esi, 8
+.m4:
+  mov eax, edi
+  or eax, esi
+  jz .done
+  call nudge
+  EPILOG
+.remove:
+  call delete_object
+  EPILOG
+.no_object:                       ; arrows walk through the slides
+  mov edi, [current]
+  cmp r12d, K_UP
+  je .backward
+  cmp r12d, K_LEFT
+  je .backward
+  cmp r12d, K_DOWN
+  je .forward
+  cmp r12d, K_RIGHT
+  je .forward
+  EPILOG
+
+.in_text:
+  cmp r12d, K_ESCAPE
+  jne .t1
+  call leave_text
+  EPILOG
+.t1:
+  call chosen
+  mov rdi, rax
+  call text_of
+  mov r14, rax                    ; length
+  cmp r12d, K_LEFT
+  je .left
+  cmp r12d, K_RIGHT
+  je .right
+  cmp r12d, K_HOME
+  je .home
+  cmp r12d, K_END
+  je .end
+  cmp r12d, K_BACK
+  je .erase_back
+  cmp r12d, K_DELETE
+  je .erase
+  cmp r12d, K_ENTER
+  jne .done
+  mov edi, 10
+  call type_char
+  EPILOG
+.left:
+  mov dword [last_kind], KIND_OTHER
+  lea rdi, [scratch]
+  mov rsi, r14
+  mov rdx, [caret]
+  call grapheme_prev
+  mov [caret], rax
+  EPILOG
+.right:
+  mov dword [last_kind], KIND_OTHER
+  lea rdi, [scratch]
+  mov rsi, r14
+  mov rdx, [caret]
+  call grapheme_next
+  mov [caret], rax
+  EPILOG
+.home:
+  mov rax, [caret]
+  lea rcx, [scratch]
+.home_back:
+  test rax, rax
+  jz .set
+  cmp byte [rcx + rax - 1], 10
+  je .set
+  dec rax
+  jmp .home_back
+.end:
+  mov rax, [caret]
+  lea rcx, [scratch]
+.end_forward:
+  cmp rax, r14
+  jae .set
+  cmp byte [rcx + rax], 10
+  je .set
+  inc rax
+  jmp .end_forward
+.set:
+  mov [caret], rax
+  mov dword [last_kind], KIND_OTHER
+  EPILOG
+.erase_back:
+  mov edi, KIND_TYPING
+  call checkpoint
+  lea rdi, [scratch]
+  mov rsi, r14
+  mov rdx, [caret]
+  call grapheme_prev
+  mov rdi, rax
+  mov rsi, [caret]
+  call delete_text
+  EPILOG
+.erase:
+  mov edi, KIND_TYPING
+  call checkpoint
+  lea rdi, [scratch]
+  mov rsi, r14
+  mov rdx, [caret]
+  call grapheme_next
+  mov rsi, rax
+  mov rdi, [caret]
+  call delete_text
+.done:
+  EPILOG
+ENDPROC key
+
+; ---------------------------------------------------------------- geometry
+; geometry(): where the slide sits for the current view size
+PROC geometry
+  cmp dword [presenting], 0
+  jne .full
+  cmp dword [offscreen], 2
+  je .full
+  mov eax, [view_w]
+  sub eax, PANEL_W + 24
+  mov ecx, [view_h]
+  sub ecx, RIBBON_H + STATUS_H + 24
+  mov ebx, PANEL_W
+  mov r12d, RIBBON_H
+  mov r13d, [view_h]
+  sub r13d, RIBBON_H + STATUS_H   ; height of the area
+  mov r14d, [view_w]
+  sub r14d, PANEL_W               ; width of the area
+  jmp .fit
+.full:
+  mov eax, [view_w]
+  mov ecx, [view_h]
+  xor ebx, ebx
+  xor r12d, r12d
+  mov r13d, ecx
+  mov r14d, eax
+.fit:                             ; width = min(aw, ah * 16 / 9)
+  mov esi, eax
+  mov eax, ecx
+  shl eax, 4
+  xor edx, edx
+  mov ecx, 9
+  div ecx
+  cmp eax, esi
+  cmovg eax, esi
+  mov ecx, 32
+  cmp eax, ecx
+  cmovl eax, ecx
+  mov [ow], eax
+  mov ecx, r14d
+  sub ecx, eax
+  sar ecx, 1
+  add ecx, ebx
+  mov [ox], ecx
+  imul eax, eax, 9
+  sar eax, 4                      ; height
+  sub r13d, eax
+  sar r13d, 1
+  add r13d, r12d
+  mov [oy], r13d
+  EPILOG
+ENDPROC geometry
+
+; scaled(eax=slide units, ecx=slide width on screen) -> eax=pixels
+LEAF scaled
+  imul eax, ecx
+  cdq
+  mov r8d, SLIDE_W
+  idiv r8d
+  ret
+
+; to_units(eax=pixels) -> eax, relative to the slide
+LEAF to_units
+  imul eax, eax, SLIDE_W
+  cdq
+  idiv dword [ow]
+  ret
+
+; handle_point(rdi=object, esi=handle) -> eax=x, edx=y in slide units
+LEAF handle_point
+  lea r8, [handle_x]
+  movzx eax, byte [r8 + rsi]
+  imul eax, [rdi + O_W]
+  sar eax, 1
+  add eax, [rdi + O_X]
+  lea r8, [handle_y]
+  movzx edx, byte [r8 + rsi]
+  imul edx, [rdi + O_H]
+  sar edx, 1
+  add edx, [rdi + O_Y]
+  ret
+
+; press(edi=x, esi=y): the left button went down
+PROC pointer_down, 16
+  mov r12d, edi
+  mov r13d, esi
+  mov dword [drag], DRAG_NONE
+  call dlg_active
+  test eax, eax
+  jz .no_dialog
+  mov ebx, eax
+  mov edi, r12d
+  mov esi, r13d
+  call dlg_click
+  mov edi, ebx
+  mov esi, eax
+  call dialog_done
+  EPILOG
+.no_dialog:
+  mov qword [message], 0
+  cmp dword [presenting], 0
+  je .editor
+  mov edi, [current]
+  inc edi
+  call show_slide
+  EPILOG
+.editor:
+  cmp r13d, RIBBON_H
+  jge .below
+  xor edi, edi
+  mov esi, [view_w]
+  mov edx, r12d
+  mov ecx, r13d
+  call ui_ribbon
+  test eax, eax
+  jz .done
+  mov edi, eax
+  call command
+  EPILOG
+.below:
+  cmp r12d, PANEL_W
+  jge .canvas
+  mov eax, r13d                   ; a thumbnail
+  sub eax, RIBBON_H + 10
+  js .done
+  xor edx, edx
+  mov ecx, THUMB_STEP
+  div ecx
+  mov ebx, eax
+  call first_thumb
+  add eax, ebx
+  cmp eax, [deck_count]
+  jae .done
+  mov edi, eax
+  call show_slide
+  EPILOG
+.canvas:
+  call geometry
+  mov eax, r12d
+  sub eax, [ox]
+  call to_units
+  mov r12d, eax                   ; pointer in slide units
+  mov eax, r13d
+  sub eax, [oy]
+  call to_units
+  mov r13d, eax
+  ; a handle of the current selection comes first
+  call chosen
+  test rax, rax
+  jz .objects
+  mov r15, rax
+  xor r14d, r14d
+.handle:
+  mov rdi, r15
+  mov esi, r14d
+  call handle_point
+  sub eax, r12d
+  sub edx, r13d
+  cmp eax, 10
+  jg .next_handle
+  cmp eax, -10
+  jl .next_handle
+  cmp edx, 10
+  jg .next_handle
+  cmp edx, -10
+  jl .next_handle
+  lea eax, [r14 + DRAG_SIZE]
+  mov [drag], eax
+  jmp .start
+.next_handle:
+  inc r14d
+  cmp r14d, 8
+  jb .handle
+.objects:                         ; topmost first
+  call cur_slide
+  mov r14d, [rax + S_COUNT]
+.object:
+  dec r14d
+  js .nothing
+  mov edi, r14d
+  call object_at
+  mov ecx, r12d
+  sub ecx, [rax + O_X]
+  js .object
+  cmp ecx, [rax + O_W]
+  jg .object
+  mov ecx, r13d
+  sub ecx, [rax + O_Y]
+  js .object
+  cmp ecx, [rax + O_H]
+  jg .object
+  cmp r14d, [selected]
+  je .same
+  call leave_text
+  mov [selected], r14d
+.same:
+  mov dword [drag], DRAG_MOVE
+  jmp .start
+.nothing:
+  call leave_text
+  mov dword [selected], -1
+  EPILOG
+.start:
+  mov [drag_x], r12d
+  mov [drag_y], r13d
+  mov dword [drag_saved], 0
+  call chosen
+  movups xmm0, [rax + O_X]
+  movups [drag_rect], xmm0
+.done:
+  EPILOG
+ENDPROC pointer_down
+
+; drag_to(edi=x, esi=y): the pointer moved with the button held
+PROC drag_to, 16
+  cmp dword [drag], DRAG_NONE
+  je .done
+  mov r12d, edi
+  mov r13d, esi
+  call geometry
+  mov eax, r12d
+  sub eax, [ox]
+  call to_units
+  sub eax, [drag_x]
+  mov r12d, eax                   ; dx
+  mov eax, r13d
+  sub eax, [oy]
+  call to_units
+  sub eax, [drag_y]
+  mov r13d, eax                   ; dy
+  mov eax, r12d
+  or eax, r13d
+  jnz .moved
+  cmp dword [drag_saved], 0
+  je .done
+.moved:
+  cmp dword [drag_saved], 0
+  jne .apply
+  mov edi, KIND_OTHER             ; one undo step for the whole drag
+  call checkpoint
+  mov dword [drag_saved], 1
+.apply:
+  call chosen
+  test rax, rax
+  jz .done
+  mov rbx, rax
+  mov r14d, [drag_rect]           ; x
+  mov r15d, [drag_rect + 8]       ; w
+  mov ecx, [drag_rect + 4]        ; y
+  mov edx, [drag_rect + 12]       ; h
+  cmp dword [drag], DRAG_MOVE
+  jne .resize
+  add r14d, r12d
+  add ecx, r13d
+  jmp .store
+.resize:
+  mov eax, [drag]
+  sub eax, DRAG_SIZE
+  lea r8, [handle_x]
+  movzx r9d, byte [r8 + rax]
+  lea r8, [handle_y]
+  movzx r10d, byte [r8 + rax]
+  cmp r9d, 1
+  je .vertical
+  jb .left
+  add r15d, r12d                  ; right edge
+  jmp .vertical
+.left:
+  mov eax, r15d                   ; left edge: the right one stays
+  sub eax, MIN_SIZE
+  cmp r12d, eax
+  cmovg r12d, eax
+  add r14d, r12d
+  sub r15d, r12d
+.vertical:
+  cmp r10d, 1
+  je .store
+  jb .top
+  add edx, r13d
+  jmp .store
+.top:
+  mov eax, edx
+  sub eax, MIN_SIZE
+  cmp r13d, eax
+  cmovg r13d, eax
+  add ecx, r13d
+  sub edx, r13d
+.store:
+  %macro LIMIT 3                  ; register, low, high
+    mov eax, %2
+    cmp %1, eax
+    cmovl %1, eax
+    mov eax, %3
+    cmp %1, eax
+    cmovg %1, eax
+  %endmacro
+  LIMIT r14d, -3900, 3900
+  LIMIT ecx, -3900, 3900
+  LIMIT r15d, MIN_SIZE, 4000
+  LIMIT edx, MIN_SIZE, 4000
+  mov [rbx + O_X], r14d
+  mov [rbx + O_Y], ecx
+  mov [rbx + O_W], r15d
+  mov [rbx + O_H], edx
+.done:
+  EPILOG
+ENDPROC drag_to
+
+LEAF release
+  mov dword [drag], DRAG_NONE
+  ret
+
+; ----------------------------------------------------------------- drawing
+%macro RECT 5                     ; x, y, w, h, colour operand
+  mov r9d, %5
+  mov esi, %1
+  mov edx, %2
+  mov ecx, %3
+  mov r8d, %4
+  mov rdi, [cmds]
+  call cmd_rect
+%endmacro
+
+; draw_text(rdi=params): wrapped text of one object
+; params: length, x, y, width, px, colour, caret (-1 none)  (dwords)
+%define P_LEN    0
+%define P_X      4
+%define P_Y      8
+%define P_W      12
+%define P_PX     16
+%define P_COLOUR 20
+%define P_CARET  24
+PROC draw_text, 48
+  mov rbx, rdi
+  lea rdi, [scratch]
+  mov esi, [rbx + P_LEN]
+  lea rdx, [breaks]
+  call linebreak
+  mov eax, [rbx + P_PX]
+  imul eax, eax, 13
+  xor edx, edx
+  mov ecx, 9
+  div ecx
+  mov [LOC], eax                  ; line height
+  mov eax, [rbx + P_Y]
+  mov [LOC + 4], eax              ; top of the line
+  mov rdi, [cmds]
+  mov esi, [rbx + P_PX]
+  call cmd_font_size
+  xor r12d, r12d                  ; position
+  xor r13d, r13d                  ; line start
+  xor r14d, r14d                  ; width so far
+  xor r15d, r15d                  ; last break opportunity
+.next:
+  mov eax, [rbx + P_LEN]
+  cmp r12, rax
+  jae .end
+  lea rax, [scratch]
+  cmp byte [rax + r12], 10
+  jne .glyph
+  mov [LOC + 8], r12d             ; line end
+  lea eax, [r12 + 1]
+  mov [LOC + 12], eax             ; next line start
+  jmp .emit
+.glyph:
+  cmp r12, r13
+  jbe .measure
+  lea rax, [breaks]
+  cmp byte [rax + r12], 0
+  je .measure
+  mov r15, r12
+.measure:
+  lea rdi, [scratch]
+  mov esi, [rbx + P_LEN]
+  mov rdx, r12
+  call grapheme_next
+  mov [LOC + 16], eax             ; end of this cluster
+  lea rdi, [scratch]
+  add rdi, r12
+  mov rsi, rax
+  sub rsi, r12
+  mov edx, [rbx + P_PX]
+  call text_measure
+  add eax, r14d
+  cmp eax, [rbx + P_W]
+  jle .fits
+  lea rcx, [scratch]
+  cmp byte [rcx + r12], ' '
+  je .fits
+  cmp r12, r13
+  je .fits
+  mov rcx, r12
+  cmp r15, r13
+  cmova rcx, r15
+  mov [LOC + 8], ecx
+  mov [LOC + 12], ecx
+  jmp .emit
+.fits:
+  mov r14d, eax
+  mov r12d, [LOC + 16]
+  jmp .next
+.end:
+  mov eax, [rbx + P_LEN]
+  mov [LOC + 8], eax
+  mov dword [LOC + 12], -1
+.emit:                            ; the line r13 .. [LOC + 8]
+  mov eax, [LOC + 8]
+  sub eax, r13d
+  jz .caret
+  mov rdi, [cmds]
+  mov esi, [rbx + P_X]
+  mov edx, [LOC + 4]
+  add edx, [rbx + P_PX]
+  lea rcx, [scratch]
+  add rcx, r13
+  mov r8d, eax
+  mov r9d, [rbx + P_COLOUR]
+  call cmd_text
+.caret:
+  mov eax, [rbx + P_CARET]
+  cmp eax, -1
+  je .advance
+  cmp eax, r13d
+  jl .advance
+  cmp eax, [LOC + 8]
+  jg .advance
+  jne .draw_caret
+  cmp dword [LOC + 12], -1        ; at a wrap the caret goes to the next line
+  je .draw_caret
+  mov ecx, [LOC + 12]
+  cmp ecx, [LOC + 8]
+  je .advance
+.draw_caret:
+  lea rdi, [scratch]
+  add rdi, r13
+  mov esi, eax
+  sub esi, r13d
+  mov edx, [rbx + P_PX]
+  call text_measure
+  add eax, [rbx + P_X]
+  mov r9d, [g_tokens + TK_ACCENT * 4]
+  mov esi, eax
+  mov edx, [LOC + 4]
+  mov ecx, 2
+  mov r8d, [LOC]
+  mov rdi, [cmds]
+  call cmd_rect
+.advance:
+  cmp dword [LOC + 12], -1
+  je .done
+  mov eax, [LOC]
+  add [LOC + 4], eax
+  mov r13d, [LOC + 12]
+  mov r12, r13
+  xor r14d, r14d
+  xor r15d, r15d
+  jmp .next
+.done:
+  EPILOG
+ENDPROC draw_text
+
+; draw_slide(rdi=slide, esi=x, edx=y, ecx=width, r8d=editor decorations)
+PROC draw_slide, 96
+  %define DS_X     LOC
+  %define DS_Y     LOC + 4
+  %define DS_W     LOC + 8
+  %define DS_DECOR LOC + 12
+  %define DS_BOX   LOC + 16       ; x y w h of the object on screen
+  %define DS_P     LOC + 32       ; draw_text parameters
+  mov r12, rdi
+  mov [DS_X], esi
+  mov [DS_Y], edx
+  mov [DS_W], ecx
+  mov [DS_DECOR], r8d
+  imul eax, ecx, 9
+  sar eax, 4
+  mov ebx, eax                    ; height
+  RECT [DS_X], [DS_Y], [DS_W], ebx, 0xFFFFFFFF
+  mov rdi, [cmds]
+  mov esi, [DS_X]
+  mov edx, [DS_Y]
+  mov ecx, [DS_W]
+  mov r8d, ebx
+  call cmd_clip_push
+  xor r13d, r13d                  ; object
+.object:
+  cmp r13d, [r12 + S_COUNT]
+  jae .objects_done
+  mov rax, r13
+  shl rax, 5
+  lea r14, [r12 + rax + S_OBJ]
+  %assign i 0
+  %rep 4
+    mov eax, [r14 + O_X + i * 4]
+    mov ecx, [DS_W]
+    call scaled
+    mov [DS_BOX + i * 4], eax
+  %assign i i + 1
+  %endrep
+  mov eax, [DS_X]
+  add [DS_BOX], eax
+  mov eax, [DS_Y]
+  add [DS_BOX + 4], eax
+  mov eax, [r14 + O_COLOR]
+  and eax, 7
+  lea rcx, [g_palette]
+  mov r15d, [rcx + rax * 4]       ; colour
+  cmp dword [r14 + O_TYPE], T_RECT
+  jne .not_rect
+  RECT [DS_BOX], [DS_BOX + 4], [DS_BOX + 8], [DS_BOX + 12], r15d
+  jmp .text
+.not_rect:
+  cmp dword [r14 + O_TYPE], T_ELLIPSE
+  jne .text
+  mov r9d, r15d
+  mov esi, [DS_BOX]
+  mov edx, [DS_BOX + 4]
+  mov ecx, [DS_BOX + 8]
+  mov r8d, [DS_BOX + 12]
+  mov rdi, [cmds]
+  call cmd_ellipse
+.text:
+  mov rdi, r14
+  call text_of
+  mov [DS_P + P_LEN], eax
+  mov eax, PAD_UNITS
+  mov ecx, [DS_W]
+  call scaled
+  mov ecx, eax
+  add eax, [DS_BOX]
+  mov [DS_P + P_X], eax
+  mov eax, [DS_BOX + 4]
+  add eax, ecx
+  mov [DS_P + P_Y], eax
+  mov eax, [DS_BOX + 8]
+  sub eax, ecx
+  sub eax, ecx
+  mov [DS_P + P_W], eax
+  mov eax, TEXT_UNITS
+  mov ecx, [DS_W]
+  call scaled
+  mov ecx, 2
+  cmp eax, ecx
+  cmovl eax, ecx
+  mov [DS_P + P_PX], eax
+  mov eax, r15d                   ; text box: its colour, black by default
+  cmp dword [r14 + O_TYPE], T_TEXT
+  je .ink
+  mov eax, 0xFFFFFFFF             ; white on shapes
+.ink:
+  cmp eax, 0xFF000000
+  jne .have_ink
+  mov eax, 0xFF1E1E1E
+.have_ink:
+  mov [DS_P + P_COLOUR], eax
+  mov dword [DS_P + P_CARET], -1
+  cmp dword [DS_DECOR], 0
+  je .draw_text
+  cmp r13d, [selected]
+  jne .draw_text
+  cmp dword [editing], 0
+  je .draw_text
+  mov rax, [caret]
+  mov [DS_P + P_CARET], eax
+.draw_text:
+  lea rdi, [DS_P]
+  call draw_text
+  inc r13d
+  jmp .object
+.objects_done:
+  mov rdi, [cmds]
+  call cmd_clip_pop
+  cmp dword [DS_DECOR], 0
+  je .done
+  ; selection frame and handles, outside the slide clip
+  mov eax, [selected]
+  cmp eax, [r12 + S_COUNT]
+  jae .done
+  shl rax, 5
+  lea r14, [r12 + rax + S_OBJ]
+  %assign i 0
+  %rep 4
+    mov eax, [r14 + O_X + i * 4]
+    mov ecx, [DS_W]
+    call scaled
+    mov [DS_BOX + i * 4], eax
+  %assign i i + 1
+  %endrep
+  mov eax, [DS_X]
+  add [DS_BOX], eax
+  mov eax, [DS_Y]
+  add [DS_BOX + 4], eax
+  mov r15d, [g_tokens + TK_ACCENT * 4]
+  mov ebx, [DS_BOX + 4]
+  add ebx, [DS_BOX + 12]          ; bottom
+  RECT [DS_BOX], [DS_BOX + 4], [DS_BOX + 8], 1, r15d
+  RECT [DS_BOX], ebx, [DS_BOX + 8], 1, r15d
+  mov ebx, [DS_BOX]
+  add ebx, [DS_BOX + 8]           ; right
+  RECT [DS_BOX], [DS_BOX + 4], 1, [DS_BOX + 12], r15d
+  RECT ebx, [DS_BOX + 4], 1, [DS_BOX + 12], r15d
+  xor r13d, r13d
+.handle:
+  mov rdi, r14
+  mov esi, r13d
+  call handle_point
+  mov ebx, edx
+  mov ecx, [DS_W]
+  call scaled
+  add eax, [DS_X]
+  sub eax, 4
+  mov [DS_BOX], eax
+  mov eax, ebx
+  mov ecx, [DS_W]
+  call scaled
+  add eax, [DS_Y]
+  sub eax, 4
+  mov [DS_BOX + 4], eax
+  RECT [DS_BOX], [DS_BOX + 4], 8, 8, r15d
+  inc r13d
+  cmp r13d, 8
+  jb .handle
+.done:
+  EPILOG
+ENDPROC draw_slide
+
+LEAF first_thumb                  ; -> eax: keeps the current slide visible
+  mov eax, [view_h]
+  sub eax, RIBBON_H + STATUS_H + 10
+  jns .positive
+  xor eax, eax
+.positive:
+  xor edx, edx
+  mov ecx, THUMB_STEP
+  div ecx
+  mov ecx, eax                    ; visible thumbnails
+  mov eax, [current]
+  sub eax, ecx
+  inc eax
+  jns .done
+  xor eax, eax
+.done:
+  ret
+
+; status(): "Slide 2 / 5   message"
+PROC draw_status
+  lea rdi, [number]
+  lea rsi, [s_slide]
+  call str_append
+  mov rdi, rax
+  mov esi, [current]
+  inc esi
+  call fmt_dec
+  mov rdi, rax
+  lea rsi, [s_of]
+  call str_append
+  mov rdi, rax
+  mov esi, [deck_count]
+  call fmt_dec
+  mov rbx, rax
+  mov r12d, [view_h]
+  sub r12d, STATUS_H
+  RECT 0, r12d, [view_w], STATUS_H, [g_tokens + TK_STATUS * 4]
+  mov rdi, [cmds]
+  mov esi, 14
+  call cmd_font_size
+  lea rcx, [number]
+  mov r8, rbx
+  sub r8, rcx
+  mov rdi, [cmds]
+  mov esi, 12
+  mov edx, [view_h]
+  sub edx, 7
+  mov r9d, [g_tokens + TK_STATUS_INK * 4]
+  call cmd_text
+  mov rbx, [message]
+  test rbx, rbx
+  jz .done
+  mov rdi, rbx
+  call cstr_len
+  mov r8, rax
+  mov rcx, rbx
+  mov rdi, [cmds]
+  mov esi, 150
+  mov edx, [view_h]
+  sub edx, 7
+  mov r9d, [g_tokens + TK_STATUS_INK * 4]
+  call cmd_text
+.done:
+  EPILOG
+ENDPROC draw_status
+
+PROC update_title
+  lea rbx, [title_new]
+  cmp dword [dirty], 0
+  je .clean
+  mov byte [rbx], '*'
+  inc rbx
+.clean:
+  mov rsi, [filename]
+  cmp byte [rsi], 0
+  jne .base
+  lea rsi, [s_untitled]
+.base:
+  mov rax, rsi
+.scan:
+  mov cl, [rax]
+  test cl, cl
+  jz .copy
+  inc rax
+  cmp cl, '/'
+  je .mark
+  cmp cl, '\'
+  jne .scan
+.mark:
+  mov rsi, rax
+  jmp .scan
+.copy:
+  mov ecx, 120
+.name:
+  mov al, [rsi]
+  test al, al
+  jz .suffix
+  mov [rbx], al
+  inc rsi
+  inc rbx
+  dec ecx
+  jnz .name
+.suffix:
+  mov rdi, rbx
+  lea rsi, [app_suffix]
+  call str_append
+  mov byte [rax], 0
+  lea rdi, [title_new]
+  lea rsi, [title_now]
+  call str_eq
+  test eax, eax
+  jnz .done
+  lea rdi, [title_now]
+  lea rsi, [title_new]
+  mov ecx, 512
+  rep movsb
+  lea rdi, [title_now]
+  call win_set_title
+.done:
+  EPILOG
+ENDPROC update_title
+
+PROC surface_now
+  cmp dword [offscreen], 0
+  jne .image
+  call win_surface
+  EPILOG
+.image:
+  lea rax, [canvas]
+  EPILOG
+ENDPROC surface_now
+
+PROC redraw
+  call surface_now
+  mov ecx, [rax + SF_W]
+  mov [view_w], ecx
+  mov ecx, [rax + SF_H]
+  mov [view_h], ecx
+  call geometry
+  mov rdi, [cmds]
+  call cmd_reset
+  cmp dword [presenting], 0
+  jne .show
+  cmp dword [offscreen], 2
+  je .show
+
+  RECT 0, 0, [view_w], [view_h], [g_tokens + TK_BORDER * 4]
+  call cur_slide
+  mov rdi, rax
+  mov esi, [ox]
+  mov edx, [oy]
+  mov ecx, [ow]
+  mov r8d, 1
+  call draw_slide
+
+  ; thumbnails
+  mov r15d, [view_h]
+  sub r15d, RIBBON_H
+  RECT 0, RIBBON_H, PANEL_W, r15d, [g_tokens + TK_RIBBON * 4]
+  call first_thumb
+  mov r12d, eax                   ; slide
+  mov r13d, RIBBON_H + 10         ; y
+.thumb:
+  cmp r12d, [deck_count]
+  jae .thumbs_done
+  cmp r13d, [view_h]
+  jge .thumbs_done
+  cmp r12d, [current]
+  jne .plain
+  lea r15d, [r13 - 3]
+  RECT 13, r15d, THUMB_W + 6, THUMB_H + 6, [g_tokens + TK_ACCENT * 4]
+.plain:
+  lea rax, [deck]
+  mov rdi, [rax + r12 * 8]
+  mov esi, 16
+  mov edx, r13d
+  mov ecx, THUMB_W
+  xor r8d, r8d
+  call draw_slide
+  add r13d, THUMB_STEP
+  inc r12d
+  jmp .thumb
+.thumbs_done:
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, -1
+  mov ecx, -1
+  call ui_ribbon
+  call draw_status
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
+  call dlg_draw
+  jmp .paint
+
+.show:                            ; the slide alone on black
+  RECT 0, 0, [view_w], [view_h], 0xFF000000
+  call cur_slide
+  mov rdi, rax
+  mov esi, [ox]
+  mov edx, [oy]
+  mov ecx, [ow]
+  xor r8d, r8d
+  call draw_slide
+.paint:
+  call surface_now
+  mov rsi, rax
+  mov rdi, [cmds]
+  xor edx, edx
+  call gfx_execute
+  cmp dword [offscreen], 0
+  jne .done
+  call update_title
+  xor edi, edi
+  xor esi, esi
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call win_present
+.done:
+  EPILOG
+ENDPROC redraw
+
+; ---------------------------------------------------------------- headless
+; outline(): every slide's text as Markdown
+PROC print_outline
+  xor r12d, r12d
+.slide:
+  cmp r12d, [deck_count]
+  jae .done
+  test r12d, r12d
+  jz .heading
+  lea rdi, [number]
+  mov byte [rdi], 10
+  mov byte [rdi + 1], 0
+  call print_line
+.heading:
+  lea rdi, [number]
+  lea rsi, [m_slide]
+  call str_append
+  mov rdi, rax
+  lea esi, [r12 + 1]
+  call fmt_dec
+  mov word [rax], 10
+  lea rdi, [number]
+  call print_line
+  mov [current], r12d
+  xor r13d, r13d                  ; object
+.object:
+  call cur_slide
+  cmp r13d, [rax + S_COUNT]
+  jae .next_slide
+  mov edi, r13d
+  call object_at
+  mov rdi, rax
+  call text_of
+  mov r14, rax                    ; length
+  xor r15d, r15d                  ; line start
+.line:
+  cmp r15, r14
+  jae .next_object
+  mov rbx, r15                    ; line end
+  lea rcx, [scratch]
+.find:
+  cmp rbx, r14
+  jae .found
+  cmp byte [rcx + rbx], 10
+  je .found
+  inc rbx
+  jmp .find
+.found:
+  cmp rbx, r15
+  je .empty
+  lea rdi, [m_item]
+  call print_line
+  lea rdi, [scratch]
+  add rdi, r15
+  mov rsi, rbx
+  sub rsi, r15
+  call pal_print
+  lea rdi, [number]
+  mov word [rdi], 10
+  call print_line
+.empty:
+  lea r15, [rbx + 1]
+  jmp .line
+.next_object:
+  inc r13d
+  jmp .object
+.next_slide:
+  inc r12d
+  jmp .slide
+.done:
+  EPILOG
+ENDPROC print_outline
+
+; render(rdi=path, esi=slide number from 1) -> eax=0 on success
+PROC render
+  mov r12, rdi
+  dec esi
+  mov edi, esi
+  call show_slide
+  mov edi, SLIDE_W * SLIDE_H * 4
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov [canvas + SF_PIXELS], rax
+  mov dword [canvas + SF_W], SLIDE_W
+  mov dword [canvas + SF_H], SLIDE_H
+  mov dword [canvas + SF_STRIDE], SLIDE_W
+  mov dword [offscreen], 2
+  call redraw
+  mov edi, SLIDE_W * SLIDE_H * 4 + 54
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov r13, rax
+  lea rdi, [canvas]
+  mov rsi, rax
+  call gfx_bmp_encode
+  mov rdx, rax
+  mov rdi, r12
+  mov rsi, r13
+  call pal_write_file
+  xor eax, 1
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC render
+
+; parse_number(rdi) -> eax, 1 when empty or not a number
+LEAF parse_number
+  xor eax, eax
+.digit:
+  movzx ecx, byte [rdi]
+  sub ecx, '0'
+  cmp ecx, 9
+  ja .done
+  imul eax, eax, 10
+  add eax, ecx
+  inc rdi
+  cmp eax, 10000
+  jb .digit
+.done:
+  test eax, eax
+  jnz .ok
+  inc eax
+.ok:
+  ret
+
+; run_script(rdi=key file) -> exit code ; the deck is already loaded
+PROC run_script
+  call pal_read_file
+  test rax, rax
+  jz .fail
+  mov r12, rax
+  lea r13, [rax + rdx]
+  mov dword [view_w], 960
+  mov dword [view_h], 640
+.next:
+  cmp dword [quitting], 0
+  jne .closed
+  cmp r12, r13
+  jae .finish
+  mov rdi, r12
+  mov rsi, r13
+  call utf8_next
+  add r12, rdx
+  cmp eax, -1
+  je .fail
+  cmp eax, 0x10
+  jne .not_ime
+  mov edi, CMD_IME
+  call command
+  jmp .next
+.not_ime:
+  cmp eax, 0x11
+  jne .not_close
+  mov edi, ACT_CLOSE
+  call request
+  jmp .next
+.not_close:
+  cmp eax, 0x12
+  jne .not_saveas
+  mov edi, CMD_SAVEAS
+  call command
+  jmp .next
+.not_saveas:
+  cmp eax, 0x13
+  jne .not_ctrl_motion
+  cmp r12, r13
+  jae .finish
+  movzx edi, byte [r12]
+  inc r12
+  add edi, K_LEFT - 1
+  mov esi, MOD_CTRL
+  call key
+  jmp .next
+.not_ctrl_motion:
+  cmp eax, 0x14
+  je .page
+  cmp eax, 0x15
+  je .page
+  cmp eax, 0x16
+  jne .not_release
+  call release
+  jmp .next
+.not_release:
+  cmp eax, 0x1B
+  jne .not_ctrl
+  cmp r12, r13
+  jae .finish
+  movzx edi, byte [r12]
+  inc r12
+  and edi, ~32
+  mov esi, MOD_CTRL
+  call key
+  jmp .next
+.not_ctrl:
+  cmp eax, 0x1D
+  je .mouse
+  cmp eax, 0x1E
+  je .mouse
+  cmp eax, 0x1F
+  jne .not_escape
+  mov edi, K_ESCAPE
+  xor esi, esi
+  call key
+  jmp .next
+.not_escape:
+  cmp eax, 10
+  jne .not_enter
+  mov edi, K_ENTER
+  xor esi, esi
+  call key
+  jmp .next
+.not_enter:
+  cmp eax, 8
+  ja .char
+  test eax, eax
+  jz .next
+  lea edi, [rax + K_LEFT - 1]     ; 1..7 motions, 8 backspace
+  xor esi, esi
+  call key
+  jmp .next
+.char:
+  mov edi, eax
+  call type_char
+  jmp .next
+.page:
+  lea edi, [rax + K_PGUP - 0x14]
+  xor esi, esi
+  call key
+  jmp .next
+.mouse:
+  lea rcx, [r12 + 2]
+  cmp rcx, r13
+  ja .finish
+  movzx edi, byte [r12]
+  movzx esi, byte [r12 + 1]
+  shl edi, 3
+  shl esi, 3
+  add r12, 2
+  cmp eax, 0x1E
+  je .drag
+  call pointer_down
+  jmp .next
+.drag:
+  call drag_to
+  jmp .next
+.finish:
+  mov rax, [filename]
+  cmp byte [rax], 0
+  je .closed
+  call save
+  xor eax, 1
+  EPILOG
+.closed:
+  xor eax, eax
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC run_script
+
+; app_main(rdi, rsi, rdx, rcx = arguments) -> exit code
+PROC app_main, 48
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  mov [LOC + 32], rcx
+  mov edi, 1
+  call ui_set_profile
+  lea rdi, [ext_asld]
+  call dlg_set_extension
+  mov dword [selected], -1
+  lea rax, [s_empty]
+  mov [filename], rax
+  lea rdi, [graph_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call grapheme_set_table
+  lea rdi, [break_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call linebreak_set_table
+  lea rdi, [font_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call text_set_font
+  call cmd_new
+  mov [cmds], rax
+
+  mov rdi, r12
+  lea rsi, [c_outline]
+  call str_eq
+  test eax, eax
+  jnz .outline
+  mov rdi, r12
+  lea rsi, [c_render]
+  call str_eq
+  test eax, eax
+  jnz .render
+  mov rdi, r12
+  lea rsi, [c_script]
+  call str_eq
+  test eax, eax
+  jnz .script
+
+  mov rdi, r12                    ; edit
+  call load
+  test eax, eax
+  jnz .opened
+  call deck_init                  ; show why, without a name to overwrite
+  lea rax, [s_cannot]
+  mov [message], rax
+.opened:
+  mov edi, 960
+  mov esi, 640
+  lea rdx, [app_suffix + 3]
+  call win_open
+  test eax, eax
+  jnz .no_window
+  xor ebx, ebx                    ; button held
+.loop:
+  cmp dword [quitting], 0
+  jne .quit
+  lea rdi, [LOC]
+  call win_wait_event
+  mov eax, [LOC]
+  cmp eax, EV_CLOSE
+  je .close
+  cmp eax, EV_EXPOSE
+  je .draw
+  cmp eax, EV_RESIZE
+  je .draw
+  cmp eax, EV_CHAR
+  jne .not_char
+  mov edi, [LOC + 12]
+  call type_char
+  jmp .draw
+.not_char:
+  cmp eax, EV_KEY
+  jne .not_key
+  mov edi, [LOC + 12]
+  mov esi, [LOC + 4]
+  call key
+  jmp .draw
+.not_key:
+  cmp eax, EV_MOUSEDOWN
+  jne .not_down
+  cmp dword [LOC + 12], 1
+  jne .loop
+  mov ebx, 1
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call pointer_down
+  jmp .draw
+.not_down:
+  cmp eax, EV_MOUSEUP
+  jne .not_up
+  xor ebx, ebx
+  call release
+  jmp .loop
+.not_up:
+  cmp eax, EV_MOUSEMOVE
+  jne .not_move
+  test ebx, ebx
+  jz .loop
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call drag_to
+  jmp .draw
+.not_move:
+  cmp eax, EV_WHEEL
+  jne .loop
+  call dlg_active
+  test eax, eax
+  jz .wheel_slides
+  mov edi, [LOC + 8]
+  call dlg_wheel
+  jmp .draw
+.wheel_slides:
+  mov edi, [current]
+  sub edi, [LOC + 8]
+  call show_slide
+.draw:
+  call redraw
+  jmp .loop
+.close:
+  call dlg_active
+  test eax, eax
+  jnz .loop
+  cmp dword [presenting], 0
+  je .ask
+  xor edi, edi
+  call present
+.ask:
+  mov edi, ACT_CLOSE
+  call request
+  cmp dword [quitting], 0
+  jne .quit
+  jmp .draw
+.quit:
+  call win_close
+  xor eax, eax
+  EPILOG
+.no_window:
+  mov eax, 3
+  EPILOG
+
+.outline:
+  cmp byte [r13], 0
+  je .usage
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  call print_outline
+  xor eax, eax
+  EPILOG
+.render:
+  cmp byte [r14], 0
+  je .usage
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  mov rdi, [LOC + 32]
+  call parse_number
+  mov esi, eax
+  mov rdi, r14
+  call render
+  test eax, eax
+  jz .ok
+  lea rdi, [e_write]
+  call fail_with
+.ok:
+  EPILOG
+.script:
+  mov dword [offscreen], 1
+  mov rdi, r14
+  call load
+  test eax, eax
+  jz .cannot
+  mov rdi, r13
+  call run_script
+  EPILOG
+.cannot:
+  lea rdi, [e_open]
+  call fail_with
+  EPILOG
+.usage:
+  lea rdi, [e_usage]
+  call fail_with
+  EPILOG
+ENDPROC app_main
+
+; load_existing(rdi=path) -> eax=1 ; a missing file is an error here
+PROC load_existing
+  mov rbx, rdi
+  call pal_read_file
+  test rax, rax
+  jz .no
+  mov rdi, rax
+  call heap_free
+  mov rdi, rbx
+  call load
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC load_existing

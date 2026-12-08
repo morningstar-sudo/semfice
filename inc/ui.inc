@@ -33,6 +33,17 @@
 %define CMD_ZOOMIN   27
 %define CMD_ZOOMOUT  28
 %define CMD_COLOR    32            ; 32..39: text colour 0..7
+; slides
+%define CMD_SLIDE_NEW  40
+%define CMD_SLIDE_DEL  41
+%define CMD_SLIDE_UP   42
+%define CMD_SLIDE_DOWN 43
+%define CMD_ADD_TEXT   44
+%define CMD_ADD_RECT   45
+%define CMD_ADD_ELLIPSE 46
+%define CMD_FRONT      47
+%define CMD_BACKWARD   48
+%define CMD_PRESENT    49
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

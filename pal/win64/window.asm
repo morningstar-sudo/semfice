@@ -25,6 +25,9 @@ alignb 8
 global g_surface
 g_surface: resb SF_SIZE
 hwnd:      resq 1
+old_style: resq 1
+old_rect:  resd 4
+is_full:   resd 1
 high_sur:  resd 1
 hinst:     resq 1
 fb_bytes:  resq 1
@@ -552,6 +555,61 @@ PROC win_set_topmost
   WCALL SetWindowPos
   EPILOG
 ENDPROC win_set_topmost
+
+; win_fullscreen(edi=1 on, 0 off): the primary monitor, not always-on-top
+PROC win_fullscreen
+  mov ebx, edi
+  cmp ebx, [is_full]
+  je .done
+  mov [is_full], ebx
+  test ebx, ebx
+  jz .restore
+  mov rcx, [hwnd]
+  lea rdx, [old_rect]
+  WCALL GetWindowRect
+  mov rcx, [hwnd]
+  mov edx, -16                    ; GWL_STYLE
+  WCALL GetWindowLongPtrW
+  mov [old_style], rax
+  mov rcx, [hwnd]
+  mov edx, -16
+  mov r8d, 0x90000000             ; WS_POPUP | WS_VISIBLE
+  WCALL SetWindowLongPtrW
+  xor ecx, ecx
+  WCALL GetSystemMetrics
+  mov r12d, eax
+  mov ecx, 1
+  WCALL GetSystemMetrics
+  mov r13d, eax
+  mov rcx, [hwnd]
+  xor edx, edx                    ; HWND_TOP
+  xor r8d, r8d
+  xor r9d, r9d
+  mov [rsp + 32], r12
+  mov [rsp + 40], r13
+  mov qword [rsp + 48], 0x60      ; FRAMECHANGED | SHOWWINDOW
+  WCALL SetWindowPos
+  EPILOG
+.restore:
+  mov rcx, [hwnd]
+  mov edx, -16
+  mov r8, [old_style]
+  WCALL SetWindowLongPtrW
+  mov rcx, [hwnd]
+  xor edx, edx
+  mov r8d, [old_rect]
+  mov r9d, [old_rect + 4]
+  mov eax, [old_rect + 8]
+  sub eax, [old_rect]
+  mov [rsp + 32], rax
+  mov eax, [old_rect + 12]
+  sub eax, [old_rect + 4]
+  mov [rsp + 40], rax
+  mov qword [rsp + 48], 0x60
+  WCALL SetWindowPos
+.done:
+  EPILOG
+ENDPROC win_fullscreen
 
 ; win_disable_shm(): only meaningful on X11
 LEAF win_disable_shm
