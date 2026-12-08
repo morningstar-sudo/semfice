@@ -51,7 +51,9 @@ Chọn được Noto Sans hoặc Noto Serif (nút Serif), nhúng subset vào PDF
 
 Chọn được khổ A4 / Letter và lề hẹp / thường / rộng, lưu trong `.adoc`.
 
-Chức năng còn thiếu: đọc font hệ thống, JSON cho CLI.
+Đọc font TrueType của hệ thống: chọn font cho cả tài liệu (View → Font), `word fonts` liệt kê.
+
+Chức năng còn thiếu: font riêng cho từng đoạn chữ, font OpenType/CFF và `.ttc`, JSON cho CLI.
 
 Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + style, mỗi phím chỉ dàn lại đoạn vừa đổi (300 lần dàn trang tài liệu 3.000 đoạn: từ ~6 s xuống ~0,2 s, bản debug). Mở lần đầu vẫn dàn toàn bộ.
 

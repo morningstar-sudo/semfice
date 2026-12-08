@@ -62,6 +62,7 @@
 %define CMD_CELLFILL   64          ; 64..71: background 0..7
 %define CMD_PAPER      72
 %define CMD_MARGINS    73
+%define CMD_FONT       74          ; the list of installed families
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

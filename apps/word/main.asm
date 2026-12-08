@@ -9,7 +9,9 @@
 ;   word read FILE [--markdown]  print the text, or as Markdown
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
 ;   word export FILE [-o] OUT.pdf  write a PDF
-;   word render FILE OUT.bmp [--pages]  picture of the window
+;   word render FILE OUT.bmp [--pages | --fonts]  picture of the window
+;   word fonts                     installed families: name, may be embedded,
+;                                  regular, bold, italic, bold italic files
 ;   word render FILE OUT.bmp     draw the 800x600 window into an image
 ;   word --script KEYS FILE      apply a key script without a window, save
 ;   word --keytest FILE          window test: inject keys, save
@@ -58,6 +60,11 @@ extern hist_redo
 extern pal_read_file
 extern pal_write_file
 extern asset_map
+extern fonts_scan
+extern fonts_name
+extern fonts_find
+extern fonts_path
+extern fonts_embeddable
 extern export_text
 extern addin_command
 extern text_set_font
@@ -191,6 +198,15 @@ md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 c_plugin:   db "plugin", 0
 c_pages:    db "--pages", 0
+c_fontcmd:  db "fonts", 0
+t_yes:      db 9, "yes", 0
+t_no:       db 9, "no", 0
+t_tab:      db 9, 0
+t_eol:      db 10, 0
+c_fonts:    db "--fonts", 0
+s_default:  db "Noto Sans (built in)", 0
+s_nofont:   db "This document's font is not on this computer: showing Noto Sans", 0
+s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
 paper_px:   dd 974, 1001           ; width: A4, Letter
 tall_px:    dd 1378, 1296
 edge_px:    dd 118, 59, 177        ; 72, 36 and 108 points
@@ -302,6 +318,13 @@ left_x:     resd 1                 ; where the text starts on screen
 page_h:     resd 1
 page_m:     resd 1
 page_setup: resd 1
+font_menu:  resd 1                 ; the list of families is showing
+menu_top:   resd 1                 ; its first row
+menu_rows:  resd 1
+alignb 8
+sys_data:   resq 4                 ; files of the document's own family
+noto_files: resq 8                 ; the built-in four, to go back to
+doc_font:   resb 64                ; its name, "" for Noto Sans
 zoom_index: resd 1                ; step relative to 100%
 marker:     resb 32
 bar_drag:   resd 1                ; dragging the scrollbar
@@ -1605,6 +1628,270 @@ PROC bar_key
   EPILOG
 ENDPROC bar_key
 
+PROC print_cstr                   ; rdi
+  mov rbx, rdi
+  call cstr_len
+  mov rdi, rbx
+  mov rsi, rax
+  call pal_print
+  EPILOG
+ENDPROC print_cstr
+
+; list_fonts() -> eax=0: one line per family, tab separated
+PROC list_fonts
+  call fonts_scan
+  mov r12d, eax
+  xor r13d, r13d                  ; family
+.family:
+  cmp r13d, r12d
+  jae .done
+  mov edi, r13d
+  call fonts_name
+  mov rdi, rax
+  call print_cstr
+  mov edi, r13d
+  call fonts_embeddable
+  lea rdi, [t_yes]
+  test eax, eax
+  jnz .rights
+  lea rdi, [t_no]
+.rights:
+  call print_cstr
+  xor r14d, r14d                  ; style
+.style:
+  lea rdi, [t_tab]
+  call print_cstr
+  mov edi, r13d
+  mov esi, r14d
+  call fonts_path
+  mov rdi, rax
+  call print_cstr
+  inc r14d
+  cmp r14d, 4
+  jb .style
+  lea rdi, [t_eol]
+  call print_cstr
+  inc r13d
+  jmp .family
+.done:
+  xor eax, eax
+  EPILOG
+ENDPROC list_fonts
+
+; ------------------------------------------------------- the document's font
+%define MENU_X     200
+%define MENU_W     320
+%define MENU_ROW   22
+
+; apply_font(): put the faces of `doc_font` in the four text slots (and the
+; PDF's), or the built-in ones
+PROC apply_font, 32
+  xor ebx, ebx
+.release:                         ; back to the built-in files first
+  lea rax, [noto_files]
+  mov ecx, ebx
+  shl ecx, 4
+  mov rsi, [rax + rcx]
+  mov rdx, [rax + rcx + 8]
+  lea rax, [face_files]
+  mov [rax + rcx], rsi
+  mov [rax + rcx + 8], rdx
+  mov edi, ebx
+  call text_set_face
+  lea rax, [sys_data]
+  mov rdi, [rax + rbx * 8]
+  mov qword [rax + rbx * 8], 0
+  call heap_free
+  inc ebx
+  cmp ebx, 4
+  jb .release
+  call lines_forget
+  cmp byte [doc_font], 0
+  je .done
+  lea rdi, [doc_font]
+  call fonts_find
+  cmp eax, -1
+  je .missing
+  mov r12d, eax                   ; family
+  mov edi, eax
+  call fonts_embeddable
+  mov r13d, eax
+  xor ebx, ebx
+.face:
+  mov edi, r12d
+  mov esi, ebx
+  call fonts_path
+  cmp byte [rax], 0
+  je .next
+  mov rdi, rax
+  call pal_read_file
+  test rax, rax
+  jz .next
+  mov r14, rax
+  mov r15, rdx
+  lea rcx, [sys_data]
+  mov [rcx + rbx * 8], rax
+  mov edi, ebx
+  mov rsi, rax
+  call text_set_face
+  test r13d, r13d
+  jz .next                        ; shown, but not put in a PDF
+  mov ecx, ebx
+  shl ecx, 4
+  lea rax, [face_files]
+  mov [rax + rcx], r14
+  mov [rax + rcx + 8], r15
+.next:
+  inc ebx
+  cmp ebx, 4
+  jb .face
+  test r13d, r13d
+  jnz .done
+  lea rax, [s_noembed]
+  mov [message], rax
+  EPILOG
+.missing:
+  lea rax, [s_nofont]
+  mov [message], rax
+.done:
+  EPILOG
+ENDPROC apply_font
+
+PROC open_font_menu
+  mov dword [nkeys], 0
+  call fonts_scan
+  inc eax                         ; the built-in one comes first
+  mov [menu_rows], eax
+  mov dword [menu_top], 0
+  mov dword [font_menu], 1
+  EPILOG
+ENDPROC open_font_menu
+
+LEAF menu_visible                 ; -> eax: rows that fit
+  mov eax, [view_h]
+  sub eax, RIBBON_H + STATUS_H + 8
+  xor edx, edx
+  mov ecx, MENU_ROW
+  div ecx
+  ret
+
+; menu_scroll(edi=rows, negative up)
+PROC menu_scroll
+  mov ebx, edi
+  call menu_visible
+  mov ecx, [menu_rows]
+  sub ecx, eax                    ; last first row
+  mov edx, [menu_top]
+  add edx, ebx
+  cmp edx, ecx
+  cmovg edx, ecx
+  xor eax, eax
+  test edx, edx
+  cmovs edx, eax
+  mov [menu_top], edx
+  EPILOG
+ENDPROC menu_scroll
+
+; menu_click(edi=x, esi=y): choose a family, or close
+PROC menu_click
+  mov r12d, edi
+  mov r13d, esi
+  mov dword [font_menu], 0
+  sub r12d, MENU_X
+  cmp r12d, MENU_W
+  jae .done
+  mov eax, r13d
+  sub eax, RIBBON_H + 4
+  js .done
+  xor edx, edx
+  mov ecx, MENU_ROW
+  div ecx
+  add eax, [menu_top]
+  cmp eax, [menu_rows]
+  jae .done
+  mov ebx, eax
+  mov byte [doc_font], 0
+  test ebx, ebx
+  jz .chosen
+  lea edi, [rbx - 1]
+  call fonts_name
+  lea rdi, [doc_font]
+  mov rsi, rax
+  mov ecx, 63
+.copy:
+  mov al, [rsi]
+  mov [rdi], al
+  test al, al
+  jz .chosen
+  inc rsi
+  inc rdi
+  dec ecx
+  jnz .copy
+  mov byte [rdi], 0
+.chosen:
+  mov qword [message], 0
+  mov dword [dirty], 1
+  call apply_font
+.done:
+  EPILOG
+ENDPROC menu_click
+
+PROC draw_font_menu, 32
+  cmp dword [font_menu], 0
+  je .done
+  call menu_visible
+  mov r14d, eax                   ; rows shown
+  mov ecx, [menu_rows]
+  cmp r14d, ecx
+  cmova r14d, ecx
+  mov rdi, [cmds]
+  mov esi, MENU_X - 1
+  mov edx, RIBBON_H - 1
+  mov ecx, MENU_W + 2
+  imul r8d, r14d, MENU_ROW
+  add r8d, 10
+  mov r9d, [g_tokens + TK_BORDER * 4]
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, MENU_X
+  mov edx, RIBBON_H
+  mov ecx, MENU_W
+  imul r8d, r14d, MENU_ROW
+  add r8d, 8
+  mov r9d, PAPER
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, 14
+  call cmd_font_size
+  xor r12d, r12d                  ; row on screen
+.row:
+  cmp r12d, r14d
+  jae .done
+  mov r13d, [menu_top]
+  add r13d, r12d
+  lea r15, [s_default]
+  test r13d, r13d
+  jz .label
+  lea edi, [r13 - 1]
+  call fonts_name
+  mov r15, rax
+.label:
+  mov rdi, r15
+  call cstr_len
+  mov r8, rax
+  mov rcx, r15
+  mov rdi, [cmds]
+  mov esi, MENU_X + 10
+  imul edx, r12d, MENU_ROW
+  add edx, RIBBON_H + 20
+  mov r9d, [g_tokens + TK_INK * 4]
+  call cmd_text
+  inc r12d
+  jmp .row
+.done:
+  EPILOG
+ENDPROC draw_font_menu
+
 ; export_to(rdi=path) -> rax=0 on success, else the message to show
 PROC export_to
   mov r12, rdi
@@ -1747,6 +2034,13 @@ PROC cli
   lea rsi, [c_pages]
   call str_eq
   mov [page_view], eax
+  mov rdi, r15
+  lea rsi, [c_fonts]
+  call str_eq
+  test eax, eax
+  jz .picture
+  call open_font_menu
+.picture:
   mov rdi, r14
   call render_to
   test eax, eax
@@ -1968,7 +2262,7 @@ LEAF reset_view
   ret
 
 ; load(rdi=path or ""): replace the document; on failure the current one stays
-PROC load, 80
+PROC load, 128
   mov r12, rdi
   mov rax, [doc]
   mov [LOC], rax
@@ -1987,6 +2281,11 @@ PROC load, 80
   mov eax, [page_setup]
   mov [LOC + 48], eax
   mov dword [page_setup], 0
+  lea rsi, [doc_font]
+  lea rdi, [LOC + 56]
+  mov ecx, 64
+  rep movsb
+  mov byte [doc_font], 0
   mov qword [doc_buffer], 0
   mov dword [native], 0
   mov dword [crlf], 0
@@ -2006,6 +2305,7 @@ PROC load, 80
   call heap_free
 .loaded:
   call reset_view
+  call apply_font
   mov eax, 1
   EPILOG
 .failed:
@@ -2027,6 +2327,10 @@ PROC load, 80
   mov [filename], rax
   mov eax, [LOC + 48]
   mov [page_setup], eax
+  lea rsi, [LOC + 56]
+  lea rdi, [doc_font]
+  mov ecx, 64
+  rep movsb
   lea rax, [s_cannot]
   mov [message], rax
   xor eax, eax
@@ -2325,6 +2629,11 @@ PROC extra_command
   call cycle_spacing
   EPILOG
 .not_spacing:
+  cmp ebx, CMD_FONT
+  jne .not_font
+  call open_font_menu
+  jmp .done
+.not_font:
   cmp ebx, CMD_PAPER
   je .paper
   cmp ebx, CMD_MARGINS
@@ -3107,6 +3416,15 @@ PROC click
   call dialog_done
   EPILOG
 .no_dialog:
+  cmp dword [font_menu], 0
+  je .no_menu
+  test r14d, r14d
+  jnz .ignore
+  mov edi, r12d
+  mov esi, r13d
+  call menu_click
+  EPILOG
+.no_menu:
   mov eax, [view_w]
   sub eax, SCROLL_W + 6
   cmp r12d, eax
@@ -3229,7 +3547,7 @@ LEAF has_formatting
 PROC build_native
   mov rdi, [text_len]
   imul rdi, rdi, 9                ; worst case: one run per byte
-  add rdi, 32
+  add rdi, 112
   call heap_alloc
   test rax, rax
   jz .done
@@ -3272,6 +3590,23 @@ PROC build_native
   mov [r14 + 4], eax
   add r14, 8
 .no_setup:
+  cmp byte [doc_font], 0
+  je .no_font
+  mov dword [r14], "FONT"
+  xor ecx, ecx
+.font_byte:
+  lea rax, [doc_font]
+  mov al, [rax + rcx]
+  test al, al
+  jz .font_end
+  mov [r14 + rcx + 8], al
+  inc ecx
+  cmp ecx, 63
+  jb .font_byte
+.font_end:
+  mov [r14 + 4], ecx
+  lea r14, [r14 + rcx + 8]
+.no_font:
   mov rax, rbx
   mov rdx, r14
   sub rdx, rbx
@@ -3381,6 +3716,26 @@ PROC key
   call dialog_done
   jmp .done
 .no_dialog:
+  cmp dword [font_menu], 0
+  je .no_menu
+  mov edi, -10
+  cmp r12d, K_PGUP
+  je .menu_moves
+  mov edi, 10
+  cmp r12d, K_PGDN
+  je .menu_moves
+  mov edi, -1
+  cmp r12d, K_UP
+  je .menu_moves
+  mov edi, 1
+  cmp r12d, K_DOWN
+  je .menu_moves
+  mov dword [font_menu], 0        ; any other key closes it
+  jmp .done
+.menu_moves:
+  call menu_scroll
+  jmp .done
+.no_menu:
   cmp dword [bar], BAR_CLOSED
   je .no_bar
   call bar_key
@@ -4385,6 +4740,7 @@ PROC redraw
   mov ecx, STATUS_INK
   call draw_string
 .paint:
+  call draw_font_menu
   mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]
@@ -4487,18 +4843,45 @@ PROC open_document
   lea r15, [r12 + r14 + 16]       ; run table: count, then {length, style}
   mov ecx, [r15]
   lea rax, [rcx * 8 + 20]
-  add rax, r14
+  add rax, r14                    ; where the runs end
+  cmp rax, r13
+  ja .fail
+.block:                           ; optional tagged blocks follow
   cmp rax, r13
   je .size_ok
-  add rax, 8                      ; "PAGE", setup
-  cmp rax, r13
-  jne .fail
-  cmp dword [r12 + r13 - 8], "PAGE"
-  jne .fail
-  mov eax, [r12 + r13 - 4]
-  cmp eax, PAGE_SETUPS
+  lea rdx, [rax + 8]
+  cmp rdx, r13
+  ja .fail
+  cmp dword [r12 + rax], "PAGE"
+  jne .not_page
+  mov edx, [r12 + rax + 4]
+  cmp edx, PAGE_SETUPS
   jae .fail
-  mov [page_setup], eax
+  mov [page_setup], edx
+  add rax, 8
+  jmp .block
+.not_page:
+  cmp dword [r12 + rax], "FONT"
+  jne .fail
+  mov edx, [r12 + rax + 4]        ; bytes of the name
+  test edx, edx
+  jz .fail
+  cmp edx, 63
+  ja .fail
+  lea rbx, [rax + rdx + 8]
+  cmp rbx, r13
+  ja .fail
+  push rcx
+  push rax
+  lea rdi, [doc_font]
+  lea rsi, [r12 + rax + 8]
+  mov ecx, edx
+  rep movsb
+  mov byte [rdi], 0
+  pop rax
+  pop rcx
+  mov rax, rbx
+  jmp .block
 .size_ok:
   xor eax, eax
   xor edx, edx                    ; bytes covered
@@ -4550,6 +4933,7 @@ PROC open_document
   mov [history], rax
   test rax, rax
   jz .fail
+  call apply_font                 ; the family the document asks for
   mov eax, 1
   EPILOG
 .fail:
@@ -4760,6 +5144,10 @@ PROC app_main, 48
   FACE 5, face_serifb
   FACE 6, face_serifi
   FACE 7, face_serifz
+  lea rsi, [face_files]
+  lea rdi, [noto_files]
+  mov ecx, 8
+  rep movsq
 
   ; subcommands run without any window
   %macro COMMAND 1
@@ -4783,6 +5171,14 @@ PROC app_main, 48
   call addin_command
   EPILOG
 .not_plugin:
+  mov rdi, r12
+  lea rsi, [c_fontcmd]
+  call str_eq
+  test eax, eax
+  jz .not_fonts
+  call list_fonts
+  EPILOG
+.not_fonts:
 
   mov rdi, r12
   lea rsi, [arg_script]

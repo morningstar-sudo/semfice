@@ -172,3 +172,28 @@ def mash(tmp_path, program, extension, seed, rounds, **view):
 ], ids=["word", "excel", "slides"])
 def test_random_hands(tmp_path, program, extension, view):
     mash(tmp_path, program, extension, 20, max(ROUNDS // 2, 1), **view)
+
+
+def test_damaged_font_files(tmp_path):
+    """The name and rights tables of installed fonts are read at start."""
+    from conftest import ROOT
+    with open(os.path.join(ROOT, "assets", "fonts", "NotoSans-Regular.ttf"), "rb") as fh:
+        font = fh.read()
+    tables = {font[12 + 16 * i:16 + 16 * i]: struct.unpack_from(">II", font, 20 + 16 * i)
+              for i in range(struct.unpack_from(">H", font, 4)[0])}
+    folder = tmp_path / "fonts"
+    folder.mkdir()
+    rng = random.Random(SEED + 30)
+    env = dict(os.environ, SEMFICE_FONT_DIR=str(folder))
+    for number in range(ROUNDS):
+        data = bytearray(font)
+        for _ in range(rng.randrange(1, 12)):
+            offset, length = tables[rng.choice([b"name", b"name", b"OS/2", b"cmap", b"head"])]
+            at = offset + rng.randrange(min(length, 400) - 1)
+            data[at:at + 2] = struct.pack(">H", rng.choice([0, 1, 2, 12, 255, 4096, 0x7FFF, 0xFFFF,
+                                                             rng.randrange(65536)]))
+        if rng.random() < 0.15:
+            del data[rng.randrange(len(data)):]
+        (folder / "f.ttf").write_bytes(data)
+        done = subprocess.run([WORD, "fonts"], capture_output=True, env=env, timeout=30, cwd=tmp_path)
+        assert done.returncode == 0 and not list(tmp_path.glob("crash-*.log")), (number, done.returncode)

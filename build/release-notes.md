@@ -13,6 +13,11 @@ snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**New in `word`:** use an installed TrueType font for the document (View,
+Font); `word fonts` lists them. A font that forbids embedding is shown on
+screen but the PDF uses Noto Sans. `.otf` (CFF) and `.ttc` files are not read.
+Documents with their own font need this version.
+
 **New in `excel`:** double click a sheet tab to rename it; formulas that
 refer to it are rewritten (`='Doanh thu'!A1`).
 
@@ -92,7 +97,7 @@ saved as plain text.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** system fonts. Files with indents or serif text need this version.
+**Files** with indents or serif text need this version.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).

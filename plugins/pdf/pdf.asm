@@ -24,6 +24,7 @@ extern font_open
 extern font_glyph_index
 extern font_advance
 extern fmt_dec
+extern font_name
 extern subset_font
 
 %define LINE_MAX   1024
@@ -192,6 +193,7 @@ mark_len:   resd 1
 mark_gid:   resw 16
 page_w:     resd 1
 page_h:     resd 1
+ps_name:    resb 112
 setup:      resd 1                ; paper + 2 * margins, for export_text
 margin:     resd 1                ; in points
 margin_m:   resd 1                ; in thousandths
@@ -348,12 +350,61 @@ LEAF pt_of
   ret
 
 ; name_of(eax=face) -> rsi=PDF name
-LEAF name_of
+PROC name_of                      ; "SEMFIC+" and the font's own PostScript name
+  mov ebx, eax                    ; face
+  lea rcx, [fonts]
+  mov rdi, [rcx + rbx * 8]
+  mov esi, 6
+  lea rdx, [ps_name + 7]
+  mov ecx, 90
+  call font_name
+  test rax, rax
+  jz .builtin
+  mov dword [ps_name], "SEMF"
+  mov word [ps_name + 4], "IC"
+  mov byte [ps_name + 6], '+'
+  ; keep to characters a PDF name takes; drop a "-Regular" ending
+  lea rsi, [ps_name + 7]
+  mov rdi, rsi
+.filter:
+  mov al, [rsi]
+  inc rsi
+  test al, al
+  jz .filtered
+  cmp al, '-'
+  je .keep
+  cmp al, '0'
+  jb .filter
+  cmp al, '9'
+  jbe .keep
+  mov ah, al
+  or ah, 32
+  sub ah, 'a'
+  cmp ah, 25
+  ja .filter
+.keep:
+  mov [rdi], al
+  inc rdi
+  jmp .filter
+.filtered:
+  mov byte [rdi], 0
+  lea rax, [ps_name + 15]
+  cmp rdi, rax
+  jb .done
+  mov rax, "-Regular"
+  cmp [rdi - 8], rax
+  jne .done
+  mov byte [rdi - 8], 0
+.done:
+  lea rsi, [ps_name]
+  EPILOG
+.builtin:
   lea rsi, [face_names]
-  movsxd rsi, dword [rsi + rax * 4]
+  movsxd rsi, dword [rsi + rbx * 4]
   lea rax, [t_name0]
   add rsi, rax
-  ret
+  EPILOG
+ENDPROC name_of
 
 ; run_end(edi=first glyph, esi=count) -> eax=end of the run with one face,
 ; size and underline
