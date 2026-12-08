@@ -39,7 +39,13 @@
 %define SH_WIDTHS   64            ; {u32 column, u32 width}[MAX_WIDTHS] or 0
 %define SH_NWIDTHS  72
 %define SH_STYLES   80            ; sheet whose numbers are cell styles, or 0
-%define SH_SIZE     88
+%define SH_HEIGHTS  88            ; like SH_WIDTHS and SH_NWIDTHS, for rows:
+%define SH_NHEIGHTS 96            ; the same 24 bytes further on
+%define SH_SIZE     104
+%define ROWS_AT     (SH_HEIGHTS - SH_WIDTHS)
+%define DEFAULT_HEIGHT 22
+%define MIN_HEIGHT     16
+%define MAX_HEIGHT     400
 %define MAX_WIDTHS  1024
 %define DEFAULT_WIDTH 96
 %define MIN_WIDTH     24

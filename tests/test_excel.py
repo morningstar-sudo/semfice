@@ -718,3 +718,62 @@ def test_formats_show_in_the_pdf(ui, tmp_path):  # noqa: F811
     fonts = {f.get_object()["/BaseFont"].split("+")[1] for f in page["/Resources"]["/Font"].values()}
     assert "NotoSans-Bold" in fonts
     assert b"0.866 0.921 0.968 rg" in page.get_contents().get_data()
+
+
+def heights(path):
+    data = path.read_bytes()
+    found, at = {}, 16
+    for _ in range(struct.unpack_from("<Q", data, 8)[0]):
+        row, _, kind, length = struct.unpack_from("<IIII", data, at)
+        if kind == 5:
+            found[row] = struct.unpack_from("<I", data, at + 16)[0]
+        at += 16 + length
+    assert at == len(data)
+    return found
+
+
+def drag_row(from_y, to_y):
+    """Press on the row numbers at from_y, move to to_y, let go."""
+    return "\x1d" + chr(3) + chr(from_y // 8) + "\x1e" + chr(3) + chr(to_y // 8) + "\x16"
+
+
+def test_dragging_a_border_resizes_a_row(tmp_path):
+    path = script(tmp_path, "1" + ENTER + "2" + ENTER + drag_row(152, 232))      # row 1: 22 -> 102
+    assert heights(path) == {0: 102}
+    assert script(tmp_path, "").read_bytes() == path.read_bytes()
+    script(tmp_path, drag_row(232, 8))                                           # at least 16
+    assert heights(path) == {0: 16}
+    assert table(path) == [["1"], ["2"]]
+
+
+def test_clicks_follow_the_row_heights(tmp_path):
+    click_at = lambda y: "\x1d" + chr(100 // 8) + chr(y // 8) + "\x16"
+    keys = drag_row(152, 232) + click_at(208) + "top" + ENTER + click_at(264) + "third" + ENTER
+    assert table(script(tmp_path, keys)) == [["top"], [], ["third"]]
+
+
+def test_row_heights_move_with_inserted_and_deleted_rows(ui, tmp_path):  # noqa: F811
+    path = script(tmp_path, "a" + ENTER + "b" + ENTER + drag_row(176, 216))      # row 2
+    assert list(heights(path)) == [1]
+    tall = heights(path)[1]
+    path = script(tmp_path, button(ui, INSERT_ROW))
+    assert heights(path) == {2: tall}
+    path = script(tmp_path, button(ui, DELETE_ROW))
+    assert heights(path) == {1: tall}
+    path = script(tmp_path, DOWN + button(ui, DELETE_ROW) + ctrl("z"))
+    assert heights(path) == {1: tall} and table(path) == [["a"], ["b"]]
+    path = script(tmp_path, DOWN + button(ui, DELETE_ROW) + ctrl("z") + ctrl("y"))
+    assert heights(path) == {} and table(path) == [["a"]]
+
+
+def test_tall_rows_take_more_pages(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    source = tmp_path / "r.csv"
+    source.write_text("".join(f"r{i}\n" for i in range(20)))
+    excel("convert", source, tmp_path / "s.asht")
+    assert len(export(tmp_path, tmp_path / "s.asht").pages) == 1
+    path = script(tmp_path, drag_row(152, 552))                                  # row 1: 400 high
+    assert heights(path) == {0: 400}
+    pages = [p.extract_text().split() for p in export(tmp_path, path).pages]
+    assert len(pages) == 2 and pages[0][0] == "r0" and pages[1][-1] == "r19"
+    assert sum(len(p) for p in pages) == 20

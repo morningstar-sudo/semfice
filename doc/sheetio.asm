@@ -2,7 +2,8 @@
 ; .asht: "SFSHT1\0\0", u64 cells, then per cell
 ;        u32 row, u32 column, u32 kind, u32 length, payload
 ;        kind 1: a double; kind 2: the text as typed;
-;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell
+;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell;
+;        kind 5: u32 height of a row (column 0)
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern heap_alloc
@@ -18,6 +19,7 @@ extern sheet_recalc
 extern cell_get
 extern cell_put
 extern sheet_set_width
+extern sheet_set_height
 extern sheet_style
 extern sheet_set_style
 
@@ -275,6 +277,8 @@ PROC sheet_serialize, 64
   mov esi, 8
   call put
   mov eax, [rbx + SH_NWIDTHS]
+  mov ecx, [rbx + SH_NHEIGHTS]
+  add rax, rcx
   add rax, [key_count]
   add rax, [LOC + 40]
   mov [LOC + 32], rax
@@ -353,6 +357,24 @@ PROC sheet_serialize, 64
   call put
   jmp .width
 .widths_done:
+  xor r12d, r12d
+.height:
+  cmp r12d, [rbx + SH_NHEIGHTS]
+  jae .heights_done
+  mov rax, [rbx + SH_HEIGHTS]
+  mov rax, [rax + r12 * 8]        ; row, height
+  inc r12d
+  mov [LOC], eax
+  mov dword [LOC + 4], 0
+  mov dword [LOC + 8], 5
+  mov dword [LOC + 12], 4
+  shr rax, 32
+  mov [LOC + 16], eax
+  lea rdi, [LOC]
+  mov esi, 20
+  call put
+  jmp .height
+.heights_done:
   cmp qword [LOC + 40], 0
   je .styles_done
   mov rdi, [rbx + SH_STYLES]
@@ -447,6 +469,18 @@ PROC sheet_deserialize, 48
   jz .damaged
   jmp .next
 .words:
+  cmp dword [r12 + 8], 5
+  jne .not_height
+  cmp r14d, 4
+  jne .damaged
+  mov rdi, rbx
+  mov esi, [r12]
+  mov edx, [r12 + 16]
+  call sheet_set_height
+  test eax, eax
+  jz .damaged
+  jmp .next
+.not_height:
   cmp dword [r12 + 8], 4
   jne .typed_text
   cmp r14d, 4

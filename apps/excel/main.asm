@@ -68,6 +68,9 @@ extern g_fills
 extern sheet_keys
 extern sheet_adjust
 extern sheet_shift_widths
+extern sheet_height
+extern sheet_set_height
+extern sheet_shift_heights
 extern sheet_width
 extern sheet_set_width
 extern export_pages
@@ -128,6 +131,8 @@ extern g_tokens
 %define KIND_SHIFT  1             ; widths moved: column U_COL, U_NEWLEN lines
 %define KIND_WIDTH  2             ; column U_COL had width U_NEWLEN
 %define KIND_STYLE  3             ; style U_OLDLEN -> U_NEWLEN
+%define KIND_HSHIFT 4             ; heights moved: row U_COL, U_NEWLEN lines
+%define KIND_HEIGHT 5             ; row U_COL had height U_NEWLEN
 %define ACTIONS   1000
 
 %define ACT_NONE   0
@@ -189,6 +194,7 @@ offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
 printing:    resd 1               ; drawing for paper: no selection
+sizing_row:  resd 1               ; row being resized + 1
 sizing:      resd 1               ; column being resized + 1
 size_left:   resd 1               ; its left edge
 ime:         resd 1
@@ -397,20 +403,27 @@ LEAF cells_in
   ret
 
 ; visible(): grid size in whole cells
-LEAF grid_rows
+PROC grid_rows                    ; -> eax: whole rows that fit (>= 1)
+  mov r12d, [top_row]
+  mov ebx, GRID_Y
+  xor r13d, r13d
+.next:
+  mov edi, r12d
+  call height_of
+  add ebx, eax
   mov eax, [view_h]
-  sub eax, GRID_Y + STATUS_H
-  jns .ok
-  xor eax, eax
-.ok:
-  xor edx, edx
-  mov ecx, ROW_H
-  div ecx
-  test eax, eax
-  jnz .done
-  inc eax
+  sub eax, STATUS_H
+  cmp ebx, eax
+  jg .done
+  inc r12d
+  inc r13d
+  jmp .next
 .done:
-  ret
+  mov eax, 1
+  cmp r13d, eax
+  cmovg eax, r13d
+  EPILOG
+ENDPROC grid_rows
 
 PROC grid_cols                    ; -> eax: whole columns that fit (>= 1)
   mov r12d, [left_col]
@@ -431,6 +444,35 @@ PROC grid_cols                    ; -> eax: whole columns that fit (>= 1)
   cmovg eax, r13d
   EPILOG
 ENDPROC grid_cols
+
+; height_of(edi=row) -> eax
+PROC height_of
+  mov esi, edi
+  mov rdi, [sheet]
+  call sheet_height
+  EPILOG
+ENDPROC height_of
+
+; row_y(edi=row >= top_row) -> eax=its top edge on screen; stops once past the
+; window
+PROC row_y
+  mov r12d, edi
+  mov r13d, [top_row]
+  mov ebx, GRID_Y
+.next:
+  cmp r13d, r12d
+  jae .done
+  cmp ebx, [view_h]
+  jg .done
+  mov edi, r13d
+  call height_of
+  add ebx, eax
+  inc r13d
+  jmp .next
+.done:
+  mov eax, ebx
+  EPILOG
+ENDPROC row_y
 
 ; width_of(edi=column) -> eax
 PROC width_of
@@ -468,14 +510,29 @@ PROC show_cursor
   jae .down
   mov [top_row], eax
 .down:
-  call grid_rows
-  mov ecx, [cur_row]
-  sub ecx, eax
-  jb .across                      ; near the top of the sheet
-  inc ecx
-  cmp ecx, [top_row]
-  jbe .across
-  mov [top_row], ecx
+  mov eax, [cur_row]              ; far away: jump close first
+  sub eax, [top_row]
+  cmp eax, 200
+  jb .fit_row
+  mov eax, [cur_row]
+  sub eax, 4
+  mov [top_row], eax
+.fit_row:
+  mov eax, [top_row]
+  cmp eax, [cur_row]
+  jae .across
+  mov edi, [cur_row]
+  call row_y
+  mov ebx, eax
+  mov edi, [cur_row]
+  call height_of
+  add eax, ebx
+  mov ecx, [view_h]
+  sub ecx, STATUS_H
+  cmp eax, ecx
+  jle .across
+  inc dword [top_row]
+  jmp .fit_row
 .across:
   mov eax, [cur_col]
   cmp eax, [left_col]
@@ -734,6 +791,28 @@ PROC replay
   call sheet_shift_widths
   jmp .handled
 .not_shift:
+  cmp eax, KIND_HEIGHT
+  jne .not_height
+  test r12d, r12d
+  jnz .handled
+  mov rdi, [sheet]
+  mov esi, [rbx + U_COL]
+  mov edx, [rbx + U_NEWLEN]
+  call sheet_set_height
+  jmp .handled
+.not_height:
+  cmp eax, KIND_HSHIFT
+  jne .not_hshift
+  mov edx, [rbx + U_NEWLEN]
+  test r12d, r12d
+  jnz .hshift
+  neg edx
+.hshift:
+  mov rdi, [sheet]
+  mov esi, [rbx + U_COL]
+  call sheet_shift_heights
+  jmp .handled
+.not_hshift:
   cmp eax, KIND_STYLE
   jne .cell
   mov ecx, [rbx + U_OLDLEN]
@@ -1407,7 +1486,45 @@ PROC restructure, 96
   mov edx, [S_DELTA]
   call move_styles
   cmp dword [S_AXIS], 0
-  je .free
+  jne .columns_moved
+  ; rows: remember the heights of deleted ones, then move the rest
+  cmp dword [S_DELTA], 0
+  jg .rows_shift
+  mov r14d, [S_AT]
+.lost_row:
+  mov eax, [S_AT]
+  sub eax, [S_DELTA]
+  cmp r14d, eax
+  jae .rows_shift
+  mov edi, r14d
+  call height_of
+  cmp eax, DEFAULT_HEIGHT
+  je .next_row
+  mov r15d, eax
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov qword [rax + U_KIND], KIND_HEIGHT
+  mov [rax + U_COL], r14d
+  mov [rax + U_NEWLEN], r15
+.next_row:
+  inc r14d
+  jmp .lost_row
+.rows_shift:
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov qword [rax + U_KIND], KIND_HSHIFT
+  mov ecx, [S_AT]
+  mov [rax + U_COL], ecx
+  movsxd rcx, dword [S_DELTA]
+  mov [rax + U_NEWLEN], rcx
+  mov rdi, [sheet]
+  mov esi, [S_AT]
+  mov edx, [S_DELTA]
+  call sheet_shift_heights
+  jmp .free
+.columns_moved:
   ; the widths of deleted columns, so that undo can give them back
   cmp dword [S_DELTA], 0
   jg .shifted
@@ -2625,18 +2742,49 @@ PROC cell_at
   inc r14d
   jmp .column
 .found:
-  mov eax, r13d
-  sub eax, GRID_Y
-  jns .y
-  xor eax, eax
-.y:
-  xor edx, edx
-  mov ecx, ROW_H
-  div ecx
-  add eax, [top_row]
+  mov r15d, [top_row]
+  mov ebx, GRID_Y
+.row:
+  mov edi, r15d
+  call height_of
+  add ebx, eax
+  cmp r13d, ebx
+  jl .done
+  inc r15d
+  jmp .row
+.done:
+  mov eax, r15d
   mov edx, r14d
   EPILOG
 ENDPROC cell_at
+
+; row_edge_at(edi=y) -> eax=row whose bottom edge is under y, or -1;
+;     edx=that row's top edge
+PROC row_edge_at
+  mov r12d, edi
+  mov r13d, [top_row]
+  mov ebx, GRID_Y
+.row:
+  mov edi, r13d
+  call height_of
+  mov edx, ebx
+  add ebx, eax
+  mov ecx, r12d
+  sub ecx, ebx
+  add ecx, 5
+  cmp ecx, 10
+  jbe .found
+  cmp ebx, r12d
+  jg .none
+  inc r13d
+  jmp .row
+.found:
+  mov eax, r13d
+  EPILOG
+.none:
+  mov eax, -1
+  EPILOG
+ENDPROC row_edge_at
 
 ; edge_at(edi=x) -> eax=column whose right edge is under x, or -1;
 ;     edx=that column's left edge
@@ -2719,7 +2867,16 @@ PROC pointer_down
   EPILOG
 .cells:
   cmp r12d, HEAD_W
-  jl .done
+  jge .a_cell
+  mov edi, r13d                   ; the row numbers: drag a border
+  call row_edge_at
+  cmp eax, -1
+  je .done
+  inc eax
+  mov [sizing_row], eax
+  mov [size_left], edx
+  EPILOG
+.a_cell:
   mov edi, r12d
   mov esi, r13d
   call cell_at
@@ -2755,6 +2912,17 @@ PROC pointer_down
 ENDPROC pointer_down
 
 PROC drag_to
+  cmp dword [sizing_row], 0
+  je .not_row
+  mov edx, esi
+  sub edx, [size_left]
+  mov rdi, [sheet]
+  mov esi, [sizing_row]
+  dec esi
+  call sheet_set_height
+  mov dword [dirty], 1
+  EPILOG
+.not_row:
   cmp dword [sizing], 0
   je .selecting
   mov edx, edi
@@ -2778,6 +2946,7 @@ PROC drag_to
 ENDPROC drag_to
 
 LEAF release
+  mov dword [sizing_row], 0
   mov dword [sizing], 0
   mov dword [dragging], 0
   ret
@@ -2818,6 +2987,7 @@ PROC draw_cell, 112
   %define DC_VALUE LOC + 40
   %define DC_TYPE  LOC + 48
   %define DC_BOX   LOC + 56       ; selection
+  %define DC_H     LOC + 72
   mov r12d, edi
   mov r13d, esi
   mov r14d, edx
@@ -2830,6 +3000,9 @@ PROC draw_cell, 112
   mov edi, r13d
   call width_of
   mov [DC_W], eax
+  mov edi, r12d
+  call height_of
+  mov [DC_H], eax
   ; the background, unless the selection shows there
   mov ebx, [DC_STYLE]
   and ebx, CS_FILL
@@ -2850,7 +3023,7 @@ PROC draw_cell, 112
 .fill:
   lea rax, [g_fills]
   mov ebx, [rax + rbx * 4]
-  RECT r14d, r15d, [DC_W], ROW_H, ebx
+  RECT r14d, r15d, [DC_W], [DC_H], ebx
 .content:
   mov rdi, [sheet]
   mov esi, r12d
@@ -2915,7 +3088,7 @@ PROC draw_cell, 112
   mov edx, r15d
   mov ecx, [DC_W]
   sub ecx, 2
-  mov r8d, ROW_H
+  mov r8d, [DC_H]
   call cmd_clip_push
   lea eax, [r14 + 4]
   mov [DC_X], eax
@@ -2955,7 +3128,9 @@ PROC draw_cell, 112
   lea rdi, [cell_buf]
   mov rsi, rbx
   mov edx, [DC_X]
-  lea ecx, [r15 + 16]
+  mov ecx, r15d                   ; the text sits at the bottom of the row
+  add ecx, [DC_H]
+  sub ecx, ROW_H - 16
   mov r8d, [DC_INK]
   call draw_str
   mov rdi, [cmds]
@@ -3011,6 +3186,7 @@ PROC draw_grid, 96
   %define G_ROWS LOC + 32
   %define G_COLS LOC + 36
   %define G_W    LOC + 40
+  %define G_H    LOC + 44
   mov rdi, [sheet]
   call sheet_recalc
   lea rdi, [G_R0]
@@ -3053,9 +3229,15 @@ PROC draw_grid, 96
   add edi, r14d
   call width_of
   mov [G_X], eax
-  imul ebx, r12d, ROW_H
-  add ebx, GRID_Y
-  RECT r15d, ebx, [G_X], ROW_H, [g_tokens + TK_SELECTION * 4]
+  mov edi, [top_row]
+  add edi, r12d
+  call row_y
+  mov ebx, eax
+  mov edi, [top_row]
+  add edi, r12d
+  call height_of
+  mov [G_Y], eax
+  RECT r15d, ebx, [G_X], [G_Y], [g_tokens + TK_SELECTION * 4]
 .sel_col_next:
   inc r14d
   cmp r14d, [G_COLS]
@@ -3070,6 +3252,10 @@ PROC draw_grid, 96
 .row:
   xor r13d, r13d
 .column:
+  mov edi, [top_row]
+  add edi, r12d
+  call row_y
+  mov r15d, eax
   mov edi, [left_col]
   add edi, r13d
   call column_x
@@ -3078,8 +3264,7 @@ PROC draw_grid, 96
   add edi, r12d
   mov esi, [left_col]
   add esi, r13d
-  imul ecx, r12d, ROW_H
-  add ecx, GRID_Y
+  mov ecx, r15d
   call draw_cell
   inc r13d
   cmp r13d, [G_COLS]
@@ -3098,8 +3283,10 @@ PROC draw_grid, 96
   RECT 0, GRID_Y, HEAD_W, ebx, [g_tokens + TK_RIBBON * 4]
   xor r12d, r12d
 .hline:
-  imul r13d, r12d, ROW_H
-  add r13d, GRID_Y
+  mov edi, [top_row]
+  add edi, r12d
+  call row_y
+  mov r13d, eax
   RECT 0, r13d, [view_w], 1, [g_tokens + TK_BORDER * 4]
   mov eax, [top_row]
   add eax, r12d
@@ -3110,7 +3297,11 @@ PROC draw_grid, 96
   mov rbx, rax
   lea rdi, [number]
   sub rbx, rdi
-  lea ecx, [r13 + 16]
+  mov edi, [top_row]
+  add edi, r12d
+  call height_of
+  lea ecx, [r13 + rax - (ROW_H - 16)]
+  lea rdi, [number]
   mov rsi, rbx
   mov edx, 6
   mov r8d, [g_tokens + TK_MUTED * 4]
@@ -3165,18 +3356,22 @@ PROC draw_grid, 96
   jb .done
   cmp eax, [G_ROWS]
   jae .done
-  imul eax, eax, ROW_H
-  add eax, GRID_Y
+  mov edi, [cur_row]
+  call row_y
   mov [G_Y], eax
+  mov edi, [cur_row]
+  call height_of
+  mov [G_H], eax
   mov ebx, [G_Y]
-  add ebx, ROW_H - 1
+  add ebx, eax
+  dec ebx
   mov r12d, [G_X]
   add r12d, [G_W]
   dec r12d
   RECT [G_X], [G_Y], [G_W], 2, [g_tokens + TK_ACCENT * 4]
   RECT [G_X], ebx, [G_W], 2, [g_tokens + TK_ACCENT * 4]
-  RECT [G_X], [G_Y], 2, ROW_H, [g_tokens + TK_ACCENT * 4]
-  RECT r12d, [G_Y], 2, ROW_H, [g_tokens + TK_ACCENT * 4]
+  RECT [G_X], [G_Y], 2, [G_H], [g_tokens + TK_ACCENT * 4]
+  RECT r12d, [G_Y], 2, [G_H], [g_tokens + TK_ACCENT * 4]
   cmp dword [editing], 0
   je .done
   mov rdi, [cmds]
@@ -3436,7 +3631,9 @@ PROC page_cells, 64
   cmp r13d, [P_C1]
   jb .column
   mov [P_RIGHT], r15d
-  add r14d, ROW_H
+  mov edi, r12d
+  call height_of
+  add r14d, eax
   inc r12d
   cmp r12d, [P_R1]
   jb .row
@@ -3444,11 +3641,17 @@ PROC page_cells, 64
   mov ebx, [P_RIGHT]
   sub ebx, MARGIN - 1
   mov r12d, MARGIN
+  mov r13d, [P_R0]
 .hline:
   RECT MARGIN, r12d, ebx, 1, [g_tokens + TK_BORDER * 4]
-  add r12d, ROW_H
-  cmp r12d, r14d
-  jle .hline
+  cmp r13d, [P_R1]
+  jae .hlines_done
+  mov edi, r13d
+  call height_of
+  add r12d, eax
+  inc r13d
+  jmp .hline
+.hlines_done:
   mov ebx, r14d
   sub ebx, MARGIN
   mov r13d, [P_C0]
@@ -3488,7 +3691,6 @@ PROC export_to, 64
   call cmd_reset
   mov dword [page_count], 0
   mov dword [printing], 1
-  mov dword [X_ROWS], (PAGE_H - 2 * MARGIN) / ROW_H
   xor r12d, r12d                  ; first column of the strip
 .strip:
   mov r13d, r12d                  ; its end
@@ -3512,12 +3714,24 @@ PROC export_to, 64
 .page:
   cmp dword [page_count], MAX_PAGES
   jae .too_large
-  mov ecx, r14d
-  add ecx, [X_ROWS]
-  mov eax, [X_LAST]
-  inc eax
-  cmp ecx, eax
-  cmova ecx, eax
+  mov r15d, r14d                  ; as many rows as fit, at least one
+  mov ebx, MARGIN
+.rows_fit:
+  mov edi, r15d
+  call height_of
+  add ebx, eax
+  cmp ebx, PAGE_H - MARGIN
+  jg .rows_fitted
+  inc r15d
+  cmp r15d, [X_LAST]
+  jbe .rows_fit
+.rows_fitted:
+  cmp r15d, r14d
+  ja .rows_some
+  lea r15d, [r14 + 1]
+.rows_some:
+  mov [X_ROWS], r15d              ; one past the last row of the page
+  mov ecx, r15d
   mov edi, r12d
   mov esi, [X_C1]
   mov edx, r14d
@@ -3528,7 +3742,7 @@ PROC export_to, 64
   lea rdx, [page_ends]
   mov [rdx + rcx * 4], eax
   inc dword [page_count]
-  add r14d, [X_ROWS]
+  mov r14d, [X_ROWS]
   cmp r14d, [X_LAST]
   jbe .page
   mov r12d, [X_C1]

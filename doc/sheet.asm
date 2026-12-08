@@ -120,8 +120,12 @@ PROC sheet_new
   EPILOG
 ENDPROC sheet_new
 
-; sheet_width(rdi=sheet, esi=column) -> eax=width in pixels
-LEAF sheet_width
+; Column widths and row heights are the same kind of list, {index, pixels};
+; the functions for rows pass the sheet shifted by ROWS_AT.
+
+; size_get(rdi=base, esi=index, edx=usual size) -> eax
+LEAF size_get
+  mov r8d, edx
   mov rdx, [rdi + SH_WIDTHS]
   mov ecx, [rdi + SH_NWIDTHS]
 .next:
@@ -132,20 +136,20 @@ LEAF sheet_width
   mov eax, [rdx + rcx * 8 + 4]
   ret
 .usual:
-  mov eax, DEFAULT_WIDTH
+  mov eax, r8d
   ret
 
-; sheet_set_width(rdi=sheet, esi=column, edx=width) -> eax=1 if remembered
-PROC sheet_set_width
+; size_put(rdi=base, esi=index, edx=pixels, ecx=usual, r8d=least, r9d=most)
+;     -> eax=1 if remembered
+PROC size_put
   mov rbx, rdi
   mov r12d, esi
-  mov eax, MIN_WIDTH
-  cmp edx, eax
-  cmovl edx, eax
-  mov eax, MAX_WIDTH_PX
-  cmp edx, eax
-  cmovg edx, eax
+  cmp edx, r8d
+  cmovl edx, r8d
+  cmp edx, r9d
+  cmovg edx, r9d
   mov r13d, edx
+  mov r14d, ecx
   cmp qword [rbx + SH_WIDTHS], 0
   jne .have
   mov edi, MAX_WIDTHS * 8
@@ -164,7 +168,7 @@ PROC sheet_set_width
   mov [rdx + rcx * 8 + 4], r13d
   jmp .ok
 .new:
-  cmp r13d, DEFAULT_WIDTH
+  cmp r13d, r14d
   je .ok
   mov ecx, [rbx + SH_NWIDTHS]
   cmp ecx, MAX_WIDTHS
@@ -178,7 +182,41 @@ PROC sheet_set_width
 .no:
   xor eax, eax
   EPILOG
+ENDPROC size_put
+
+; sheet_width(rdi=sheet, esi=column) -> eax
+LEAF sheet_width
+  mov edx, DEFAULT_WIDTH
+  jmp size_get
+
+; sheet_height(rdi=sheet, esi=row) -> eax
+LEAF sheet_height
+  add rdi, ROWS_AT
+  mov edx, DEFAULT_HEIGHT
+  jmp size_get
+
+; sheet_set_width(rdi=sheet, esi=column, edx=pixels) -> eax=1 if remembered
+PROC sheet_set_width
+  mov ecx, DEFAULT_WIDTH
+  mov r8d, MIN_WIDTH
+  mov r9d, MAX_WIDTH_PX
+  call size_put
+  EPILOG
 ENDPROC sheet_set_width
+
+PROC sheet_set_height
+  add rdi, ROWS_AT
+  mov ecx, DEFAULT_HEIGHT
+  mov r8d, MIN_HEIGHT
+  mov r9d, MAX_HEIGHT
+  call size_put
+  EPILOG
+ENDPROC sheet_set_height
+
+; sheet_shift_heights(rdi=sheet, esi=where, edx=rows inserted or deleted)
+LEAF sheet_shift_heights
+  add rdi, ROWS_AT
+  jmp sheet_shift_widths
 
 ; sheet_shift_widths(rdi=sheet, esi=where, edx=columns inserted or deleted)
 LEAF sheet_shift_widths
@@ -306,6 +344,8 @@ PROC sheet_free
   mov rdi, [rbx + SH_SLOTS]
   call heap_free
   mov rdi, [rbx + SH_WIDTHS]
+  call heap_free
+  mov rdi, [rbx + SH_HEIGHTS]
   call heap_free
   mov rdi, rbx
   call heap_free
@@ -973,6 +1013,8 @@ section .text
 EXPORT of_sheet_new, sheet_new
 EXPORT of_sheet_free, sheet_free
 EXPORT of_sheet_width, sheet_width
+EXPORT of_sheet_height, sheet_height
+EXPORT of_sheet_set_height, sheet_set_height
 EXPORT of_sheet_style, sheet_style
 EXPORT of_sheet_set_style, sheet_set_style
 EXPORT of_sheet_set_width, sheet_set_width

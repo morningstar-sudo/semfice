@@ -8,6 +8,8 @@ BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab o
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
+**New in `excel`:** drag a border between row numbers to change a row's height.
+
 **New in `word`:** Indent and Outdent on the Layout tab, also in the PDF.
 
 **New in `excel`:** a Format tab (bold, italic, alignment, text and fill

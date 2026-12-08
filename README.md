@@ -46,7 +46,7 @@ The bundled fonts are Noto Sans, under the SIL Open Font License
 Type to replace a cell, `Ctrl+U` or double click to edit it, `Enter` / `Tab`
 to commit, `Ctrl+C` `Ctrl+X` `Ctrl+V` (copied formulas follow their new
 position), `Ctrl+D` fill down; drag a border between column
-letters to resize; `Ctrl+P` exports a PDF. Rows and columns are inserted
+letters (or row numbers) to resize; `Ctrl+P` exports a PDF. Rows and columns are inserted
 and deleted from the ribbon; formulas follow. The Format tab sets bold,
 italic, alignment, colours and number formats (CSV keeps plain values). Formulas: `+ - * / ^ & % = <> < > <= >=`,
 `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, relative and `$` absolute
