@@ -13,6 +13,8 @@ snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**New:** `--json` for `word read`, `excel query` and `slides outline`.
+
 **Fixed:** choosing a document font (0.33, 0.34) also changed the font of the
 ribbon and status bar. **New:** fonts inside `.ttc` collections are read.
 

@@ -2,7 +2,7 @@
 ;   excel [file]                       edit (.asht, .csv, .tsv)
 ;   excel eval FILE [--set A1=VALUE]... [--get A1]...
 ;                                      apply, recalculate, print (no save)
-;   excel query FILE [A1:C10]          shown values as CSV (first sheet)
+;   excel query FILE [A1:C10] [--json]  values as CSV or JSON (first sheet)
 ;   excel convert IN OUT               by the extension of OUT
 ;   excel render FILE OUT.bmp          picture of the window
 ;   excel --script KEYS FILE           apply a key script, save
@@ -26,6 +26,13 @@ extern grapheme_set_table
 extern grapheme_next
 extern grapheme_prev
 extern asset_map
+extern json_flush
+extern json_text
+extern json_string
+extern json_cstring
+extern json_int
+extern json_bool
+extern json_null
 extern addin_command
 extern text_set_font
 extern text_measure
@@ -171,6 +178,15 @@ face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
+c_json:      db "--json", 0
+j_rows:      db '{"rows":[', 0
+j_error:     db '{"error":', 0
+j_row:       db '[', 0
+j_row_end:   db ']', 0
+j_comma:     db ',', 0
+j_brace:     db '}', 0
+j_close:     db ']}', 10, 0
+e_toobig:    db "excel: too many cells for JSON; give a smaller range", 10, 0
 c_plugin:    db "plugin", 0
 c_sheet:     db "--sheet", 0
 book_magic:  db "SFBOOK1", 0
@@ -4874,9 +4890,111 @@ PROC eval_command, 32
   EPILOG
 ENDPROC eval_command
 
+%macro KEY 1
+  lea rdi, [%1]
+  call json_text
+%endmacro
+
+; json_cells(rdi={row0, col0, row1, col1}) -> exit code: typed values, one
+; array per row
+PROC json_cells, 64
+  mov rbx, rdi
+  call cells_in
+  cmp rax, 1000000
+  ja .too_big
+  mov rdi, [sheet]
+  call sheet_recalc
+  KEY j_rows
+  mov r12d, [rbx]                 ; row
+.row:
+  cmp r12d, [rbx]
+  je .first_row
+  KEY j_comma
+.first_row:
+  KEY j_row
+  mov r13d, [rbx + 4]             ; column
+.cell:
+  cmp r13d, [rbx + 4]
+  je .first_cell
+  KEY j_comma
+.first_cell:
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [LOC]
+  call sheet_value
+  movsd [LOC + 8], xmm0
+  mov eax, [LOC]
+  test eax, eax
+  jnz .not_empty
+  call json_null
+  jmp .next
+.not_empty:
+  cmp eax, T_NUMBER
+  jne .not_number
+  lea rdi, [LOC + 8]
+  lea rsi, [number]
+  call number_format
+  lea rcx, [number]
+  mov byte [rcx + rax], 0
+  mov rdi, rcx
+  call json_text
+  jmp .next
+.not_number:
+  cmp eax, T_BOOL
+  jne .not_bool
+  xor edi, edi
+  movsd xmm0, [LOC + 8]
+  cvttsd2si edi, xmm0
+  call json_bool
+  jmp .next
+.not_bool:
+  mov r14d, eax
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [cell_buf]
+  mov r8d, TEXT_MAX
+  call sheet_display
+  mov r15, rax
+  cmp r14d, T_ERROR
+  jne .string
+  KEY j_error
+  lea rdi, [cell_buf]
+  mov rsi, r15
+  call json_string
+  KEY j_brace
+  jmp .next
+.string:
+  lea rdi, [cell_buf]
+  mov rsi, r15
+  call json_string
+.next:
+  cmp r13d, [rbx + 12]
+  jae .row_end
+  inc r13d
+  jmp .cell
+.row_end:
+  KEY j_row_end
+  cmp r12d, [rbx + 8]
+  jae .end
+  inc r12d
+  jmp .row
+.end:
+  KEY j_close
+  call json_flush
+  xor eax, eax
+  EPILOG
+.too_big:
+  lea rdi, [e_toobig]
+  call fail_with
+  EPILOG
+ENDPROC json_cells
+
 ; query_command(rdi=range text or "") -> exit code
 PROC query_command, 32
   mov r12, rdi
+  mov r14d, esi                   ; as JSON?
   xor r13d, r13d                  ; range pointer
   cmp byte [r12], 0
   je .export
@@ -4906,6 +5024,20 @@ PROC query_command, 32
   mov [LOC + 8], edx
   mov [LOC + 12], ecx
 .export:
+  test r14d, r14d
+  jz .as_csv
+  test r13, r13
+  jnz .as_json
+  mov qword [LOC], 0              ; from A1 to the last used cell
+  mov rdi, [sheet]
+  lea rsi, [LOC + 8]
+  call used_bounds
+  lea r13, [LOC]
+.as_json:
+  mov rdi, r13
+  call json_cells
+  EPILOG
+.as_csv:
   mov rdi, [sheet]
   mov rsi, r13
   mov edx, ','
@@ -5297,6 +5429,23 @@ PROC app_main, 32
   call load_existing
   test eax, eax
   jz .cannot
+  ; query FILE [RANGE] [--json], the flag in either place
+  mov rdi, r14
+  lea rsi, [c_json]
+  call str_eq
+  test eax, eax
+  jz .range_given
+  lea rdi, [s_empty]
+  mov esi, 1
+  call query_command
+  EPILOG
+.range_given:
+  mov edi, 3
+  call pal_arg
+  mov rdi, rax
+  lea rsi, [c_json]
+  call str_eq
+  mov esi, eax
   mov rdi, r14
   call query_command
   EPILOG

@@ -32,6 +32,13 @@ extern grapheme_prev
 extern linebreak
 extern linebreak_set_table
 extern asset_map
+extern json_flush
+extern json_text
+extern json_string
+extern json_cstring
+extern json_int
+extern json_bool
+extern json_null
 extern addin_command
 extern export_pages
 extern pdf_beside
@@ -158,6 +165,20 @@ graph_path:  db "assets/unicode/grapheme.bin", 0
 break_path:  db "assets/unicode/linebreak.bin", 0
 magic:       db "SFSLD1", 0, 0
 c_outline:   db "outline", 0
+c_json:      db "--json", 0
+j_slides:    db '{"slides":[', 0
+j_objects:   db '{"objects":[', 0
+j_type:      db '{"type":', 0
+j_x:         db ',"x":', 0
+j_y:         db ',"y":', 0
+j_w:         db ',"width":', 0
+j_h:         db ',"height":', 0
+j_text:      db ',"text":', 0
+j_obj_end:   db '}', 0
+j_slide_end: db ']}', 0
+j_comma:     db ',', 0
+j_close:     db ']}', 10, 0
+kinds:       db "picture", 0, "text", 0, "rect", 0, "ellipse", 0, "line", 0, "arrow", 0
 c_render:    db "render", 0
 c_plugin:    db "plugin", 0
 c_script:    db "--script", 0
@@ -3395,6 +3416,79 @@ PROC print_outline
   EPILOG
 ENDPROC print_outline
 
+%macro KEY 1
+  lea rdi, [%1]
+  call json_text
+%endmacro
+
+; print_json(): every slide and what is on it
+PROC print_json, 32
+  KEY j_slides
+  xor r12d, r12d                  ; slide
+.slide:
+  cmp r12d, [deck_count]
+  jae .done
+  test r12d, r12d
+  jz .first_slide
+  KEY j_comma
+.first_slide:
+  KEY j_objects
+  lea rax, [deck]
+  mov r13, [rax + r12 * 8]
+  xor r14d, r14d                  ; object
+.object:
+  cmp r14d, [r13 + S_COUNT]
+  jae .slide_done
+  test r14d, r14d
+  jz .first_object
+  KEY j_comma
+.first_object:
+  mov rax, r14
+  shl rax, 5
+  lea r15, [r13 + rax + S_OBJ]
+  KEY j_type
+  lea rbx, [kinds]
+  mov ecx, [r15 + O_TYPE]
+.kind:
+  test ecx, ecx
+  jz .have_kind
+.skip:
+  inc rbx
+  cmp byte [rbx - 1], 0
+  jne .skip
+  dec ecx
+  jmp .kind
+.have_kind:
+  mov rdi, rbx
+  call json_cstring
+  %macro NUMBER_FIELD 2
+    KEY %1
+    movsxd rsi, dword [r15 + %2]
+    call json_int
+  %endmacro
+  NUMBER_FIELD j_x, O_X
+  NUMBER_FIELD j_y, O_Y
+  NUMBER_FIELD j_w, O_W
+  NUMBER_FIELD j_h, O_H
+  KEY j_text
+  mov rdi, r15
+  call text_of
+  mov rsi, rax
+  lea rdi, [scratch]
+  call json_string
+  KEY j_obj_end
+  inc r14d
+  jmp .object
+.slide_done:
+  KEY j_slide_end
+  inc r12d
+  jmp .slide
+.done:
+  KEY j_close
+  call json_flush
+  EPILOG
+ENDPROC print_json
+
 ; render(rdi=path, esi=slide number from 1) -> eax=0 on success
 PROC render
   mov r12, rdi
@@ -3771,6 +3865,15 @@ PROC app_main, 48
   call load_existing
   test eax, eax
   jz .cannot
+  mov rdi, r14
+  lea rsi, [c_json]
+  call str_eq
+  test eax, eax
+  jz .markdown
+  call print_json
+  xor eax, eax
+  EPILOG
+.markdown:
   call print_outline
   xor eax, eax
   EPILOG

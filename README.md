@@ -80,6 +80,12 @@ Headless:
 pictures are on the ribbon; drag either end of a line. Headless: `slides outline FILE`,
 `slides render FILE OUT.bmp [N]`, `slides export FILE OUT.pdf` (also `Ctrl+P`).
 
+## JSON for scripts and agents
+
+    word read FILE --json                # paragraphs and runs
+    excel query FILE [A1:C10] --json     # typed values, row by row
+    slides outline FILE --json           # slides and their objects
+
 ## Add-ins
 
 `word plugin list`, `word plugin disable pdf`, `word plugin enable pdf` (the

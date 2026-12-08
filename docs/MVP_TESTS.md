@@ -53,7 +53,9 @@ Chọn được khổ A4 / Letter và lề hẹp / thường / rộng, lưu tron
 
 Đọc font TrueType của hệ thống: chọn font cho cả tài liệu (View → Font), `word fonts` liệt kê.
 
-Chức năng còn thiếu: font riêng cho từng đoạn chữ, font OpenType/CFF (`.otf`), JSON cho CLI.
+Chức năng còn thiếu: font riêng cho từng đoạn chữ, font OpenType/CFF (`.otf`).
+
+CLI có `--json`: `word read`, `excel query`, `slides outline`.
 
 Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + style, mỗi phím chỉ dàn lại đoạn vừa đổi (300 lần dàn trang tài liệu 3.000 đoạn: từ ~6 s xuống ~0,2 s, bản debug). Mở lần đầu vẫn dàn toàn bộ.
 

@@ -6,7 +6,8 @@
 ; Paragraphs: Ctrl+L left, Ctrl+M centre, Ctrl+R right, Ctrl+J justify.
 ; Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as.
 ; Headless (no window; result on stdout, errors on stderr, non-zero exit):
-;   word read FILE [--markdown]  print the text, or as Markdown
+;   word read FILE [--markdown | --json]  print the text, as Markdown, or as
+;                                  paragraphs and runs
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
 ;   word export FILE [-o] OUT.pdf  write a PDF
 ;   word render FILE OUT.bmp [--pages | --fonts]  picture of the window
@@ -61,6 +62,13 @@ extern hist_redo
 extern pal_read_file
 extern pal_write_file
 extern asset_map
+extern json_flush
+extern json_text
+extern json_string
+extern json_cstring
+extern json_int
+extern json_bool
+extern json_null
 extern fonts_scan
 extern fonts_name
 extern fonts_find
@@ -199,6 +207,38 @@ c_edit:     db "edit", 0
 c_export:   db "export", 0
 c_dash_o:   db "-o", 0
 c_markdown: db "--markdown", 0
+c_json:     db "--json", 0
+j_open:     db '{"paper":', 0
+j_margins:  db ',"margins":', 0
+j_font:     db ',"font":', 0
+j_paras:    db ',"paragraphs":[', 0
+j_align:    db '{"align":', 0
+j_list:     db ',"list":', 0
+j_indent:   db ',"indent":', 0
+j_runs:     db ',"runs":[', 0
+j_text:     db '{"text":', 0
+j_bold:     db ',"bold":', 0
+j_italic:   db ',"italic":', 0
+j_under:    db ',"underline":', 0
+j_serif:    db ',"serif":', 0
+j_size:     db ',"size":', 0
+j_colour:   db ',"colour":', 0
+j_close_run: db '}', 0
+j_close_par: db ']}', 0
+j_close:    db ']}', 10, 0
+j_comma:    db ',', 0
+v_a4:       db "A4", 0
+v_letter:   db "Letter", 0
+v_normal:   db "normal", 0
+v_narrow:   db "narrow", 0
+v_wide:     db "wide", 0
+v_left:     db "left", 0
+v_center:   db "center", 0
+v_right:    db "right", 0
+v_justify:  db "justify", 0
+v_bullet:   db "bullet", 0
+v_number:   db "number", 0
+json_pt:    db 11, 15, 20, 27, 11, 11, 7, 9    ; points per size code, as the PDF
 md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 c_plugin:   db "plugin", 0
@@ -1647,6 +1687,156 @@ PROC bar_key
   EPILOG
 ENDPROC bar_key
 
+; pick(rdi=first of a run of zero terminated words, esi=which) -> rax
+LEAF pick_word
+  mov rax, rdi
+  test esi, esi
+  jz .done
+.skip:
+  inc rax
+  cmp byte [rax - 1], 0
+  jne .skip
+  dec esi
+  jnz .skip
+.done:
+  ret
+
+%macro KEY 1
+  lea rdi, [%1]
+  call json_text
+%endmacro
+%macro FLAG 2                     ; key, style bit (style in r15d)
+  KEY %1
+  xor edi, edi
+  test r15d, %2
+  setnz dil
+  call json_bool
+%endmacro
+
+; print_json(): the document as paragraphs of runs
+PROC print_json, 48
+  call sync_text
+  KEY j_open
+  lea rdi, [v_a4]
+  mov esi, [page_setup]
+  and esi, 1
+  call pick_word
+  mov rdi, rax
+  call json_cstring
+  KEY j_margins
+  lea rdi, [v_normal]
+  mov esi, [page_setup]
+  shr esi, 1
+  call pick_word
+  mov rdi, rax
+  call json_cstring
+  KEY j_font
+  cmp byte [doc_font], 0
+  jne .named
+  call json_null
+  jmp .paragraphs
+.named:
+  lea rdi, [doc_font]
+  call json_cstring
+.paragraphs:
+  KEY j_paras
+  xor r12d, r12d                  ; position
+.paragraph:
+  mov r13, r12                    ; end of the paragraph
+.find:
+  cmp r13, [text_len]
+  jae .found
+  mov rax, [text]
+  cmp byte [rax + r13], 10
+  je .found
+  inc r13
+  jmp .find
+.found:
+  mov rdi, r12
+  call style_at
+  mov r15d, eax
+  KEY j_align
+  lea rdi, [v_left]
+  mov esi, r15d
+  shr esi, 6
+  and esi, 3
+  call pick_word
+  mov rdi, rax
+  call json_cstring
+  KEY j_list
+  mov esi, r15d
+  and esi, ST_LIST
+  shr esi, 11
+  jnz .listed
+  call json_null
+  jmp .indent
+.listed:
+  dec esi
+  lea rdi, [v_bullet]
+  call pick_word
+  mov rdi, rax
+  call json_cstring
+.indent:
+  KEY j_indent
+  mov eax, r15d
+  and eax, ST_INDENT
+  shr eax, 15
+  mov esi, eax
+  call json_int
+  KEY j_runs
+  mov r14, r12                    ; run start
+.run:
+  cmp r14, r13
+  jae .runs_done
+  cmp r14, r12
+  je .first_run
+  KEY j_comma
+.first_run:
+  mov rax, [styles]
+  mov r15d, [rax + r14 * 4]
+  mov rdi, r14
+  mov rsi, r13
+  call run_end
+  mov [LOC], rax                  ; run end
+  KEY j_text
+  mov rdi, [text]
+  add rdi, r14
+  mov rsi, [LOC]
+  sub rsi, r14
+  call json_string
+  FLAG j_bold, ST_BOLD
+  FLAG j_italic, ST_ITALIC
+  FLAG j_under, ST_UNDERLINE
+  FLAG j_serif, ST_SERIF
+  KEY j_size
+  mov eax, r15d
+  shr eax, 3
+  and eax, 7
+  lea rcx, [json_pt]
+  movzx esi, byte [rcx + rax]
+  call json_int
+  KEY j_colour
+  mov esi, r15d
+  shr esi, 8
+  and esi, 7
+  call json_int
+  KEY j_close_run
+  mov r14, [LOC]
+  jmp .run
+.runs_done:
+  KEY j_close_par
+  cmp r13, [text_len]
+  jae .end
+  KEY j_comma
+  lea r12, [r13 + 1]
+  jmp .paragraph
+.end:
+  KEY j_close
+  call json_flush
+  xor eax, eax
+  EPILOG
+ENDPROC print_json
+
 PROC print_cstr                   ; rdi
   mov rbx, rdi
   call cstr_len
@@ -2266,6 +2456,14 @@ PROC cli
   mov eax, 1
   EPILOG
 .read:
+  mov rdi, r14
+  lea rsi, [c_json]
+  call str_eq
+  test eax, eax
+  jz .not_json
+  call print_json
+  EPILOG
+.not_json:
   mov rdi, r14
   lea rsi, [c_markdown]
   call str_eq
