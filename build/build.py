@@ -144,8 +144,7 @@ def build_plugins(target, core_lib, libs, release):
             run(find_tool("lld-link") + ["/dll", "/noentry", "/machine:x64", "/opt:ref",
                                          f"/out:out/win64/plugins/{name}.dll"]
                 + ([] if release else ["/debug"])
-                + [f"/export:{n}" for n in re.findall(r"^\s*PLUGIN_EXPORT\s+(sf_\w+)", "".join(
-                    open(os.path.join(ROOT, f), encoding="utf-8").read() for f in files), re.M)]
+                + ["/export:office_plugin_init"]
                 + objs + [core_lib] + libs)
         else:
             # our loader needs a SysV hash table and no imports

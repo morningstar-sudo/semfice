@@ -249,7 +249,7 @@ Ghi chú:
   - Đối tượng nhúng: `doc_register_object_type` (vd. Chart, 3D Viewport) với `on_render` (vào tile dirty), `on_input`, `on_serialize` / `on_deserialize`. Lưu **kèm ảnh preview tĩnh** để máy không có plugin vẫn xem được.
 
 Yêu cầu kỹ thuật:
-- **ABI ở ranh giới plugin phải là C ABI của OS** (SysV trên Linux, Win64 trên Windows), không phải ABI nội bộ, nếu muốn nhận plugin C/Rust. Mọi hàm trong `HostAPI` cần vỏ bọc như macro `EXPORT`. Plugin `pdf` hiện dùng ABI nội bộ và phải chuyển sang.
+- **ABI ở ranh giới plugin phải là C ABI của OS** (SysV trên Linux, Win64 trên Windows), không phải ABI nội bộ, nếu muốn nhận plugin C/Rust. Mọi hàm trong `HostAPI` cần vỏ bọc như macro `EXPORT`. Plugin `pdf` đã dùng ABI này (`inc/addin.inc`).
 - `HostAPI` và `PluginInfo` bắt đầu bằng `struct_size` và `abi_version` để thêm hàm mà không vỡ plugin cũ.
 - **Linux không có `dlopen`:** bộ nạp tự viết chỉ nhận plugin tự chứa (không `DT_NEEDED`, không TLS). Plugin C/Rust phải build freestanding (`-nostdlib -fPIC -fvisibility=hidden -Wl,-Bsymbolic --hash-style=sysv`); bộ nạp cần thêm `R_X86_64_64` / `GLOB_DAT` trỏ nội bộ.
 - `plugins.cfg` và plugin do người dùng cài nằm ở thư mục cấu hình riêng của người dùng, vì thư mục cài đặt (vd. `Program Files`) thường không ghi được.
@@ -268,7 +268,7 @@ Yêu cầu kỹ thuật:
 
 | Bước | Nội dung | Phụ thuộc |
 |---|---|---|
-| P1 | C ABI ổn định, `office_plugin_init`, chuyển `pdf` sang, CLI `plugin list/enable/disable` | — |
+| P1 | **Xong:** C ABI ổn định, `office_plugin_init`, `pdf` đã chuyển, CLI `plugin list/enable/disable`. `HostAPI` mới chỉ có tên ứng dụng; chưa nạp plugin ngoài bản phát hành | — |
 | P2 | Hàm UI trong `HostAPI` | `ui/` ribbon (Home/View) + theme sáng/tối. Còn: combo, gallery, dialog, hộp chọn file |
 | P3 | Đối tượng nhúng + preview | Định dạng native, tile của vùng tài liệu |
 | P4 | Worker + sandbox hai OS | P1 |

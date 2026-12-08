@@ -58,6 +58,8 @@ extern hist_redo
 extern pal_read_file
 extern pal_write_file
 extern asset_map
+extern export_text
+extern addin_command
 extern text_set_font
 extern grapheme_set_table
 extern grapheme_next
@@ -100,8 +102,6 @@ extern fmt_dec
 extern pt_free
 extern hist_free
 extern pal_eprint
-extern plugin_load
-extern plugin_symbol
 extern text_find
 
 %define FONT_PX     18
@@ -190,11 +190,8 @@ c_dash_o:   db "-o", 0
 c_markdown: db "--markdown", 0
 md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
+c_plugin:   db "plugin", 0
 c_pages:    db "--pages", 0
-plugin_pdf: db "plugins/pdf", 0
-n_abi:      db "sf_abi", 0
-n_export:   db "sf_pdf_export", 0
-n_free:     db "sf_free", 0
 s_exported: db "Exported to PDF", 0
 ; Ctrl+letter behind each CMD_* in order
 command_keys: db "SPZYXCVFHTEBIUGKNOSLMRJ"
@@ -218,7 +215,6 @@ face_serifz: db "assets/fonts/NotoSerif-BoldItalic.ttf", 0
 ext_adoc:   db ".adoc", 0
 magic_doc:  db "SFDOC1", 0, 0
 s_plain:    db "Saved as plain text: formatting is kept only in .adoc files", 0
-s_nopdf:    db "PDF export is not available (plugins/pdf is missing)", 0
 s_pdffail:  db "Could not export the PDF", 0
 e_open:     db "word: cannot read that file (missing, unreadable or not UTF-8)", 10, 0
 e_write:    db "word: cannot write the file", 10, 0
@@ -279,8 +275,6 @@ query:      resb FIELD_MAX + MAX_KEYS * 4 + 8
 repl:       resb FIELD_MAX + MAX_KEYS * 4 + 8
 alignb 8
 face_files: resq 16               ; {file, length} per face, for the PDF
-pdf_export: resq 1
-pdf_free:   resq 1
 pdf_name:   resb 4200
 mouse_x:    resd 1
 mouse_y:    resd 1
@@ -1587,49 +1581,9 @@ PROC bar_key
   EPILOG
 ENDPROC bar_key
 
-; load_pdf() -> eax=1 when the plugin is ready (loaded on first use)
-PROC load_pdf
-  cmp qword [pdf_export], 0
-  jne .ready
-  lea rdi, [plugin_pdf]
-  call plugin_load
-  test rax, rax
-  jz .no
-  mov rbx, rax
-  mov rdi, rax
-  lea rsi, [n_abi]
-  call plugin_symbol
-  test rax, rax
-  jz .no
-  call rax
-  cmp eax, 4                      ; plugin interface version
-  jne .no
-  mov rdi, rbx
-  lea rsi, [n_free]
-  call plugin_symbol
-  test rax, rax
-  jz .no
-  mov [pdf_free], rax
-  mov rdi, rbx
-  lea rsi, [n_export]
-  call plugin_symbol
-  test rax, rax
-  jz .no
-  mov [pdf_export], rax
-.ready:
-  mov eax, 1
-  EPILOG
-.no:
-  xor eax, eax
-  EPILOG
-ENDPROC load_pdf
-
 ; export_to(rdi=path) -> rax=0 on success, else the message to show
 PROC export_to
   mov r12, rdi
-  call load_pdf
-  test eax, eax
-  jz .missing
   cmp qword [face_files], 0
   je .fail
   call sync_text
@@ -1637,22 +1591,8 @@ PROC export_to
   mov rsi, [text_len]
   lea rdx, [face_files]
   mov rcx, [styles]
-  call [pdf_export]
-  test rax, rax
-  jz .fail
-  mov r13, rax
-  mov rdi, r12
-  mov rsi, rax
-  call pal_write_file
-  mov r14d, eax
-  mov rdi, r13
-  call [pdf_free]
-  test r14d, r14d
-  jz .fail
-  xor eax, eax
-  EPILOG
-.missing:
-  lea rax, [s_nopdf]
+  mov r8, r12
+  call export_text
   EPILOG
 .fail:
   lea rax, [s_pdffail]
@@ -4751,6 +4691,16 @@ PROC app_main, 48
   COMMAND c_edit
   COMMAND c_export
   COMMAND c_render
+  mov rdi, r12
+  lea rsi, [c_plugin]
+  call str_eq
+  test eax, eax
+  jz .not_plugin
+  mov rdi, r13
+  mov rsi, r14
+  call addin_command
+  EPILOG
+.not_plugin:
 
   mov rdi, r12
   lea rsi, [arg_script]

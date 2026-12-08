@@ -26,6 +26,7 @@ extern grapheme_set_table
 extern grapheme_next
 extern grapheme_prev
 extern asset_map
+extern addin_command
 extern text_set_font
 extern text_measure
 extern cmd_new
@@ -164,6 +165,7 @@ face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
+c_plugin:    db "plugin", 0
 c_sheet:     db "--sheet", 0
 book_magic:  db "SFBOOK1", 0
 s_sheetname: db "Sheet", 0
@@ -4741,6 +4743,16 @@ PROC app_main, 32
     test eax, eax
     jnz %2
   %endmacro
+  mov rdi, r12
+  lea rsi, [c_plugin]
+  call str_eq
+  test eax, eax
+  jz .not_plugin
+  mov rdi, r13
+  mov rsi, r14
+  call addin_command
+  EPILOG
+.not_plugin:
   COMMAND_WORD c_eval, .eval
   COMMAND_WORD c_export, .export
   COMMAND_WORD c_query, .query

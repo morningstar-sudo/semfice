@@ -32,6 +32,7 @@ extern grapheme_prev
 extern linebreak
 extern linebreak_set_table
 extern asset_map
+extern addin_command
 extern export_pages
 extern pdf_beside
 extern text_set_font
@@ -158,6 +159,7 @@ break_path:  db "assets/unicode/linebreak.bin", 0
 magic:       db "SFSLD1", 0, 0
 c_outline:   db "outline", 0
 c_render:    db "render", 0
+c_plugin:    db "plugin", 0
 c_script:    db "--script", 0
 c_export:    db "export", 0
 ext_bmp:     db ".bmp", 0
@@ -3616,6 +3618,16 @@ PROC app_main, 48
   call cmd_new
   mov [cmds], rax
 
+  mov rdi, r12
+  lea rsi, [c_plugin]
+  call str_eq
+  test eax, eax
+  jz .not_plugin
+  mov rdi, r13
+  mov rsi, r14
+  call addin_command
+  EPILOG
+.not_plugin:
   mov rdi, r12
   lea rsi, [c_outline]
   call str_eq

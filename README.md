@@ -74,6 +74,12 @@ Headless:
 pictures are on the ribbon; drag either end of a line. Headless: `slides outline FILE`,
 `slides render FILE OUT.bmp [N]`, `slides export FILE OUT.pdf` (also `Ctrl+P`).
 
+## Add-ins
+
+`word plugin list`, `word plugin disable pdf`, `word plugin enable pdf` (the
+setting is shared by the three programs). The interface is described in
+`inc/addin.inc`. Only plugins shipped with a release are loaded.
+
 ## Releases
 
 Every push to `main` builds and tests `windows_x86_64_<version>.zip` and

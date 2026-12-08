@@ -2,12 +2,17 @@ import ctypes
 import os
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = "win64" if os.name == "nt" else "linux"
 OUT = os.path.join(ROOT, "out", TARGET)
+
+
+# the applications must not read (or change) the settings of whoever runs this
+os.environ["SEMFICE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="semfice-config-")
 
 
 def pytest_sessionstart(session):

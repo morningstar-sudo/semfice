@@ -1,54 +1,101 @@
-; PDF of pages recorded as render commands, through the plugin (loaded on
-; first use).
+; PDF export through the "pdf" add-in, loaded on first use.
 %include "inc/abi.inc"
+%include "inc/addin.inc"
 extern plugin_load
 extern plugin_symbol
 extern pal_write_file
+extern addin_disabled
 
 section .rodata
-plugin_pdf: db "plugins/pdf", 0
-n_free:     db "sf_free", 0
-n_draw:     db "sf_pdf_draw", 0
-s_nopdf:    db "PDF export is not available (plugins/pdf is missing)", 0
-s_pdffail:  db "Could not export the PDF", 0
+plugin_pdf:  db "plugins/pdf", 0
+n_init:      db "office_plugin_init", 0
+n_pdf:       db "pdf", 0
+n_app:       db "semfice", 0
+s_nopdf:     db "PDF export is not available (plugins/pdf is missing)", 0
+s_off:       db "PDF export is turned off (plugins/pdf: run with 'plugin enable pdf')", 0
+s_pdffail:   db "Could not export the PDF", 0
 
 section .bss
 alignb 8
-draw_call:  resq 1
-free_call:  resq 1
+host:        resb HOST_BYTES
+pdf_api:     resq 1               ; the add-in's table
+out_length:  resq 1
 
 section .text
 
-PROC load_plugin                  ; -> eax=1 when ready
-  cmp qword [draw_call], 0
+; load_addin() -> rax=0 when ready, else why not
+PROC load_addin
+  lea rdi, [n_pdf]
+  call addin_disabled
+  test eax, eax
+  jnz .off
+  cmp qword [pdf_api], 0
   jne .ready
   lea rdi, [plugin_pdf]
   call plugin_load
   test rax, rax
-  jz .no
-  mov rbx, rax
+  jz .missing
   mov rdi, rax
-  lea rsi, [n_free]
+  lea rsi, [n_init]
   call plugin_symbol
   test rax, rax
-  jz .no
-  mov [free_call], rax
-  mov rdi, rbx
-  lea rsi, [n_draw]
-  call plugin_symbol
+  jz .missing
+  mov dword [host + HOST_SIZE], HOST_BYTES
+  mov dword [host + HOST_ABI], ADDIN_ABI
+  lea rcx, [n_app]
+  mov [host + HOST_APP], rcx
+  lea rdi, [host]
+  CCALL
   test rax, rax
-  jz .no
-  mov [draw_call], rax
+  jz .missing
+  cmp dword [rax + PI_SIZE], PI_BYTES
+  jb .missing
+  cmp dword [rax + PI_ABI], ADDIN_ABI
+  jne .missing
+  mov rax, [rax + PI_API]
+  test rax, rax
+  jz .missing
+  cmp dword [rax + PDF_SIZE], PDF_BYTES
+  jb .missing
+  mov [pdf_api], rax
 .ready:
-  mov eax, 1
-  EPILOG
-.no:
   xor eax, eax
   EPILOG
-ENDPROC load_plugin
+.off:
+  lea rax, [s_off]
+  EPILOG
+.missing:
+  lea rax, [s_nopdf]
+  EPILOG
+ENDPROC load_addin
+
+; save_document(rdi=document or 0, rsi=path): writes it (the length is in
+; out_length) and gives it back to the add-in -> rax=0 or the message
+PROC save_document
+  mov r12, rdi
+  mov r13, rsi
+  test r12, r12
+  jz .fail
+  mov rdi, r13
+  mov rsi, r12
+  mov rdx, [out_length]
+  call pal_write_file
+  mov r13d, eax
+  mov rdi, r12
+  mov rax, [pdf_api]
+  mov rax, [rax + PDF_FREE]
+  CCALL
+  test r13d, r13d
+  jz .fail
+  xor eax, eax
+  EPILOG
+.fail:
+  lea rax, [s_pdffail]
+  EPILOG
+ENDPROC save_document
 
 ; export_pages(rdi=command buffer, rsi=u32 end record of each page, edx=pages,
-;              ecx=width << 16 | height, r8={file, length}[4] faces, r9=path)
+;              ecx=width << 16 | height, r8={file, length}[8] faces, r9=path)
 ;     -> rax=0 on success, else a message to show
 PROC export_pages, 48
   mov rbx, rdi
@@ -57,35 +104,50 @@ PROC export_pages, 48
   mov r14d, ecx
   mov r15, r8
   mov [LOC], r9
-  call load_plugin
-  test eax, eax
-  jz .missing
+  call load_addin
+  test rax, rax
+  jnz .done
   mov rdi, [rbx]                  ; the records
   mov rsi, r12
   mov edx, r13d
   mov rcx, r15
   mov r8d, r14d
-  call [draw_call]
-  test rax, rax
-  jz .fail
-  mov r12, rax
-  mov rdi, [LOC]
-  mov rsi, rax
-  call pal_write_file             ; rdx is the length already
-  mov r13d, eax
-  mov rdi, r12
-  call [free_call]
-  test r13d, r13d
-  jz .fail
-  xor eax, eax
-  EPILOG
-.missing:
-  lea rax, [s_nopdf]
-  EPILOG
-.fail:
-  lea rax, [s_pdffail]
+  lea r9, [out_length]
+  mov rax, [pdf_api]
+  mov rax, [rax + PDF_DRAW]
+  CCALL
+  mov rdi, rax
+  mov rsi, [LOC]
+  call save_document
+.done:
   EPILOG
 ENDPROC export_pages
+
+; export_text(rdi=text, rsi=length, rdx=faces, rcx=styles, r8=path)
+;     -> rax=0 on success, else a message to show
+PROC export_text, 48
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, rdx
+  mov r14, rcx
+  mov r15, r8
+  call load_addin
+  test rax, rax
+  jnz .done
+  mov rdi, rbx
+  mov rsi, r12
+  mov rdx, r13
+  mov rcx, r14
+  lea r8, [out_length]
+  mov rax, [pdf_api]
+  mov rax, [rax + PDF_TEXT]
+  CCALL
+  mov rdi, rax
+  mov rsi, r15
+  call save_document
+.done:
+  EPILOG
+ENDPROC export_text
 
 ; pdf_beside(rdi=file path, rsi=out of 4200 bytes) -> rax=out: the same name
 ; with the extension ".pdf"

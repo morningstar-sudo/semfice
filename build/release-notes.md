@@ -14,6 +14,9 @@ files with more than one sheet need this version.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**Add-ins:** the PDF plugin now uses the add-in interface (`inc/addin.inc`);
+`word plugin list | enable | disable`.
+
 **New in `word`:** a Serif button (Noto Serif, also embedded in the PDF).
 Page view (View tab): A4 sheets with margins. PDF line
 spacing now matches the screen. Indent and Outdent on the Layout tab, also in the PDF.

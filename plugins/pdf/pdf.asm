@@ -2,14 +2,12 @@
 ; CID fonts with a ToUnicode map, so text can be selected and searched.
 ; Faces are subset to the glyphs used (subset.asm). No compression yet.
 ;
-; sf_abi() -> 4
-; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx={file, length}[4] faces
-;               (regular, bold, italic, bold italic; only regular is required),
-;               rcx=one 32-bit style per text byte, or 0)
-;     -> rax=document or 0, rdx=its length
-; sf_pdf_draw(records, page ends, pages, faces, size): pages drawn from a
-;     render command buffer (see pdf_draw)
-; sf_free(rdi)   releases the document
+; An add-in (inc/addin.inc): office_plugin_init returns the table below.
+;   export_text(UTF-8 text, length, {file, length}[8] faces (only the first is
+;               required), one 32-bit style per text byte or 0, &length)
+;   draw(render command records, end record of each page, pages, faces,
+;        width << 16 | height in points, &length)
+;   free(document)
 ; Style: bit 0 bold, 1 italic, 2 underline, 3-5 size code, 6-7 alignment,
 ; 8-10 colour, 11-12 list (bullets, numbers), 13-14 line spacing,
 ; 15-17 indent steps, 18 serif.
@@ -17,6 +15,7 @@
 %include "inc/abi.inc"
 %include "inc/font.inc"
 %include "inc/gfx.inc"
+%include "inc/addin.inc"
 extern heap_alloc
 extern heap_free
 extern heap_realloc
@@ -1415,14 +1414,69 @@ PROC release
   EPILOG
 ENDPROC release
 
-PLUGIN_EXPORT sf_abi, plugin_abi
-PLUGIN_EXPORT sf_pdf_export, pdf_export
-PLUGIN_EXPORT sf_pdf_draw, pdf_draw
-PLUGIN_EXPORT sf_free, plugin_free
+PLUGIN_EXPORT office_plugin_init, plugin_init_entry
 
-LEAF plugin_abi
-  mov eax, 4
+; the C ABI faces of the functions
+EXPORT addin_pdf_init, plugin_init
+EXPORT addin_pdf_text, pdf_text_call
+EXPORT addin_pdf_draw, pdf_draw_call
+EXPORT addin_pdf_free, plugin_free
+
+section .rodata
+a_name:    db "pdf", 0
+a_version: db "1", 0
+section .bss
+alignb 8
+a_info:    resb PI_BYTES
+a_api:     resb PDF_BYTES
+section .text
+
+; (kept as its own label: the export list names it)
+plugin_init_entry:
+  jmp addin_pdf_init
+
+; plugin_init(rdi=HostAPI) -> rax=PluginInfo or 0
+LEAF plugin_init
+  xor eax, eax
+  test rdi, rdi
+  jz .done
+  cmp dword [rdi + HOST_SIZE], HOST_BYTES
+  jb .done
+  cmp dword [rdi + HOST_ABI], ADDIN_ABI
+  jne .done
+  mov dword [a_api + PDF_SIZE], PDF_BYTES
+  lea rax, [addin_pdf_text]
+  mov [a_api + PDF_TEXT], rax
+  lea rax, [addin_pdf_draw]
+  mov [a_api + PDF_DRAW], rax
+  lea rax, [addin_pdf_free]
+  mov [a_api + PDF_FREE], rax
+  mov dword [a_info + PI_SIZE], PI_BYTES
+  mov dword [a_info + PI_ABI], ADDIN_ABI
+  lea rax, [a_name]
+  mov [a_info + PI_NAME], rax
+  lea rax, [a_version]
+  mov [a_info + PI_VERSION], rax
+  lea rax, [a_api]
+  mov [a_info + PI_API], rax
+  lea rax, [a_info]
+.done:
   ret
+
+; the length comes back through a pointer, as C wants it
+PROC pdf_text_call
+  mov rbx, r8
+  call pdf_export
+  mov [rbx], rdx
+  EPILOG
+ENDPROC pdf_text_call
+
+PROC pdf_draw_call
+  mov rbx, r9
+  call pdf_draw
+  mov [rbx], rdx
+  EPILOG
+ENDPROC pdf_draw_call
 
 ; prepare(rdi=face table) -> eax=1: fresh state, fonts open
 PROC prepare
