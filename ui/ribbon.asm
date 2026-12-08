@@ -59,6 +59,7 @@ g_cells:    db "Cells", 0
 s_indent:   db "Indent", 0
 s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
+s_serif:    db "Serif", 0
 s_general:  db "General", 0
 s_fixed:    db "0.00", 0
 s_commas:   db "#,##0", 0
@@ -134,6 +135,7 @@ home:
   ITEM R_BUTTON, CMD_UNDERLINE, s_under
   ITEM R_BUTTON, CMD_GROW, s_grow
   ITEM R_BUTTON, CMD_SHRINK, s_shrink
+  ITEM R_BUTTON, CMD_SERIF, s_serif
   ITEM R_GROUP, 0, g_font
   ITEM R_BUTTON, CMD_UNDO, s_undo
   ITEM R_BUTTON, CMD_REDO, s_redo

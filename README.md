@@ -34,10 +34,11 @@ Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
 files.
 
 Paragraphs can be indented (Layout tab) and the View tab shows A4 pages.
-No font choice yet. A file that is not
+The Serif button switches between Noto Sans and Noto Serif; system fonts
+are not read yet. A file that is not
 valid UTF-8 is not opened and is never overwritten.
 
-The bundled fonts are Noto Sans, under the SIL Open Font License
+The bundled fonts are Noto Sans and Noto Serif, under the SIL Open Font License
 (`assets/fonts/OFL.txt`).
 
 ## Spreadsheet

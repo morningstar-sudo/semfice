@@ -2,7 +2,7 @@
 ; CID fonts with a ToUnicode map, so text can be selected and searched.
 ; Faces are subset to the glyphs used (subset.asm). No compression yet.
 ;
-; sf_abi() -> 3
+; sf_abi() -> 4
 ; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx={file, length}[4] faces
 ;               (regular, bold, italic, bold italic; only regular is required),
 ;               rcx=one 32-bit style per text byte, or 0)
@@ -12,7 +12,8 @@
 ; sf_free(rdi)   releases the document
 ; Style: bit 0 bold, 1 italic, 2 underline, 3-5 size code, 6-7 alignment,
 ; 8-10 colour, 11-12 list (bullets, numbers), 13-14 line spacing,
-; 15-17 indent steps.
+; 15-17 indent steps, 18 serif.
+; Faces: 0-3 Noto Sans (regular, bold, italic, both), 4-7 Noto Serif.
 %include "inc/abi.inc"
 %include "inc/font.inc"
 %include "inc/gfx.inc"
@@ -61,6 +62,12 @@ t_name0:    db "SEMFIC+NotoSans", 0
 t_name1:    db "SEMFIC+NotoSans-Bold", 0
 t_name2:    db "SEMFIC+NotoSans-Italic", 0
 t_name3:    db "SEMFIC+NotoSans-BoldItalic", 0
+t_name4:    db "SEMFIC+NotoSerif", 0
+t_name5:    db "SEMFIC+NotoSerif-Bold", 0
+t_name6:    db "SEMFIC+NotoSerif-Italic", 0
+t_name7:    db "SEMFIC+NotoSerif-BoldItalic", 0
+face_names: dd t_name0 - t_name0, t_name1 - t_name0, t_name2 - t_name0, t_name3 - t_name0
+            dd t_name4 - t_name0, t_name5 - t_name0, t_name6 - t_name0, t_name7 - t_name0
 t_type0_a:  db "<< /Type /Font /Subtype /Type0 /BaseFont /", 0
 t_type0_b:  db " /Encoding /Identity-H /DescendantFonts [", 0
 t_type0_c:  db " 0 R] /ToUnicode ", 0
@@ -155,11 +162,11 @@ out:        resb B_SIZE           ; the document
 body:       resb B_SIZE           ; content streams of all pages
 cmap:       resb B_SIZE
 failed:     resd 1
-fonts:      resq 4                ; parsed faces (0 when absent)
-files:      resq 8                ; {pointer, length} per face
-used:       resq 4                ; u32[65536] per face: code point + 1
-present:    resd 4                ; face appears in the document
-base_obj:   resd 4                ; first of its five objects
+fonts:      resq 8                ; parsed faces (0 when absent)
+files:      resq 16               ; {pointer, length} per face
+used:       resq 8                ; u32[65536] per face: code point + 1
+present:    resd 8                ; face appears in the document
+base_obj:   resd 8                ; first of its five objects
 offsets:    resq 1                ; u64 per object
 page_start: resq 1                ; u64[PAGE_MAX + 1] into body
 page_count: resq 1
@@ -318,6 +325,10 @@ ENDPROC puthex
 LEAF face_of
   mov eax, edi
   and eax, 3
+  test edi, 0x40000               ; serif
+  jz .family
+  or eax, 4
+.family:
   lea rcx, [fonts]
   cmp qword [rcx + rax * 8], 0
   jne .done
@@ -336,19 +347,10 @@ LEAF pt_of
 
 ; name_of(eax=face) -> rsi=PDF name
 LEAF name_of
-  lea rsi, [t_name0]
-  cmp eax, 1
-  jne .n2
-  lea rsi, [t_name1]
-.n2:
-  cmp eax, 2
-  jne .n3
-  lea rsi, [t_name2]
-.n3:
-  cmp eax, 3
-  jne .done
-  lea rsi, [t_name3]
-.done:
+  lea rsi, [face_names]
+  movsxd rsi, dword [rsi + rax * 4]
+  lea rax, [t_name0]
+  add rsi, rax
   ret
 
 ; run_end(edi=first glyph, esi=count) -> eax=end of the run with one face,
@@ -1225,7 +1227,7 @@ PROC write_document, 16
   add eax, 5
 .unused:
   inc ecx
-  cmp ecx, 4
+  cmp ecx, 8
   jb .number
   mov [LOC], eax                  ; first page object
 
@@ -1259,7 +1261,7 @@ PROC write_document, 16
   call write_face
 .face_next:
   inc ebx
-  cmp ebx, 4
+  cmp ebx, 8
   jb .face
 
   xor r12d, r12d                  ; page
@@ -1288,7 +1290,7 @@ PROC write_document, 16
   PUT out, t_ref
 .resource_next:
   inc ebx
-  cmp ebx, 4
+  cmp ebx, 8
   jb .resource
   cmp dword [image_n], 0
   je .no_images
@@ -1402,7 +1404,7 @@ PROC release
   call heap_free
   mov qword [r12 + rbx * 8], 0
   inc ebx
-  cmp ebx, 4
+  cmp ebx, 8
   jb .face
   mov rdi, [offsets]
   call heap_free
@@ -1419,14 +1421,14 @@ PLUGIN_EXPORT sf_pdf_draw, pdf_draw
 PLUGIN_EXPORT sf_free, plugin_free
 
 LEAF plugin_abi
-  mov eax, 3
+  mov eax, 4
   ret
 
 ; prepare(rdi=face table) -> eax=1: fresh state, fonts open
 PROC prepare
   mov rsi, rdi                    ; keep a copy of the face table
   lea rdi, [files]
-  mov ecx, 8
+  mov ecx, 16
   rep movsq
   xor eax, eax
   mov [out + B_LEN], rax
@@ -1445,6 +1447,8 @@ PROC prepare
   mov dword [para_first], 1
   mov [present], rax
   mov [present + 8], rax
+  mov [present + 16], rax
+  mov [present + 24], rax
   mov dword [present], 1          ; the regular face is always there
 
   xor ebx, ebx
@@ -1473,7 +1477,7 @@ PROC prepare
   rep stosd
 .opened:
   inc ebx
-  cmp ebx, 4
+  cmp ebx, 8
   jb .open
   cmp qword [fonts], 0
   je .fail
@@ -1712,7 +1716,7 @@ PROC draw_words, 32
   cmp dword [rbx + 16], 0
   je .done
   movzx eax, word [rbx + 22]      ; face, regular when that one is missing
-  and eax, 3
+  and eax, 7
   lea rcx, [fonts]
   cmp qword [rcx + rax * 8], 0
   jne .face

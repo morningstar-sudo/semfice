@@ -221,7 +221,7 @@ cur_sheet:   resd 1
 staged_count: resd 1
 copy_sheet:  resd 1
 alignb 8
-face_files:  resq 8               ; {pointer, length} of the faces
+face_files:  resq 16              ; {pointer, length} of the faces
 page_ends:   resd MAX_PAGES
 page_count:  resd 1
 pdf_name:    resb 4200

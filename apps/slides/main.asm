@@ -198,7 +198,7 @@ snapshot:    resd 1               ; serialising for undo: pictures by number
 alignb 8
 images:      resb MAX_IMAGES * IM_SIZE
 alignb 8
-face_files:  resq 8               ; {pointer, length} of the faces
+face_files:  resq 16              ; {pointer, length} of the faces
 page_ends:   resd MAX_SLIDES
 pdf_name:    resb 4200
 drag_saved:  resd 1               ; an undo step was recorded for it

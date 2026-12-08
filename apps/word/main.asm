@@ -153,6 +153,7 @@ extern text_find
 %define ST_LIST      0x1800        ; 1 bullets, 2 numbers  (<< 11)
 %define ST_SPACING   0x6000        ; 1.0, 1.15, 1.5, 2.0   (<< 13)
 %define ST_INDENT    0x38000       ; 0..7 steps from the margin (<< 15)
+%define ST_SERIF     0x40000       ; Noto Serif instead of Noto Sans
 %define INDENT_STEP  40
 %define LIST_INDENT  30
 %define SCROLL_W     8
@@ -210,6 +211,10 @@ size_down:  db 7, 0, 1, 2, 0, 0, 6, 6
 face_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
 face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
+face_serif:  db "assets/fonts/NotoSerif-Regular.ttf", 0
+face_serifb: db "assets/fonts/NotoSerif-Bold.ttf", 0
+face_serifi: db "assets/fonts/NotoSerif-Italic.ttf", 0
+face_serifz: db "assets/fonts/NotoSerif-BoldItalic.ttf", 0
 ext_adoc:   db ".adoc", 0
 magic_doc:  db "SFDOC1", 0, 0
 s_plain:    db "Saved as plain text: formatting is kept only in .adoc files", 0
@@ -273,7 +278,7 @@ repl_len:   resd 1
 query:      resb FIELD_MAX + MAX_KEYS * 4 + 8
 repl:       resb FIELD_MAX + MAX_KEYS * 4 + 8
 alignb 8
-face_files: resq 8                ; {file, length} per face, for the PDF
+face_files: resq 16               ; {file, length} per face, for the PDF
 pdf_export: resq 1
 pdf_free:   resq 1
 pdf_name:   resb 4200
@@ -677,7 +682,11 @@ LEAF font_param
   lea rcx, [size_px]
   movzx eax, byte [rcx + rax]
   call scale
+  mov ecx, edi
+  and ecx, ST_SERIF
+  shr ecx, 16                     ; 0x40000 -> face bit 4
   and edi, ST_BOLD | ST_ITALIC
+  or edi, ecx
   shl edi, 16
   or eax, edi
   ret
@@ -1593,7 +1602,7 @@ PROC load_pdf
   test rax, rax
   jz .no
   call rax
-  cmp eax, 3                      ; plugin interface version
+  cmp eax, 4                      ; plugin interface version
   jne .no
   mov rdi, rbx
   lea rsi, [n_free]
@@ -2311,6 +2320,12 @@ PROC extra_command
   call dlg_active
   test eax, eax
   jnz .done
+  cmp ebx, CMD_SERIF
+  jne .not_serif
+  mov edi, ST_SERIF
+  call toggle
+  jmp .done
+.not_serif:
   cmp ebx, CMD_INDENT
   jne .not_indent
   mov edi, 1
@@ -4470,7 +4485,7 @@ PROC open_document
   jae .runs_checked
   mov ebx, [r15 + rax * 8 + 4]
   add rdx, rbx
-  cmp dword [r15 + rax * 8 + 8], 0x40000
+  cmp dword [r15 + rax * 8 + 8], 0x80000
   jae .fail
   inc eax
   jmp .check_run
@@ -4719,6 +4734,10 @@ PROC app_main, 48
   FACE ST_BOLD, face_bold
   FACE ST_ITALIC, face_italic
   FACE ST_BOLD | ST_ITALIC, face_both
+  FACE 4, face_serif
+  FACE 5, face_serifb
+  FACE 6, face_serifi
+  FACE 7, face_serifz
 
   ; subcommands run without any window
   %macro COMMAND 1

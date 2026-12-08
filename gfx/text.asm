@@ -16,7 +16,7 @@ extern font_render
 
 section .bss
 alignb 16
-faces:   resq 4
+faces:   resq 8                   ; bold | italic << 1 | serif << 2
 used:    resd 1
 cache:   resq SLOTS * 2           ; key (glyph << 32 | size) + 1, bitmap
 
@@ -38,10 +38,10 @@ PROC cache_flush
   EPILOG
 ENDPROC cache_flush
 
-; text_set_face(edi=slot 0..3, rsi=file data or 0, rdx=length) -> eax=1 ok
+; text_set_face(edi=slot 0..7, rsi=file data or 0, rdx=length) -> eax=1 ok
 PROC text_set_face
   mov ebx, edi
-  and ebx, 3
+  and ebx, 7
   mov r12, rsi
   mov r13, rdx
   call cache_flush
@@ -76,7 +76,7 @@ ENDPROC text_set_font
 LEAF face_of
   mov eax, esi
   shr eax, 16
-  and eax, 3
+  and eax, 7
   lea rcx, [faces]
   mov rax, [rcx + rax * 8]
   test rax, rax
