@@ -50,6 +50,10 @@
 %define CMD_ADD_LINE   52
 %define CMD_ADD_ARROW  53
 %define CMD_ADD_PICTURE 54
+%define CMD_ROW_INSERT 55
+%define CMD_ROW_DELETE 56
+%define CMD_COL_INSERT 57
+%define CMD_COL_DELETE 58
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

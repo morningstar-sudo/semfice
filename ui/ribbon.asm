@@ -48,6 +48,11 @@ g_zoom:    db "Zoom", 0
 s_none:    db 0
 s_sum:      db "Sum", 0
 s_line:     db "Line", 0
+s_addrow:   db "Insert row", 0
+s_delrow:   db "Delete row", 0
+s_addcol:   db "Insert col", 0
+s_delcol:   db "Delete col", 0
+g_cells:    db "Cells", 0
 s_picture:  db "Picture", 0
 s_arrow:    db "Arrow", 0
 s_fill:     db "Fill down", 0
@@ -140,6 +145,11 @@ sheet_home:
   ITEM R_BUTTON, CMD_SUM, s_sum
   ITEM R_BUTTON, CMD_FILL, s_fill
   ITEM R_GROUP, 0, g_calc
+  ITEM R_BUTTON, CMD_ROW_INSERT, s_addrow
+  ITEM R_BUTTON, CMD_ROW_DELETE, s_delrow
+  ITEM R_BUTTON, CMD_COL_INSERT, s_addcol
+  ITEM R_BUTTON, CMD_COL_DELETE, s_delcol
+  ITEM R_GROUP, 0, g_cells
   ITEM R_END, 0, s_home
 slide_home:
   ITEM R_BUTTON, CMD_SLIDE_NEW, s_newslide

@@ -555,3 +555,76 @@ def test_an_empty_or_huge_sheet_and_ctrl_p(tmp_path):
     assert not (tmp_path / "far.pdf").exists()
     script(tmp_path, "5" + ENTER + ctrl("p"))
     assert (tmp_path / "s.pdf").read_bytes()[:5] == b"%PDF-"
+
+
+ROWS, COLUMNS = 0, 1
+
+
+@pytest.mark.parametrize("formula,axis,at,delta,want", [
+    ("=A1+A5", ROWS, 2, 1, "=A1+A6"), ("=A3", ROWS, 2, 2, "=A5"), ("=$A$5*2", ROWS, 0, 1, "=$A$6*2"),
+    ("=SUM(A1:A10)", ROWS, 4, 3, "=SUM(A1:A13)"), ("=SUM(A1:A10)", ROWS, 4, -3, "=SUM(A1:A7)"),
+    ("=SUM(A3:A10)", ROWS, 0, -4, "=SUM(A1:A6)"), ("=SUM(A1:A10)", ROWS, 7, -9, "=SUM(A1:A7)"),
+    ("=SUM(A3:A5)", ROWS, 2, -3, "=SUM(#REF!)"), ("=SUM(A10:A1)", ROWS, 0, -2, "=SUM(A8:A1)"),
+    ("=A3+B3", ROWS, 2, -1, "=#REF!+#REF!"), ("=A2+A9", ROWS, 2, -1, "=A2+A8"),
+    ("=B1+C1", COLUMNS, 1, 1, "=C1+D1"), ("=A1+C1", COLUMNS, 1, -1, "=A1+B1"),
+    ("=SUM(A1:D2)", COLUMNS, 1, -2, "=SUM(A1:B2)"), ("=B7", COLUMNS, 1, -1, "=#REF!"),
+    ('=IF(A5>0,"A5",SUM( A5 : B6 ))', ROWS, 0, 1, '=IF(A6>0,"A5",SUM( A6 : B7 ))'),
+    ("=1+2", ROWS, 0, 5, "=1+2"),
+])
+def test_references_follow_inserted_and_deleted_lines(lib, formula, axis, at, delta, want):
+    lib.of_sheet_adjust.restype = ctypes.c_size_t
+    lib.of_sheet_adjust.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_void_p]
+    out = ctypes.create_string_buffer(400)
+    raw = formula.encode()
+    n = lib.of_sheet_adjust(raw, len(raw), axis, at, delta, out)
+    assert out.raw[:n].decode() == want
+
+
+def button(ui_lib, command):
+    ui_lib.of_ui_set_profile(2)
+    ui_lib.of_ui_set_tab(0)
+    x, y = buttons(ui_lib, 960)[command]
+    ui_lib.of_ui_set_profile(0)
+    return "\x1d" + chr((x + 4) // 8) + chr((y + 4) // 8) + "\x16"
+
+
+INSERT_ROW, DELETE_ROW, INSERT_COL, DELETE_COL = 55, 56, 57, 58
+# A1:A3 = 1 2 3, B1 = their sum, C3 = A3*10; the cursor ends on A1
+FILL = ("1" + ENTER + "2" + ENTER + "3" + ENTER + HOME + UP + UP + UP + RIGHT + "=SUM(A1:A3)" + ENTER
+        + DOWN + RIGHT + "=A3*10" + ENTER + HOME + UP + UP + UP)
+
+
+def test_insert_and_delete_rows(ui, tmp_path):  # noqa: F811
+    start = [["1", "6"], ["2"], ["3", "", "30"]]
+    assert table(script(tmp_path, FILL)) == start
+    path = script(tmp_path, DOWN + button(ui, INSERT_ROW) + "10" + ENTER)
+    assert table(path) == [["1", "16"], ["10"], ["2"], ["3", "", "30"]]
+    path = script(tmp_path, DOWN + button(ui, DELETE_ROW))
+    assert table(path) == start
+    path = script(tmp_path, DOWN + shift(DOWN) + button(ui, DELETE_ROW))        # two at once
+    assert table(path) == [["1", "1"]]
+
+
+def test_insert_and_delete_rows_can_be_undone(ui, tmp_path):  # noqa: F811
+    before = script(tmp_path, FILL).read_bytes()
+    for command in (INSERT_ROW, DELETE_ROW, INSERT_COL, DELETE_COL):
+        path = script(tmp_path, DOWN + button(ui, command) + ctrl("z"))
+        assert path.read_bytes() == before, command
+        path = script(tmp_path, DOWN + button(ui, command) + ctrl("z") + ctrl("y") + ctrl("z"))
+        assert path.read_bytes() == before, command
+
+
+def test_insert_and_delete_columns_move_widths_too(ui, tmp_path):  # noqa: F811
+    path = script(tmp_path, FILL + drag_header(256, 360))                        # column B: 200 wide
+    assert widths(path) == {1: 200}
+    path = script(tmp_path, button(ui, INSERT_COL))
+    assert widths(path) == {2: 200} and table(path)[0] == ["", "1", "6"]
+    assert excel("eval", path, "--set", "B1=100", "--get", "C1") == "105\n"
+    path = script(tmp_path, button(ui, DELETE_COL))
+    assert widths(path) == {1: 200} and table(path)[0] == ["1", "6"]
+    path = script(tmp_path, RIGHT + button(ui, DELETE_COL) + ctrl("z"))
+    assert widths(path) == {1: 200}                     # undo gives the width back
+    assert table(path)[0] == ["1", "6"]
+    path = script(tmp_path, RIGHT + button(ui, DELETE_COL) + ctrl("z") + ctrl("y"))
+    assert widths(path) == {} and table(path)[0] == ["1"]

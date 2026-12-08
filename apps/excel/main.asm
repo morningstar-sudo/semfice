@@ -58,6 +58,9 @@ extern csv_export
 extern used_bounds
 extern cell_get
 extern put_column
+extern sheet_keys
+extern sheet_adjust
+extern sheet_shift_widths
 extern sheet_width
 extern sheet_set_width
 extern export_pages
@@ -691,6 +694,30 @@ ENDPROC set_cell
 PROC replay
   mov rbx, rdi
   mov r12d, esi
+  cmp dword [rbx + U_ROW], -2
+  jne .not_width
+  test r12d, r12d                 ; redo: the shift that follows drops it
+  jnz .width_done
+  mov rdi, [sheet]
+  mov esi, [rbx + U_COL]
+  mov edx, [rbx + U_NEWLEN]
+  call sheet_set_width
+.width_done:
+  EPILOG
+.not_width:
+  cmp dword [rbx + U_ROW], -1
+  jne .cell
+  mov edx, [rbx + U_NEWLEN]       ; columns were moved: move the widths too
+  test r12d, r12d
+  jnz .shift
+  neg edx
+.shift:
+  mov rdi, [sheet]
+  mov esi, [rbx + U_COL]
+  call sheet_shift_widths
+  mov dword [dirty], 1
+  EPILOG
+.cell:
   mov rcx, [rbx + U_OLD]
   mov r8, [rbx + U_OLDLEN]
   test r12d, r12d
@@ -990,6 +1017,252 @@ PROC type_char, 16
 .done:
   EPILOG
 ENDPROC type_char
+
+; ------------------------------------------------------- rows and columns
+; one cell as it will be: {u32 old row, old column, new row (-1 deleted),
+; new column, text pointer, length}
+%define M_ROW    0
+%define M_COL    4
+%define M_NROW   8
+%define M_NCOL   12
+%define M_TEXT   16
+%define M_LEN    24
+%define M_SIZE   32
+
+; restructure(edi=0 rows / 1 columns, esi=where, edx=inserted (> 0) or
+;             deleted (< 0))
+PROC restructure, 96
+  %define S_AXIS  LOC
+  %define S_AT    LOC + 4
+  %define S_DELTA LOC + 8
+  %define S_N     LOC + 16
+  %define S_LIST  LOC + 24
+  %define S_KEYS  LOC + 32
+  %define S_I     LOC + 40
+  %define S_CELL  LOC + 48
+  mov [S_AXIS], edi
+  mov [S_AT], esi
+  mov [S_DELTA], edx
+  mov rdi, [sheet]
+  call sheet_keys
+  test rax, rax
+  jz .done
+  cmp rdx, CLIP_CELLS
+  ja .too_big
+  mov [S_N], rdx
+  mov [S_KEYS], rax
+  imul rdi, rdx, M_SIZE
+  add rdi, M_SIZE
+  call heap_alloc
+  test rax, rax
+  jz .too_big
+  mov [S_LIST], rax
+  mov r15, rax                    ; next entry
+  ; what every cell becomes, before anything changes
+  mov qword [S_I], 0
+.plan:
+  mov rax, [S_I]
+  cmp rax, [S_N]
+  jae .planned
+  inc qword [S_I]
+  mov rcx, [S_KEYS]
+  mov rax, [rcx + rax * 8]
+  mov r12d, eax                   ; column
+  shr rax, 32
+  mov r13d, eax                   ; row
+  mov [r15 + M_ROW], r13d
+  mov [r15 + M_COL], r12d
+  mov [r15 + M_NROW], r13d
+  mov [r15 + M_NCOL], r12d
+  mov edi, r13d
+  mov esi, r12d
+  lea rdx, [cell_buf]
+  call typed
+  mov r14, rax                    ; length
+  lea rbx, [cell_buf]
+  mov rdi, [sheet]
+  mov esi, r13d
+  mov edx, r12d
+  lea rcx, [S_CELL]
+  call cell_get
+  cmp byte [S_CELL + C_TYPE], T_FORMULA
+  jne .position
+  mov rdi, rbx
+  mov rsi, r14
+  mov edx, [S_AXIS]
+  mov ecx, [S_AT]
+  mov r8d, [S_DELTA]
+  lea r9, [out_buf]
+  call sheet_adjust
+  mov r14, rax
+  lea rbx, [out_buf]
+.position:
+  mov ecx, r13d                   ; the coordinate that moves
+  cmp dword [S_AXIS], 0
+  je .coordinate
+  mov ecx, r12d
+.coordinate:
+  cmp ecx, [S_AT]
+  jb .keep_place
+  mov eax, [S_DELTA]
+  test eax, eax
+  jns .shift
+  mov edx, [S_AT]
+  sub edx, eax                    ; first line that survives
+  cmp ecx, edx
+  jae .shift
+  mov dword [r15 + M_NROW], -1
+  jmp .keep_place
+.shift:
+  add ecx, [S_DELTA]
+  cmp dword [S_AXIS], 0
+  jne .new_column
+  mov [r15 + M_NROW], ecx
+  jmp .keep_place
+.new_column:
+  mov [r15 + M_NCOL], ecx
+.keep_place:
+  mov rdi, rbx
+  mov rsi, r14
+  call keep
+  mov [r15 + M_TEXT], rax
+  mov [r15 + M_LEN], r14
+  add r15, M_SIZE
+  jmp .plan
+.planned:
+  call begin_action
+  ; first empty the places that cells leave ...
+  mov r15, [S_LIST]
+  mov r14, [S_N]
+.leave:
+  test r14, r14
+  jz .write
+  mov eax, [r15 + M_ROW]
+  cmp eax, [r15 + M_NROW]
+  jne .empty
+  mov eax, [r15 + M_COL]
+  cmp eax, [r15 + M_NCOL]
+  je .stays
+.empty:
+  mov edi, [r15 + M_ROW]
+  mov esi, [r15 + M_COL]
+  lea rdx, [s_empty]
+  xor ecx, ecx
+  call set_cell
+.stays:
+  add r15, M_SIZE
+  dec r14
+  jmp .leave
+  ; ... then write them where they belong
+.write:
+  mov r15, [S_LIST]
+  mov r14, [S_N]
+.place:
+  test r14, r14
+  jz .widths
+  cmp dword [r15 + M_NROW], -1
+  je .placed
+  mov edi, [r15 + M_NROW]
+  mov esi, [r15 + M_NCOL]
+  lea rdx, [cell_buf]
+  call typed
+  cmp rax, [r15 + M_LEN]
+  jne .differs
+  test rax, rax
+  jz .placed
+  lea rsi, [cell_buf]
+  mov rdi, [r15 + M_TEXT]
+  mov rcx, rax
+  repe cmpsb
+  je .placed
+.differs:
+  mov edi, [r15 + M_NROW]
+  mov esi, [r15 + M_NCOL]
+  mov rdx, [r15 + M_TEXT]
+  mov rcx, [r15 + M_LEN]
+  call set_cell
+.placed:
+  mov rdi, [r15 + M_TEXT]
+  call heap_free
+  add r15, M_SIZE
+  dec r14
+  jmp .place
+.widths:
+  cmp dword [S_AXIS], 0
+  je .free
+  ; the widths of deleted columns, so that undo can give them back
+  cmp dword [S_DELTA], 0
+  jg .shifted
+  mov r14d, [S_AT]
+.lost:
+  mov eax, [S_AT]
+  sub eax, [S_DELTA]
+  cmp r14d, eax
+  jae .shifted
+  mov edi, r14d
+  call width_of
+  cmp eax, DEFAULT_WIDTH
+  je .next_lost
+  mov r15d, eax
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov dword [rax + U_ROW], -2
+  mov [rax + U_COL], r14d
+  mov [rax + U_NEWLEN], r15
+.next_lost:
+  inc r14d
+  jmp .lost
+.shifted:
+  ; remembered in the history, so that undo moves the widths back
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov dword [rax + U_ROW], -1
+  mov ecx, [S_AT]
+  mov [rax + U_COL], ecx
+  movsxd rcx, dword [S_DELTA]
+  mov [rax + U_NEWLEN], rcx
+  mov rdi, [sheet]
+  mov esi, [S_AT]
+  mov edx, [S_DELTA]
+  call sheet_shift_widths
+.free:
+  mov rdi, [S_LIST]
+  call heap_free
+  mov dword [dirty], 1
+.done:
+  EPILOG
+.too_big:
+  lea rax, [s_toomuch]
+  mov [message], rax
+  EPILOG
+ENDPROC restructure
+
+; lines_command(edi=0 rows / 1 columns, esi=1 insert / -1 delete): as many as
+; are selected
+PROC lines_command, 32
+  mov r12d, edi
+  mov r13d, esi
+  call commit
+  lea rdi, [LOC]
+  call selection
+  mov eax, r12d
+  shl eax, 2
+  mov r14d, [LOC + rax]           ; first selected
+  mov r15d, [LOC + rax + 8]
+  sub r15d, r14d
+  inc r15d                        ; how many
+  cmp r15d, 10000
+  ja .done
+  imul r15d, r13d
+  mov edi, r12d
+  mov esi, r14d
+  mov edx, r15d
+  call restructure
+.done:
+  EPILOG
+ENDPROC lines_command
 
 ; ----------------------------------------------------------------- clipboard
 ; copy_selection(edi=1 cut): shown values (copy) or typed text (cut), TSV
@@ -1705,6 +1978,10 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_UNDO, .undo
   ON CMD_REDO, .redo
   ON CMD_SUM, .sum
+  ON CMD_ROW_INSERT, .row_insert
+  ON CMD_ROW_DELETE, .row_delete
+  ON CMD_COL_INSERT, .col_insert
+  ON CMD_COL_DELETE, .col_delete
   ON CMD_EXPORT, .export
   ON CMD_FILL, .fill
   ON CMD_NEW, .new
@@ -1737,6 +2014,26 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .export:
   call export_beside
+  EPILOG
+.row_insert:
+  xor edi, edi
+  mov esi, 1
+  call lines_command
+  EPILOG
+.row_delete:
+  xor edi, edi
+  mov esi, -1
+  call lines_command
+  EPILOG
+.col_insert:
+  mov edi, 1
+  mov esi, 1
+  call lines_command
+  EPILOG
+.col_delete:
+  mov edi, 1
+  mov esi, -1
+  call lines_command
   EPILOG
 .sum:
   call auto_sum

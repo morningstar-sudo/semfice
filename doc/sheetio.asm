@@ -690,6 +690,21 @@ PROC csv_export, 64
   EPILOG
 ENDPROC csv_export
 
+; sheet_keys(rdi=sheet) -> rax=row << 32 | column of every cell, in row order
+; (valid until the next call into this file), rdx=how many; rax=0 on failure
+PROC sheet_keys
+  call collect
+  test eax, eax
+  jz .fail
+  mov rax, [keys]
+  mov rdx, [key_count]
+  EPILOG
+.fail:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC sheet_keys
+
 ; used_bounds(rdi=sheet, rsi=out {last row, last column}) -> eax=cells
 PROC used_bounds
   mov rbx, rsi

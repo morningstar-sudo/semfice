@@ -8,7 +8,8 @@ BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab o
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
-**New in `excel`:** drag column borders to resize them (kept in `.asht`), and
+**New in `excel`:** insert and delete rows and columns (ribbon; formulas
+follow the cells, undo works). Drag column borders to resize them (kept in `.asht`), and
 PDF export (`Ctrl+P` or `excel export FILE OUT.pdf`, A4 landscape).
 
 **`excel`** (a column of a million numbers now sums in about 2 ms), a first slice of the spreadsheet: a grid far larger than

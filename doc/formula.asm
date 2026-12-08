@@ -2296,6 +2296,234 @@ PROC put_column, 16
   EPILOG
 ENDPROC put_column
 
+; put_ref(rdi=out, esi=row, edx=column, ecx=abs bits) -> rax=end
+PROC put_ref
+  mov r14, rdi
+  mov r15d, esi
+  mov ebx, edx
+  mov r12d, ecx
+  test r12d, 2
+  jz .column
+  mov byte [r14], '$'
+  inc r14
+.column:
+  mov rdi, r14
+  mov esi, ebx
+  call put_column
+  mov r14, rax
+  test r12d, 1
+  jz .row
+  mov byte [r14], '$'
+  inc r14
+.row:
+  mov eax, r15d
+  inc rax
+  cvtsi2sd xmm0, rax
+  lea rdi, [numbuf]
+  movsd [rdi], xmm0
+  mov rsi, r14
+  call number_format
+  add rax, r14
+  EPILOG
+ENDPROC put_ref
+
+; moved(eax=coordinate, edi=at, esi=delta, edx=role 0 single, 1 low end of a
+; range, 2 high end) -> rax=new coordinate, -1 if it is gone
+LEAF moved
+  mov eax, eax
+  mov edi, edi
+  cmp rax, rdi
+  jb .done
+  movsxd rcx, esi
+  test rcx, rcx
+  js .deleting
+  add rax, rcx
+.done:
+  ret
+.deleting:
+  mov r8, rdi
+  sub r8, rcx                     ; first coordinate that survives above
+  cmp rax, r8
+  jb .inside
+  add rax, rcx
+  ret
+.inside:
+  cmp edx, 1
+  jne .not_low
+  mov rax, rdi                    ; the range now starts after the hole
+  ret
+.not_low:
+  cmp edx, 2
+  jne .gone
+  lea rax, [rdi - 1]              ; ... or ends before it
+  ret
+.gone:
+  mov rax, -1
+  ret
+
+; sheet_adjust(rdi=formula, rsi=length, edx=0 rows / 1 columns, ecx=where,
+;              r8d=lines inserted (> 0) or deleted (< 0), r9=out)
+;     -> rax=length: references follow the cells after rows or columns move
+PROC sheet_adjust, 128
+  %define J_AXIS  LOC
+  %define J_AT    LOC + 4
+  %define J_DELTA LOC + 8
+  %define J_OUT   LOC + 16
+  %define J_A     LOC + 24        ; first reference: row, column, abs
+  %define J_B     LOC + 40        ; second one of a range
+  %define J_MID   LOC + 56        ; the text between them
+  %define J_MIDN  LOC + 64
+  %define J_RANGE LOC + 72
+  mov [J_AXIS], edx
+  mov [J_AT], ecx
+  mov [J_DELTA], r8d
+  mov [J_OUT], r9
+  mov r13, r9                     ; cursor
+  mov [src], rdi
+  add rsi, rdi
+  mov [src_end], rsi
+  mov r12, rdi                    ; copied up to here
+.token:
+  call formula_token
+  cmp dword [tok_kind], TK_END
+  je .tail
+  cmp dword [tok_kind], TK_REF
+  jne .token
+  mov rsi, r12                    ; text before the reference
+  mov rcx, [tok_start]
+  sub rcx, rsi
+  mov rdi, r13
+  rep movsb
+  mov r13, rdi
+  mov r12, [src]
+  mov eax, [tok_row]
+  mov [J_A], eax
+  mov eax, [tok_col]
+  mov [J_A + 4], eax
+  mov eax, [tok_abs]
+  mov [J_A + 8], eax
+  mov dword [J_RANGE], 0
+  mov rax, [src]                  ; "A1 : B2" ?
+.space:
+  cmp rax, [src_end]
+  jae .mapped
+  cmp byte [rax], ' '
+  jne .colon
+  inc rax
+  jmp .space
+.colon:
+  cmp byte [rax], ':'
+  jne .mapped
+  mov r14, [src]                  ; to go back if no reference follows
+  call formula_token              ; the colon
+  call formula_token
+  cmp dword [tok_kind], TK_REF
+  je .second
+  mov [src], r14
+  jmp .mapped
+.second:
+  mov [J_MID], r14
+  mov rax, [tok_start]
+  sub rax, r14
+  mov [J_MIDN], rax
+  mov eax, [tok_row]
+  mov [J_B], eax
+  mov eax, [tok_col]
+  mov [J_B + 4], eax
+  mov eax, [tok_abs]
+  mov [J_B + 8], eax
+  mov dword [J_RANGE], 1
+  mov r12, [src]
+.mapped:
+  mov ebx, [J_AXIS]               ; offset of the coordinate that moves
+  shl ebx, 2
+  mov r14d, [J_A + rbx]
+  cmp dword [J_RANGE], 0
+  jne .range
+  mov eax, r14d
+  mov edi, [J_AT]
+  mov esi, [J_DELTA]
+  xor edx, edx
+  call moved
+  cmp rax, -1
+  je .gone
+  mov [J_A + rbx], eax
+  jmp .write_a
+.range:
+  mov r15d, [J_B + rbx]
+  mov edx, 1                      ; which end is the low one
+  mov r8d, 2
+  cmp r14d, r15d
+  jbe .ends
+  xchg edx, r8d
+.ends:
+  mov [LOC + 80], r8d
+  mov eax, r14d
+  mov edi, [J_AT]
+  mov esi, [J_DELTA]
+  call moved
+  mov r14, rax
+  mov eax, r15d
+  mov edi, [J_AT]
+  mov esi, [J_DELTA]
+  mov edx, [LOC + 80]
+  call moved
+  mov r15, rax
+  cmp r14, -1
+  je .gone
+  cmp r15, -1
+  je .gone
+  ; a range wholly inside the hole has its ends crossed
+  mov eax, [J_A + rbx]
+  cmp eax, [J_B + rbx]
+  jbe .ordered
+  cmp r15, r14
+  jg .gone
+  jmp .store
+.ordered:
+  cmp r14, r15
+  jg .gone
+.store:
+  mov [J_A + rbx], r14d
+  mov [J_B + rbx], r15d
+.write_a:
+  mov rdi, r13
+  mov esi, [J_A]
+  mov edx, [J_A + 4]
+  mov ecx, [J_A + 8]
+  call put_ref
+  mov r13, rax
+  cmp dword [J_RANGE], 0
+  je .token
+  mov rsi, [J_MID]
+  mov rcx, [J_MIDN]
+  mov rdi, r13
+  rep movsb
+  mov rsi, rdi
+  mov r13, rdi
+  mov rdi, r13
+  mov esi, [J_B]
+  mov edx, [J_B + 4]
+  mov ecx, [J_B + 8]
+  call put_ref
+  mov r13, rax
+  jmp .token
+.gone:
+  mov dword [r13], "#REF"
+  mov byte [r13 + 4], '!'
+  add r13, 5
+  jmp .token
+.tail:
+  mov rsi, r12
+  mov rcx, [src_end]
+  sub rcx, rsi
+  mov rdi, r13
+  rep movsb
+  mov rax, rdi
+  sub rax, [J_OUT]
+  EPILOG
+ENDPROC sheet_adjust
+
 ; shift_formula(rdi=source, rsi=length, edx=row delta, ecx=column delta,
 ;               r8=out) -> rax=length: relative references move, $ ones stay
 PROC shift_formula, 48
@@ -2472,6 +2700,7 @@ PROC sheet_range_total
 ENDPROC sheet_range_total
 
 EXPORT of_sheet_typed, sheet_typed
+EXPORT of_sheet_adjust, sheet_adjust
 EXPORT of_sheet_set, sheet_set
 EXPORT of_sheet_value, sheet_value
 EXPORT of_sheet_display, sheet_display

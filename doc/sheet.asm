@@ -180,6 +180,38 @@ PROC sheet_set_width
   EPILOG
 ENDPROC sheet_set_width
 
+; sheet_shift_widths(rdi=sheet, esi=where, edx=columns inserted or deleted)
+LEAF sheet_shift_widths
+  mov r8, [rdi + SH_WIDTHS]
+  mov ecx, [rdi + SH_NWIDTHS]
+  xor r9d, r9d                    ; read
+  xor r10d, r10d                  ; written
+.next:
+  cmp r9d, ecx
+  jae .done
+  mov rax, [r8 + r9 * 8]          ; column, width
+  inc r9d
+  cmp eax, esi
+  jb .keep
+  test edx, edx
+  jns .move
+  mov r11d, esi
+  sub r11d, edx                   ; first column that survives above
+  cmp eax, r11d
+  jb .next                        ; its column is deleted
+.move:
+  lea r11d, [rax + rdx]
+  shr rax, 32
+  shl rax, 32
+  or rax, r11
+.keep:
+  mov [r8 + r10 * 8], rax
+  inc r10d
+  jmp .next
+.done:
+  mov [rdi + SH_NWIDTHS], r10d
+  ret
+
 ; sheet_free(rdi=sheet)
 PROC sheet_free
   mov rbx, rdi
