@@ -1,6 +1,11 @@
 ; Software backend primitives.
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
+extern cpu_simd
+
+section .rodata
+align 32
+rgb_mask: times 8 dd 0x00FFFFFF
 section .text
 
 ; gfx_fill(rdi=surface, esi=x0, edx=y0, ecx=x1, r8d=y1, r9d=colour)
@@ -52,6 +57,13 @@ PROC gfx_fill
   movd xmm4, eax
   pshuflw xmm4, xmm4, 0
   paddw xmm1, xmm4                ; src * a + 128
+  mov r12d, ecx                   ; width
+  call cpu_simd
+  mov ecx, r12d
+  cmp eax, 2
+  jne .brow
+  ; the same arithmetic on eight pixels at a time
+  jmp .avx2
 .brow:
   xor edx, edx
 .bpix:
@@ -73,6 +85,61 @@ PROC gfx_fill
   lea r11, [r11 + r10 * 4]
   dec r8d
   jnz .brow
+  EPILOG
+
+.avx2:
+  ; xmm1 holds the source term for one pixel, xmm3 the weight of the
+  ; destination: repeat them across the ymm registers
+  vpshufd xmm1, xmm1, 0x44        ; both qwords of the low lane
+  vpbroadcastq ymm1, xmm1
+  vpshufd xmm3, xmm3, 0x00
+  vpbroadcastq ymm3, xmm3
+.vrow:
+  xor edx, edx
+.eight:
+  mov eax, ecx
+  sub eax, edx
+  cmp eax, 8
+  jl .rest
+  vpmovzxbw ymm0, [r11 + rdx * 4]
+  vpmovzxbw ymm2, [r11 + rdx * 4 + 16]
+  vpmullw ymm0, ymm0, ymm3
+  vpmullw ymm2, ymm2, ymm3
+  vpaddw ymm0, ymm0, ymm1
+  vpaddw ymm2, ymm2, ymm1
+  vpsrlw ymm4, ymm0, 8
+  vpsrlw ymm5, ymm2, 8
+  vpaddw ymm0, ymm0, ymm4
+  vpaddw ymm2, ymm2, ymm5
+  vpsrlw ymm0, ymm0, 8
+  vpsrlw ymm2, ymm2, 8
+  vpackuswb ymm0, ymm0, ymm2      ; packs within each 128-bit half ...
+  vpermq ymm0, ymm0, 0xD8         ; ... so put the pixels back in order
+  vpand ymm0, ymm0, [rgb_mask]
+  vmovdqu [r11 + rdx * 4], ymm0
+  add edx, 8
+  jmp .eight
+.rest:
+  cmp edx, ecx
+  jge .vnext
+  vmovd xmm0, [r11 + rdx * 4]
+  vpmovzxbw xmm0, xmm0
+  vpmullw xmm0, xmm0, xmm3
+  vpaddw xmm0, xmm0, xmm1
+  vpsrlw xmm4, xmm0, 8
+  vpaddw xmm0, xmm0, xmm4
+  vpsrlw xmm0, xmm0, 8
+  vpackuswb xmm0, xmm0, xmm0
+  vmovd eax, xmm0
+  and eax, 0x00FFFFFF
+  mov [r11 + rdx * 4], eax
+  inc edx
+  jmp .rest
+.vnext:
+  lea r11, [r11 + r10 * 4]
+  dec r8d
+  jnz .vrow
+  vzeroupper
   EPILOG
 ENDPROC gfx_fill
 

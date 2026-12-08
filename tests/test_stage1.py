@@ -14,9 +14,36 @@ from test_gfx import Surface, gfx  # noqa: F401
 from test_ui import buttons, ui  # noqa: F401
 
 
-@pytest.mark.skip(reason="T1.1 not implemented: there is no AVX2 path or CPUID dispatch yet")
-def test_t1_1_simd_dispatch():
-    pass
+def test_t1_1_sse2_and_avx2_blend_identically(gfx):  # noqa: F811
+    gfx.of_cpu_force_simd.argtypes = [ctypes.c_int]
+    if gfx.of_cpu_force_simd(2) != 2:
+        gfx.of_cpu_force_simd(0)
+        pytest.skip("this processor has no AVX2")
+    rng = random.Random(11)
+    width, height = 1920, 1080
+    background = (ctypes.c_uint32 * (width * height))()
+    ctypes.memmove(background, rng.randbytes(width * height * 4), width * height * 4)
+    # a full frame plus odd widths and offsets, which exercise the tail
+    layers = [(0, 0, width, height, 0x80C04020), (3, 5, 1001, 17, 0x01FFFFFF), (7, 40, 5, 900, 0xFE010203)]
+    layers += [(rng.randrange(0, 1800), rng.randrange(0, 1000), rng.randrange(1, 40), rng.randrange(1, 40),
+                rng.randrange(1 << 32)) for _ in range(200)]
+
+    def paint(level):
+        assert gfx.of_cpu_force_simd(level) == level
+        pixels = (ctypes.c_uint32 * (width * height))()
+        ctypes.memmove(pixels, background, width * height * 4)
+        surface = Surface(ctypes.addressof(pixels), width, height, width)
+        commands = gfx.of_cmd_new()
+        for layer in layers:
+            gfx.of_cmd_rect(commands, *layer)
+        gfx.of_gfx_execute(commands, ctypes.byref(surface), None)
+        gfx.of_cmd_free(commands)
+        return bytes(pixels)
+
+    try:
+        assert paint(1) == paint(2)
+    finally:
+        gfx.of_cpu_force_simd(0)
 
 
 @pytest.fixture

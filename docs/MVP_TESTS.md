@@ -25,7 +25,7 @@ Khác với danh sách chức năng đề ra:
 
 | ID | Test | Trạng thái | File | Ghi chú |
 |---|---|---|---|---|
-| T1.1 | SSE2 và AVX2 khớp nhau | **Chưa** | `test_stage1.py` | Chưa có đường AVX2 |
+| T1.1 | SSE2 và AVX2 khớp nhau | Đạt | `test_stage1.py` | Phần pha alpha của hình chữ nhật; chọn đường bằng CPUID + `xgetbv` |
 | T1.2 | UAX #29 | Đạt | `test_grapheme.py` | Bộ test chính thức Unicode 16.0 |
 | T1.3 | UAX #14 | Đạt | `test_stage1.py` | Toàn bộ 16.672 ca của `LineBreakTest.txt` 16.0. Word đã dùng; plugin PDF vẫn ngắt theo khoảng trắng |
 | T1.4 | Telex và VNI | Đạt | `test_stage1.py`, `test_ime.py` | |
