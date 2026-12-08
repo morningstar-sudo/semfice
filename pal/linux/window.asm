@@ -31,7 +31,7 @@ extern fmt_str
 section .rodata
 align 4
 ; keysyms in the order of K_LEFT .. K_ENTER
-sym_table: dd 0xFF51, 0xFF53, 0xFF52, 0xFF54, 0xFF50, 0xFF57, 0xFFFF, 0xFF08, 0xFF0D, 0xFF1B
+sym_table: dd 0xFF51, 0xFF53, 0xFF52, 0xFF54, 0xFF50, 0xFF57, 0xFFFF, 0xFF08, 0xFF0D, 0xFF1B, 0xFF55, 0xFF56
 e_display:   db "DISPLAY=", 0
 e_xauth:     db "XAUTHORITY=", 0
 e_home:      db "HOME=", 0
@@ -271,7 +271,7 @@ PROC x_key
   cmp [r8 + rcx * 4], eax
   je .is_special
   inc ecx
-  cmp ecx, 10
+  cmp ecx, 12
   jb .special
   cmp eax, 0xFF8D                 ; keypad Enter
   jne .not_kp_enter
@@ -947,6 +947,25 @@ PROC fb_resize
 .fail:
   ud2
 ENDPROC fb_resize
+
+; pal_ticks() -> rax=milliseconds since an arbitrary start
+PROC pal_ticks, 16
+  mov edi, 1                      ; CLOCK_MONOTONIC
+  lea rsi, [LOC]
+  mov eax, 228                    ; clock_gettime
+  syscall
+  mov rax, [LOC + 8]
+  xor edx, edx
+  mov ecx, 1000000
+  div rcx
+  imul rcx, [LOC], 1000
+  add rax, rcx
+  EPILOG
+ENDPROC pal_ticks
+
+; win_set_topmost(): nothing to do, the self test runs on a bare X server
+LEAF win_set_topmost
+  ret
 
 ; win_disable_shm(): must be called before win_open
 LEAF win_disable_shm

@@ -8,7 +8,8 @@
 ;               rcx=one style byte per text byte, or 0)
 ;     -> rax=document or 0, rdx=its length
 ; sf_free(rdi)   releases the document
-; Style byte: bit 0 bold, 1 italic, 2 underline, bits 3-5 size code.
+; Style byte: bit 0 bold, 1 italic, 2 underline, bits 3-5 size code,
+; bits 6-7 alignment of the paragraph (left, centre, right, justified).
 %include "inc/abi.inc"
 %include "inc/font.inc"
 extern heap_alloc
@@ -80,10 +81,12 @@ t_cmap_b:   db "endcmap CMapName currentdict /CMap defineresource pop end end", 
 t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font <<", 0
 t_res_f:    db " /F", 0
 t_page_b:   db " >> >> /Contents ", 0
-t_bt:       db "BT 72 ", 0
+t_bt:       db "BT ", 0
 t_td:       db " Td", 0
-t_tf:       db " Tf <", 0
-t_tj:       db "> Tj", 0
+t_tf:       db " Tf [<", 0
+t_tj:       db ">] TJ", 0
+t_gap:      db "> -", 0
+t_resume:   db " <", 0
 t_et:       db " ET", 10, 0
 t_re:       db " 0.6 re f", 10, 0
 t_xref:     db "xref", 10, "0 ", 0
@@ -120,6 +123,11 @@ line_width: resd 1
 last_space: resd 1                ; glyphs up to and including the last space
 blank_style: resd 1
 number:     resb 32
+wrapped:    resd 1                ; this line continues the paragraph
+indent:     resd 1                ; thousandths of a point
+gap_extra:  resd 1                ; added after each space when justifying
+gap_end:    resd 1                ; glyphs before the trailing spaces
+line_sp:    resb LINE_MAX
 line_gid:   resw LINE_MAX
 line_adv:   resd LINE_MAX
 line_sty:   resb LINE_MAX
@@ -299,11 +307,77 @@ LEAF run_end
 .done:
   ret
 
+; place_line(edi=glyphs): set indent and gap from the paragraph's alignment
+PROC place_line
+  mov r12d, edi
+  mov dword [indent], 0
+  mov dword [gap_extra], 0
+  mov ecx, r12d
+  lea rax, [line_sp]
+.trim:
+  test ecx, ecx
+  jz .trimmed
+  cmp byte [rax + rcx - 1], 0
+  je .trimmed
+  dec ecx
+  jmp .trim
+.trimmed:
+  mov [gap_end], ecx
+  xor edx, edx                    ; width
+  xor r8d, r8d                    ; spaces
+  xor r9d, r9d
+  lea r10, [line_adv]
+.sum:
+  cmp r9d, ecx
+  jae .summed
+  add edx, [r10 + r9 * 4]
+  cmp byte [rax + r9], 0
+  je .not_space
+  inc r8d
+.not_space:
+  inc r9d
+  jmp .sum
+.summed:
+  mov eax, MAX_WIDTH
+  sub eax, edx
+  jle .done                       ; eax = free space
+  movzx ecx, byte [line_sty]
+  shr ecx, 6
+  cmp ecx, 1
+  jne .not_centre
+  sar eax, 1
+  mov [indent], eax
+  EPILOG
+.not_centre:
+  cmp ecx, 2
+  jne .not_right
+  mov [indent], eax
+  EPILOG
+.not_right:
+  cmp ecx, 3
+  jne .done
+  cmp dword [wrapped], 0
+  je .done
+  test r8d, r8d
+  jz .done
+  xor edx, edx
+  div r8d
+  mov [gap_extra], eax
+.done:
+  EPILOG
+ENDPROC place_line
+
 ; emit_line(edi=glyphs, esi=baseline in points)
 PROC emit_line, 32
   mov r12d, edi
   mov [LOC], esi
+  call place_line
   PUT body, t_bt
+  lea rdi, [body]
+  mov esi, [indent]
+  add esi, MARGIN * 1000
+  call putm
+  PUT body, t_space
   mov eax, [LOC]
   NUM body, rax
   PUT body, t_td
@@ -329,6 +403,26 @@ PROC emit_line, 32
   movzx esi, word [rax + r13 * 2]
   lea rdi, [body]
   call puthex
+  cmp dword [gap_extra], 0
+  je .no_gap
+  lea rax, [line_sp]
+  cmp byte [rax + r13], 0
+  je .no_gap
+  cmp r13d, [gap_end]
+  jae .no_gap
+  ; TJ moves left by n/1000 of the size, so a negative n widens the space
+  mov edi, r15d
+  call pt_of
+  mov ecx, eax
+  mov eax, [gap_extra]
+  xor edx, edx
+  div ecx
+  mov [LOC + 8], eax
+  PUT body, t_gap
+  mov eax, [LOC + 8]
+  NUM body, rax
+  PUT body, t_resume
+.no_gap:
   inc r13d
   cmp r13d, r14d
   jb .glyph
@@ -338,7 +432,8 @@ PROC emit_line, 32
   PUT body, t_et
 
   ; underlines, outside the text object
-  mov ebx, MARGIN * 1000          ; x
+  mov ebx, [indent]
+  add ebx, MARGIN * 1000          ; x
   xor r13d, r13d
 .under:
   mov edi, r13d
@@ -350,6 +445,13 @@ PROC emit_line, 32
   mov ecx, r13d
 .sum:
   add r15d, [rax + rcx * 4]
+  lea rdx, [line_sp]
+  cmp byte [rdx + rcx], 0
+  je .counted
+  cmp ecx, [gap_end]
+  jae .counted
+  add r15d, [gap_extra]
+.counted:
   inc ecx
   cmp ecx, r14d
   jb .sum
@@ -449,6 +551,11 @@ PROC flush_line
   lea rdi, [line_sty]
   mov ecx, r13d
   rep movsb
+  lea rsi, [line_sp]
+  add rsi, r12
+  lea rdi, [line_sp]
+  mov ecx, r13d
+  rep movsb
   mov [line_len], r13d
   mov dword [last_space], 0
   xor eax, eax
@@ -518,7 +625,9 @@ PROC add_char, 16
   jnz .break
   mov edi, [line_len]
 .break:
+  mov dword [wrapped], 1
   call flush_line
+  mov dword [wrapped], 0
   jmp .fit
 .append:
   mov eax, [line_len]
@@ -528,6 +637,10 @@ PROC add_char, 16
   mov [rcx + rax * 4], r14d
   lea rcx, [line_sty]
   mov edx, [LOC]
+  mov [rcx + rax], dl
+  cmp r12d, ' '
+  sete dl
+  lea rcx, [line_sp]
   mov [rcx + rax], dl
   inc eax
   mov [line_len], eax
@@ -1014,6 +1127,7 @@ PROC pdf_export, 32
   mov [line_width], eax
   mov [last_space], eax
   mov [blank_style], eax
+  mov [wrapped], eax
   mov [present], rax
   mov [present + 8], rax
   mov dword [present], 1          ; the regular face is always there

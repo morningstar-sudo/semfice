@@ -23,6 +23,10 @@
 %define CMD_NEW      17
 %define CMD_OPEN     18
 %define CMD_SAVEAS   19
+%define CMD_LEFT     20
+%define CMD_CENTER   21
+%define CMD_RIGHT    22
+%define CMD_JUSTIFY  23
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

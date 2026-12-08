@@ -10,7 +10,7 @@ extern heap_free
 
 section .rodata
 ; virtual keys in the order of K_LEFT .. K_ENTER
-vk_table: db 0x25, 0x27, 0x26, 0x28, 0x24, 0x23, 0x2E, 0x08, 0x0D, 0x1B
+vk_table: db 0x25, 0x27, 0x26, 0x28, 0x24, 0x23, 0x2E, 0x08, 0x0D, 0x1B, 0x21, 0x22
 align 8
 class_name: dw 's','e','m','f','i','c','e', 0
 
@@ -168,7 +168,7 @@ PROC wndproc
   cmp [rax + rcx], r13b
   je .special
   inc ecx
-  cmp ecx, 10
+  cmp ecx, 12
   jb .vk
   cmp r13d, 'A'                   ; Ctrl+letter (not AltGr)
   jb .default
@@ -394,15 +394,6 @@ PROC win_open, 112
   mov [hwnd], rax
   test rax, rax
   jz .fail
-  ; stay on top while self-testing so read-back sees our pixels
-  mov rcx, rax
-  mov rdx, -1                     ; HWND_TOPMOST
-  xor r8d, r8d
-  xor r9d, r9d
-  mov qword [rsp + 32], 0
-  mov qword [rsp + 40], 0
-  mov qword [rsp + 48], 0x43      ; NOSIZE | NOMOVE | SHOWWINDOW
-  WCALL SetWindowPos
   mov rcx, [hwnd]
   WCALL UpdateWindow
   xor eax, eax
@@ -541,6 +532,26 @@ PROC win_test_key
   WCALL PostMessageW
   EPILOG
 ENDPROC win_test_key
+
+; pal_ticks() -> rax=milliseconds since an arbitrary start
+PROC pal_ticks
+  WCALL GetTickCount64
+  EPILOG
+ENDPROC pal_ticks
+
+; win_set_topmost(): only for the pixel read-back self test, which must not
+; be covered. Applications never call this.
+PROC win_set_topmost
+  mov rcx, [hwnd]
+  mov rdx, -1                     ; HWND_TOPMOST
+  xor r8d, r8d
+  xor r9d, r9d
+  mov qword [rsp + 32], 0
+  mov qword [rsp + 40], 0
+  mov qword [rsp + 48], 0x43      ; NOSIZE | NOMOVE | SHOWWINDOW
+  WCALL SetWindowPos
+  EPILOG
+ENDPROC win_set_topmost
 
 ; win_disable_shm(): only meaningful on X11
 LEAF win_disable_shm

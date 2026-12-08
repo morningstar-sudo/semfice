@@ -28,6 +28,12 @@ s_under:   db "U", 0
 s_grow:    db "A+", 0
 s_shrink:  db "A-", 0
 g_font:    db "Font", 0
+s_layout:  db "Layout", 0
+s_left:    db "Left", 0
+s_center:  db "Center", 0
+s_right:   db "Right", 0
+s_justify: db "Justify", 0
+g_para:    db "Paragraph", 0
 s_view:    db "View", 0
 s_paste:   db "Paste", 0
 s_cut:     db "Cut", 0
@@ -56,10 +62,10 @@ g_typing:  db "Typing", 0
 %endmacro
 
 tabs:
-  dw s_home - strings, s_filetab - strings, s_view - strings
-%define TAB_COUNT 3
+  dw s_home - strings, s_filetab - strings, s_view - strings, s_layout - strings
+%define TAB_COUNT 4
 tab_items:
-  dw home - items, filetab - items, view - items
+  dw home - items, filetab - items, view - items, layout - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -87,6 +93,13 @@ filetab:
   ITEM R_BUTTON, CMD_EXPORT, s_export
   ITEM R_GROUP, 0, g_file
   ITEM R_END, 0, s_filetab
+layout:
+  ITEM R_BUTTON, CMD_LEFT, s_left
+  ITEM R_BUTTON, CMD_CENTER, s_center
+  ITEM R_BUTTON, CMD_RIGHT, s_right
+  ITEM R_BUTTON, CMD_JUSTIFY, s_justify
+  ITEM R_GROUP, 0, g_para
+  ITEM R_END, 0, s_layout
 view:
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look

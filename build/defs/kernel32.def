@@ -18,6 +18,7 @@ GetCurrentThreadId
 GetModuleHandleW
 GetProcAddress
 GetStdHandle
+GetTickCount64
 GetSystemTimeAsFileTime
 SetConsoleOutputCP
 SetThreadStackGuarantee

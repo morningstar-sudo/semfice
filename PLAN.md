@@ -409,7 +409,7 @@ Yêu cầu kỹ thuật:
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
 | 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI, grapheme cluster (UAX #29). Còn: UAX #14, NFC, string interning, ribbon (Home/View) + theme sáng/tối. Còn: combo, gallery, dialog, hộp chọn file |
-| 2 Word | Đã có: **New/Open/Save/Save as với hộp chọn file tự vẽ**, soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, tìm/thay, **định dạng ký tự + `.adoc`**, xuất PDF giữ định dạng (chưa subset font), CLI `read/edit/export`. Chưa có định dạng đoạn, chọn font, chế độ xem trang, B-Tree |
+| 2 Word | Đã có: **New/Open/Save/Save as với hộp chọn file tự vẽ**, soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, tìm/thay, **định dạng ký tự + `.adoc`**, xuất PDF giữ định dạng (chưa subset font), CLI `read/edit/export`. Đã có căn lề đoạn, điều hướng theo từ/trang, double-click, thanh cuộn, đếm từ. Chưa có chọn font, màu chữ, danh sách, giãn dòng, zoom, chế độ xem trang, B-Tree |
 | 3 PPT · 4 Excel | Chưa (PPT sẽ dùng lại `doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:

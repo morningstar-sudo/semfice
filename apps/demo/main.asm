@@ -16,6 +16,7 @@ extern win_test_pointer
 extern win_readback
 extern win_disable_shm
 extern win_close
+extern win_set_topmost
 extern cmd_text
 extern cmd_font_size
 extern asset_map
@@ -188,6 +189,9 @@ PROC app_main, 32
   call win_open
   test eax, eax
   jnz .no_window
+  test r14d, r14d
+  jz .loop
+  call win_set_topmost            ; self test only: it reads the screen
 
 .loop:
   lea rdi, [LOC]

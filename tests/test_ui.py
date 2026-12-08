@@ -47,7 +47,7 @@ def buttons(lib, width=800):
 
 
 def test_each_tab_offers_its_commands(ui):
-    tabs = {TAB, TAB + 1, TAB + 2}
+    tabs = {TAB, TAB + 1, TAB + 2, TAB + 3}
     ui.of_ui_set_tab(0)
     assert set(buttons(ui)) == tabs | {UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE,
                                        BOLD, ITALIC, UNDERLINE, GROW, SHRINK}
@@ -55,6 +55,8 @@ def test_each_tab_offers_its_commands(ui):
     assert set(buttons(ui)) == tabs | {SAVE, EXPORT, 17, 18, 19}
     ui.of_ui_set_tab(2)
     assert set(buttons(ui)) == tabs | {THEME, IME}
+    ui.of_ui_set_tab(3)
+    assert set(buttons(ui)) == tabs | {20, 21, 22, 23}
     ui.of_ui_set_tab(0)
 
 

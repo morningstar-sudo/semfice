@@ -10,6 +10,15 @@ opened now says so instead of closing.
 
 **Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
 
+**Fixed:** on Windows the window stayed on top of all other windows.
+
+**Paragraphs:** left, centre, right and justified (`Ctrl+L` `M` `R` `J`, or the
+Layout tab), also in the PDF.
+
+**Moving around:** `Ctrl+arrows` by word, `Ctrl+Home/End`, `PageUp/Down`,
+`Ctrl+Backspace/Delete`, double click selects a word, a scrollbar and a word
+count.
+
 **Files:** New (`Ctrl+N`), Open (`Ctrl+O`), Save (`Ctrl+S`) and Save as
 (`Ctrl+Shift+S`) with a built-in file chooser. It asks before discarding
 unsaved changes or replacing a file. In the chooser, click a selected entry
@@ -26,7 +35,7 @@ face used is embedded whole, about 600 KB apiece.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** paragraph alignment, page view, slides, spreadsheet.
+**Not yet:** font choice, text colour, lists, page view, slides, spreadsheet.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).
