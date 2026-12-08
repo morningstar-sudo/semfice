@@ -354,7 +354,7 @@ Ghi chú:
 | 0.1 Build + core + test | Xong |
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
-| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset |
+| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI |
 | 2 Word · 3 PPT · 4 Excel | Mới có Flat Piece Array (`doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:
