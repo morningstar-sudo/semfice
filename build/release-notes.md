@@ -10,6 +10,9 @@ opened now says so instead of closing.
 
 **Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
 
+**Line breaking** follows the Unicode rules (UAX #14), so punctuation no longer
+starts a line.
+
 **Smaller PDFs:** fonts are now subset, typically well under 100 KB.
 **Markdown:** `word read FILE --markdown`.
 

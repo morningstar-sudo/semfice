@@ -22,6 +22,7 @@ def main():
         for needed in (exe, os.path.join(root, "assets", "fonts", "NotoSans-Regular.ttf"),
                        os.path.join(root, "assets", "fonts", "OFL.txt"),
                        os.path.join(root, "assets", "unicode", "grapheme.bin"),
+                       os.path.join(root, "assets", "unicode", "linebreak.bin"),
                        os.path.join(root, "LICENSE")):
             assert os.path.isfile(needed), needed
         assert not any(n.startswith(("demo", "crashtest")) for n in os.listdir(root))

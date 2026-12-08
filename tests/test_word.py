@@ -60,6 +60,22 @@ def test_cursor_and_delete_keep_clusters_whole(tmp_path):
     assert text(tmp_path, END + LEFT + LEFT + LEFT + "|", doc) == "a|" + nfd + flag + family
 
 
+def test_lines_break_by_unicode_rules(tmp_path):
+    def second_line_start(content):
+        out = text(tmp_path, DOWN + HOME + "|", content.encode())
+        return out.index("|")
+
+    # after a hyphen inside a long compound, which has no space to break at
+    compound = "abcdefgh-" * 20
+    at = second_line_start(compound)
+    assert at % 9 == 0 and 0 < at < len(compound)
+    # punctuation never starts a line
+    for filler in range(1, 12):
+        sentence = "a" * filler + " " + "từ, " * 60
+        at = second_line_start(sentence)
+        assert sentence[at] not in ",.", (filler, sentence[at - 5:at + 5])
+
+
 def test_up_and_down_keep_the_column(tmp_path):
     assert text(tmp_path, END + DOWN + "X", b"mmmm\nmmmmmmmm\nmm") == "mmmm\nmmmmXmmmm\nmm"
     assert text(tmp_path, DOWN + DOWN + END + UP + UP + "Y", b"iiii\nii\niiiiii") == "iiYii\nii\niiiiii"

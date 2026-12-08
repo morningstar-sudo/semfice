@@ -19,9 +19,71 @@ def test_t1_1_simd_dispatch():
     pass
 
 
-@pytest.mark.skip(reason="T1.3 not implemented: line breaking is at spaces, not UAX #14")
-def test_t1_3_uax14_line_breaking():
-    pass
+@pytest.fixture
+def breaker(lib):
+    p, n = ctypes.c_void_p, ctypes.c_size_t
+    lib.of_linebreak_set_table.argtypes = [p, n]
+    lib.of_linebreak.argtypes = [ctypes.c_char_p, n, p]
+    with open(os.path.join(ROOT, "assets", "unicode", "linebreak.bin"), "rb") as fh:
+        data = fh.read()
+    table = ctypes.create_string_buffer(data, len(data))
+    assert lib.of_linebreak_set_table(table, len(data)) == 1
+    yield lib
+    lib.of_linebreak_set_table(None, 0)
+
+
+def breaks(lib, text):
+    """Character indexes before which a line may start (including the end)."""
+    raw = text.encode()
+    out = ctypes.create_string_buffer(len(raw) + 1)
+    lib.of_linebreak(raw, len(raw), out)
+    allowed, at = [], 0
+    for index, ch in enumerate(text + "\0"):
+        if out.raw[at]:
+            allowed.append(index)
+        at += len(ch.encode())
+    return allowed
+
+
+def test_t1_3_uax14_conformance(breaker):
+    total, failures = 0, []
+    with open(os.path.join(ROOT, "tests", "data", "LineBreakTest.txt"), encoding="utf-8") as fh:
+        for line in fh:
+            line = line.split("#")[0].split()
+            if not line:
+                continue
+            chars = [int(t, 16) for t in line if t not in "×÷"]
+            if any(0xD800 <= c <= 0xDFFF for c in chars):
+                continue
+            marks = [t for t in line if t in "×÷"]
+            want = [i for i, mark in enumerate(marks) if mark == "÷"]
+            total += 1
+            got = breaks(breaker, "".join(map(chr, chars)))
+            if got != want:
+                failures.append((" ".join(line), got, want))
+    assert total > 7000
+    assert not failures, f"{len(failures)} of {total}: {failures[:5]}"
+
+
+def test_t1_3_vietnamese_punctuation(breaker):
+    text = "Anh nói: “Đường rất khó” (thật vậy), v.v. 1.234,5 đ - xong!"
+    starts = {text[i] for i in breaks(breaker, text) if i < len(text)}
+    assert not starts & set(",.:!)”")                   # never at a line start
+    assert "(" in starts and "“" in starts
+    assert breaks(breaker, "1.234,5") == [7]
+
+
+def test_t1_3_without_a_table_only_spaces_break(breaker):
+    breaker.of_linebreak_set_table(None, 0)
+    assert breaks(breaker, "ab-cd ef\ngh") == [6, 9, 11]
+
+
+def test_t1_3_damaged_tables_are_rejected(breaker):
+    with open(os.path.join(ROOT, "assets", "unicode", "linebreak.bin"), "rb") as fh:
+        data = fh.read()
+    for bad in (data[:50], b"SFU1" + data[4:], data[:8] + b"\xff\xff" + data[10:], data[:-1]):
+        buf = ctypes.create_string_buffer(bad, len(bad))
+        assert breaker.of_linebreak_set_table(buf, len(bad)) == 0
 
 
 @pytest.mark.parametrize("method,keys,want", [

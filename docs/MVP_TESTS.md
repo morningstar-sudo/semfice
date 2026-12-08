@@ -27,7 +27,7 @@ Khác với danh sách chức năng đề ra:
 |---|---|---|---|---|
 | T1.1 | SSE2 và AVX2 khớp nhau | **Chưa** | `test_stage1.py` | Chưa có đường AVX2 |
 | T1.2 | UAX #29 | Đạt | `test_grapheme.py` | Bộ test chính thức Unicode 16.0 |
-| T1.3 | UAX #14 | **Chưa** | `test_stage1.py` | Đang ngắt dòng theo khoảng trắng |
+| T1.3 | UAX #14 | Đạt | `test_stage1.py` | Toàn bộ 16.672 ca của `LineBreakTest.txt` 16.0. Word đã dùng; plugin PDF vẫn ngắt theo khoảng trắng |
 | T1.4 | Telex và VNI | Đạt | `test_stage1.py`, `test_ime.py` | |
 | T1.5 | String Interning Pool | Đạt | `test_stage1.py` | |
 | T1.6 | Golden rasterizer + TTF | Một phần | `test_stage1.py` | Chưa có lệnh vẽ path/Bézier riêng (Bézier chỉ qua glyph) |
@@ -47,7 +47,7 @@ Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, hình bo g�
 
 Chức năng còn thiếu: chọn font, thụt lề, phân trang trên màn hình (A4/Letter, lề), JSON cho CLI.
 
-Hiệu năng ghi nhận: vẽ lại cửa sổ với tài liệu 100 trang mất khoảng 35 ms (bản debug), vì dàn trang toàn bộ sau mỗi phím.
+Hiệu năng ghi nhận: vẽ lại cửa sổ với tài liệu 100 trang mất khoảng 42 ms (bản debug), vì dàn trang và tính điểm ngắt dòng toàn bộ sau mỗi phím.
 
 ## Giai đoạn 3: Slides
 

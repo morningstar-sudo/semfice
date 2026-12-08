@@ -60,6 +60,8 @@ extern text_set_font
 extern grapheme_set_table
 extern grapheme_next
 extern grapheme_prev
+extern linebreak
+extern linebreak_set_table
 extern text_measure
 extern cmd_new
 extern cmd_reset
@@ -154,6 +156,7 @@ section .rodata
 title:      db "semfice word", 0
 font_path:  db "assets/fonts/NotoSans-Regular.ttf", 0
 table_path: db "assets/unicode/grapheme.bin", 0
+break_path: db "assets/unicode/linebreak.bin", 0
 arg_script: db "--script", 0
 arg_keytest: db "--keytest", 0
 arg_copy:   db "--copy", 0
@@ -283,6 +286,7 @@ title_new:  resb 512
 native:     resd 1                ; the document is an .adoc file
 alignb 8
 styles:     resq 1                ; one word per byte of `text`
+breaks:     resq 1                ; where a line may start (UAX #14)
 
 section .text
 
@@ -333,6 +337,12 @@ PROC sync_text
   test rax, rax
   jz .oom
   mov [styles], rax
+  mov rdi, [breaks]
+  lea rsi, [r12 + 1]
+  call heap_realloc
+  test rax, rax
+  jz .oom
+  mov [breaks], rax
   mov [text_cap], r12
 .fits:
   mov rdi, [doc]
@@ -624,6 +634,10 @@ ENDPROC width_of
 ; layout(): break `text` into lines no wider than the page
 PROC layout, 16
   call sync_text
+  mov rdi, [text]
+  mov rsi, [text_len]
+  mov rdx, [breaks]
+  call linebreak
   mov qword [line_count], 0
   mov eax, [view_w]
   sub eax, MARGIN * 2
@@ -658,6 +672,13 @@ PROC layout, 16
   jmp .next
 .glyph:
   mov ebx, eax
+  cmp r12, r13
+  jbe .no_opportunity
+  mov rax, [breaks]
+  cmp byte [rax + r12], 0
+  je .no_opportunity
+  mov r15, r12                    ; a line may start here
+.no_opportunity:
   mov rdi, r12
   call next_pos
   sub rax, r12
@@ -668,11 +689,13 @@ PROC layout, 16
   lea ecx, [r14 + rax]
   cmp ecx, [LOC]
   jle .fits
+  cmp ebx, ' '
+  je .fits                        ; spaces may hang past the margin
   cmp r12, r13
   je .fits                        ; one glyph wider than the page
   cmp r15, r13
   jbe .hard
-  mov r12, r15                    ; wrap after the last space
+  mov r12, r15                    ; wrap at the last opportunity
 .hard:
   mov rdi, r13
   mov rsi, r12
@@ -685,9 +708,6 @@ PROC layout, 16
   mov r14d, ecx
   mov eax, [LOC + 4]
   add r12, rax
-  cmp ebx, ' '
-  jne .next
-  mov r15, r12
   jmp .next
 .end:
   mov rdi, r13
@@ -4156,6 +4176,11 @@ PROC app_main, 48
   mov rdi, rax
   mov rsi, rdx
   call grapheme_set_table
+  lea rdi, [break_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call linebreak_set_table
 
   lea rdi, [font_path]            ; without the font the app still runs
   call asset_map
