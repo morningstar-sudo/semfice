@@ -9,6 +9,7 @@
 ;   word read FILE [--markdown]  print the text, or as Markdown
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
 ;   word export FILE [-o] OUT.pdf  write a PDF
+;   word render FILE OUT.bmp [--pages]  picture of the window
 ;   word render FILE OUT.bmp     draw the 800x600 window into an image
 ;   word --script KEYS FILE      apply a key script without a window, save
 ;   word --keytest FILE          window test: inject keys, save
@@ -106,6 +107,11 @@ extern text_find
 %define FONT_PX     18
 %define LINE_H      26
 %define MARGIN      24
+; an A4 page at 100%: 18 pixels stand for 11 points, as in the PDF
+%define PAGE_TEXT   738            ; 451 pt between the margins
+%define PAGE_TALL   1378           ; 842 pt
+%define PAGE_EDGE   118            ; 72 pt
+%define PAGE_GAP    24
 %define BASELINE    19            ; from the top of a line
 %define STATUS_H    24
 %define MAX_KEYS    32
@@ -183,6 +189,7 @@ c_dash_o:   db "-o", 0
 c_markdown: db "--markdown", 0
 md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
+c_pages:    db "--pages", 0
 plugin_pdf: db "plugins/pdf", 0
 n_abi:      db "sf_abi", 0
 n_export:   db "sf_pdf_export", 0
@@ -284,6 +291,10 @@ seen_off:   resd 1
 offscreen:  resd 1
 canvas:     resb 24               ; surface used instead of a window
 wrap_w:     resd 1
+page_view:  resd 1                 ; show the document as pages
+left_x:     resd 1                 ; where the text starts on screen
+page_h:     resd 1
+page_m:     resd 1
 zoom_index: resd 1                ; step relative to 100%
 marker:     resb 32
 bar_drag:   resd 1                ; dragging the scrollbar
@@ -575,6 +586,51 @@ PROC grow_lines
   ud2
 ENDPROC grow_lines
 
+; place_top(ecx=where a line would start, edx=its height) -> ecx: moved to the
+; next page when it does not fit on this one
+LEAF place_top
+  cmp dword [page_view], 0
+  je .done
+  mov r8d, edx                    ; height
+  mov eax, [page_h]
+  add eax, PAGE_GAP
+  mov r9d, eax                    ; from one page to the next
+  mov eax, ecx
+  xor edx, edx
+  div r9d
+  imul eax, r9d                   ; top of this page
+  mov r10d, eax
+  add eax, [page_m]               ; its first line
+  cmp ecx, eax
+  jg .inside
+  mov ecx, eax
+  ret
+.inside:
+  lea eax, [rcx + r8]
+  mov edx, r10d
+  add edx, [page_h]
+  sub edx, [page_m]
+  cmp eax, edx
+  jle .done
+  lea ecx, [r10 + r9]
+  add ecx, [page_m]
+.done:
+  ret
+
+; view_origin() -> ecx=document y at the top of the view
+LEAF view_origin
+  mov rax, [top_line]
+  xor ecx, ecx
+  cmp dword [page_view], 0
+  je .line
+  test rax, rax
+  jz .done                        ; show the top margin of the first page
+.line:
+  LINE_PTR rcx, rax
+  mov ecx, [rcx + 8]
+.done:
+  ret
+
 ; add_line(rdi=start, rsi=end)
 PROC add_line
   mov r12, rdi
@@ -592,6 +648,8 @@ PROC add_line
   mov ecx, [rbx - 24]              ; previous top
   add ecx, [rbx - 20]              ; + previous height
 .first:
+  mov edx, r15d
+  call place_top
   mov [rbx], r12d
   mov [rbx + 4], r13d
   mov [rbx + 8], ecx
@@ -778,6 +836,8 @@ PROC reuse_lines
   mov ecx, [rbx - 24]
   add ecx, [rbx - 20]
 .top:
+  mov edx, [rbx + 12]
+  call place_top
   mov [rbx + 8], ecx
   inc qword [line_count]
   add r14, 32
@@ -896,12 +956,31 @@ ENDPROC wrap_paragraph
 PROC layout, 32
   call sync_text
   mov qword [line_count], 0
+  mov dword [left_x], MARGIN
   mov eax, [view_w]
   sub eax, MARGIN * 2
   mov ecx, 32
   cmp eax, ecx
   cmovl eax, ecx
   mov [wrap_w], eax
+  cmp dword [page_view], 0
+  je .width_set
+  mov eax, PAGE_EDGE
+  call scale
+  mov [page_m], eax
+  mov eax, PAGE_TALL
+  call scale
+  mov [page_h], eax
+  mov eax, PAGE_TEXT
+  call scale
+  cmp eax, [wrap_w]               ; a narrow window wraps earlier
+  jae .width_set
+  mov [wrap_w], eax
+  mov ecx, [view_w]
+  sub ecx, eax
+  sar ecx, 1
+  mov [left_x], ecx
+.width_set:
   cmp qword [cache], 0
   jne .have_cache
   mov edi, C_SLOTS * C_SIZE
@@ -1690,6 +1769,10 @@ PROC cli
   jz .export
   cmp byte [r14], 0
   je .usage
+  mov rdi, r15
+  lea rsi, [c_pages]
+  call str_eq
+  mov [page_view], eax
   mov rdi, r14
   call render_to
   test eax, eax
@@ -2257,6 +2340,12 @@ PROC extra_command
   call cycle_spacing
   EPILOG
 .not_spacing:
+  cmp ebx, CMD_PAGES
+  jne .not_pages
+  xor dword [page_view], 1
+  mov dword [scrolled], 0
+  jmp .done
+.not_pages:
   cmp ebx, CMD_ZOOMIN
   jne .not_in
   cmp dword [zoom_index], 3
@@ -2927,9 +3016,10 @@ PROC hit_test
   dec rcx
   cmp rax, rcx
   cmova rax, rcx
-  LINE_PTR rdx, rax
+  mov [top_line], rax
+  call view_origin
   sub r13d, DOC_TOP
-  add r13d, [rdx + 8]             ; y in document pixels
+  add r13d, ecx                   ; y in document pixels
   xor ebx, ebx                    ; last line starting at or above y
 .find:
   lea rax, [rbx + 1]
@@ -2943,7 +3033,7 @@ PROC hit_test
 .found:
   mov rdi, rbx
   mov esi, r12d
-  sub esi, MARGIN
+  sub esi, [left_x]
   call pos_in_line
   EPILOG
 ENDPROC hit_test
@@ -3663,7 +3753,8 @@ PROC highlight, 16
   sub eax, ebx
   mov ecx, eax
   mov rdi, [cmds]
-  lea esi, [rbx + MARGIN]
+  mov esi, [left_x]
+  add esi, ebx
   mov edx, [LOC]
   mov r8d, [LOC + 4]
   mov r9d, SELECTION
@@ -3823,7 +3914,8 @@ PROC draw_marker, 16
   mov r9d, eax
   mov rdi, [cmds]
   mov esi, [rbx + 16]
-  add esi, MARGIN - LIST_INDENT + 6
+  add esi, [left_x]
+  add esi, 6 - LIST_INDENT
   mov edx, [LOC]
   mov rcx, r14
   mov r8, r15
@@ -3858,7 +3950,8 @@ PROC draw_line, 48
   mov rdi, [LOC + 16]
   mov rsi, r12
   call x_of
-  lea ebx, [rax + MARGIN]
+  mov ebx, [left_x]
+  add ebx, eax
   mov rdi, r12
   mov rsi, r13
   call run_end
@@ -4064,6 +4157,53 @@ PROC blink
 ENDPROC blink
 
 ; redraw(): lay out, keep the cursor visible, paint the whole window
+; draw_pages(): grey around white sheets (r13d of the caller = view origin)
+PROC draw_pages
+  call view_origin
+  mov r13d, ecx
+  mov rdi, [cmds]
+  xor esi, esi
+  mov edx, RIBBON_H
+  mov ecx, [view_w]
+  mov r8d, [view_h]
+  mov r9d, [g_tokens + TK_BORDER * 4]
+  call cmd_rect
+  mov eax, [page_h]
+  add eax, PAGE_GAP
+  mov r14d, eax                   ; from one page to the next
+  mov eax, r13d
+  xor edx, edx
+  div r14d
+  imul eax, r14d
+  mov r12d, eax                   ; document y of the page
+  ; as far as the text goes, plus the page it is on
+  mov rax, [line_count]
+  dec rax
+  LINE_PTR rcx, rax
+  mov r15d, [rcx + 8]             ; top of the last line
+.page:
+  cmp r12d, r15d
+  jg .done
+  mov edx, r12d
+  sub edx, r13d
+  add edx, DOC_TOP
+  cmp edx, [view_h]
+  jge .done
+  mov rdi, [cmds]
+  mov esi, [left_x]
+  sub esi, [page_m]
+  mov ecx, [wrap_w]
+  add ecx, [page_m]
+  add ecx, [page_m]
+  mov r8d, [page_h]
+  mov r9d, PAPER
+  call cmd_rect
+  add r12d, r14d
+  jmp .page
+.done:
+  EPILOG
+ENDPROC draw_pages
+
 PROC redraw
   call surface_now
   mov ecx, [rax + SF_W]
@@ -4091,11 +4231,11 @@ PROC redraw
   mov rax, [top_line]
   cmp rax, r12
   jae .scrolled
-  LINE_PTR rcx, rax
+  call view_origin
   LINE_PTR rdx, r12
   mov eax, [rdx + 8]
   add eax, [rdx + 12]
-  sub eax, [rcx + 8]              ; bottom of the cursor line in the view
+  sub eax, ecx                    ; bottom of the cursor line in the view
   cmp eax, r13d
   jle .scrolled
   inc qword [top_line]
@@ -4111,13 +4251,17 @@ PROC redraw
   mov r8d, [view_h]
   mov r9d, PAPER
   call cmd_rect
+  call view_origin
+  mov r13d, ecx                   ; document y at the top of the view
+  cmp dword [page_view], 0
+  je .paper_done
+  call draw_pages
+.paper_done:
   mov rdi, [cmds]
   mov esi, FONT_PX
   call cmd_font_size
 
   mov r14, [top_line]             ; line
-  LINE_PTR rax, r14
-  mov r13d, [rax + 8]             ; document y of the first visible line
 .line:
   cmp r14, [line_count]
   jae .cursor
@@ -4151,7 +4295,8 @@ PROC redraw
   mov rdi, r12
   mov rsi, [cursor]
   call x_of
-  lea esi, [rax + MARGIN]
+  mov esi, [left_x]
+  add esi, eax
   mov edx, r15d
   mov [caret_rect], esi
   mov [caret_rect + 4], edx

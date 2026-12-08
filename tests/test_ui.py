@@ -54,7 +54,7 @@ def test_each_tab_offers_its_commands(ui):
     ui.of_ui_set_tab(1)
     assert set(buttons(ui)) == tabs | {SAVE, EXPORT, 17, 18, 19}
     ui.of_ui_set_tab(2)
-    assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28}
+    assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28, 31}
     ui.of_ui_set_tab(3)
     assert set(buttons(ui)) == tabs | {20, 21, 22, 23, 24, 25, 26, 29, 30} | set(range(32, 40))
     ui.of_ui_set_tab(0)

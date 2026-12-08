@@ -561,7 +561,8 @@ ENDPROC emit_line
 ; flush_line(edi=glyphs to write): emit them and keep the rest
 PROC flush_line
   mov r12d, edi
-  ; leading follows the largest size on the line (11 pt -> 15)
+  ; leading follows the largest size on the line (11 pt -> 16, which is the
+  ; screen's line height, so pages break where the page view shows them)
   mov edi, [blank_style]
   call pt_of
   test r12d, r12d
@@ -579,7 +580,7 @@ PROC flush_line
   cmp r13d, r12d
   jb .largest
 .sized:
-  imul eax, eax, 15
+  imul eax, eax, 16
   xor edx, edx
   mov ecx, 11
   div ecx

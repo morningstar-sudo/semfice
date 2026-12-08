@@ -58,6 +58,7 @@ s_delcol:   db "Delete col", 0
 g_cells:    db "Cells", 0
 s_indent:   db "Indent", 0
 s_outdent:  db "Outdent", 0
+s_pages:    db "Page view", 0
 s_general:  db "General", 0
 s_fixed:    db "0.00", 0
 s_commas:   db "#,##0", 0
@@ -259,6 +260,7 @@ layout:
 view:
   ITEM R_BUTTON, CMD_ZOOMOUT, s_zoomout
   ITEM R_BUTTON, CMD_ZOOMIN, s_zoomin
+  ITEM R_BUTTON, CMD_PAGES, s_pages
   ITEM R_GROUP, 0, g_zoom
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look

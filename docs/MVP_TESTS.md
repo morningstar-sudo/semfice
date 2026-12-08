@@ -45,7 +45,9 @@ Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, `kern`, qu�
 | T2.4 | 100 trang `.adoc` dưới 100 ms, đọc ra Markdown | Đạt | `test_word.py` | `word read FILE --markdown`: tiêu đề (theo cỡ chữ), danh sách, đậm, nghiêng |
 | T2.5 | Xuất PDF, subset font | Đạt | `test_word.py` | Chỉ giữ glyph được dùng; kiểm checksum và đường nét bằng `fontTools` |
 
-Chức năng còn thiếu: chọn font, phân trang trên màn hình (A4/Letter, lề), JSON cho CLI.
+Đã có chế độ xem theo trang A4 (tab View), ngắt trang khớp PDF với chữ cỡ thường.
+
+Chức năng còn thiếu: chọn font, khổ Letter, chỉnh lề, JSON cho CLI.
 
 Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + style, mỗi phím chỉ dàn lại đoạn vừa đổi (300 lần dàn trang tài liệu 3.000 đoạn: từ ~6 s xuống ~0,2 s, bản debug). Mở lần đầu vẫn dàn toàn bộ.
 

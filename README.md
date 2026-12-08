@@ -33,7 +33,8 @@ A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
 files.
 
-Paragraphs can be indented (Layout tab). No font choice or page view yet. A file that is not
+Paragraphs can be indented (Layout tab) and the View tab shows A4 pages.
+No font choice yet. A file that is not
 valid UTF-8 is not opened and is never overwritten.
 
 The bundled fonts are Noto Sans, under the SIL Open Font License

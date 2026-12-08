@@ -14,7 +14,8 @@ files with more than one sheet need this version.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
-**New in `word`:** Indent and Outdent on the Layout tab, also in the PDF.
+**New in `word`:** Page view (View tab): A4 sheets with margins. PDF line
+spacing now matches the screen. Indent and Outdent on the Layout tab, also in the PDF.
 
 **New in `excel`:** a Format tab (bold, italic, alignment, text and fill
 colours, `0.00` / `#,##0` / `0%`), kept in `.asht` and shown in the PDF.
@@ -76,7 +77,7 @@ saved as plain text.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** font choice, page view. Files with indents need this version.
+**Not yet:** font choice. Files with indents need this version.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).
