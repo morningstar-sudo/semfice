@@ -8,6 +8,8 @@ BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab o
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
+**New in `word`:** Indent and Outdent on the Layout tab, also in the PDF.
+
 **New in `excel`:** a Format tab (bold, italic, alignment, text and fill
 colours, `0.00` / `#,##0` / `0%`), kept in `.asht` and shown in the PDF.
 Insert and delete rows and columns (ribbon; formulas
@@ -68,7 +70,7 @@ saved as plain text.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** font choice, page view.
+**Not yet:** font choice, page view. Files with indents need this version.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).

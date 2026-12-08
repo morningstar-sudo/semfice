@@ -1169,7 +1169,7 @@ PROC node_styles
   mov ecx, [rbx + N_DATA + rax + Q_LEN]
   mov eax, [rbx + N_DATA + rax + Q_STYLE]
   mov rdi, r12
-  rep stosw
+  rep stosd
   mov r12, rdi
   inc r13d
   jmp .next
@@ -1185,7 +1185,7 @@ PROC node_styles
   EPILOG
 ENDPROC node_styles
 
-; pt_read_styles(rdi=table, rsi=out): one 16-bit style per text byte
+; pt_read_styles(rdi=table, rsi=out): one 32-bit style per text byte
 PROC pt_read_styles
   mov rdi, [rdi + T_ROOT]
   test rdi, rdi

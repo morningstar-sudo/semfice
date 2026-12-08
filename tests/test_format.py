@@ -101,7 +101,7 @@ def test_plain_text_file_stays_plain(tmp_path):
     lambda d: d[:-1], lambda d: d + b"x",
     lambda d: d[:8] + struct.pack("<Q", 1 << 40) + d[16:],
     lambda d: d[:-8] + struct.pack("<II", 999, 0),
-    lambda d: d[:-4] + struct.pack("<I", 0x9000),
+    lambda d: d[:-4] + struct.pack("<I", 0x40000),
     lambda d: d.replace(b"abc", b"a\xffc"),
 ])
 def test_damaged_adoc_is_refused_and_untouched(tmp_path, damage):

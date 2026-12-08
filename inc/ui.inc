@@ -32,6 +32,8 @@
 %define CMD_SPACING  26
 %define CMD_ZOOMIN   27
 %define CMD_ZOOMOUT  28
+%define CMD_INDENT   29
+%define CMD_OUTDENT  30
 %define CMD_COLOR    32            ; 32..39: text colour 0..7
 ; slides
 %define CMD_SLIDE_NEW  40

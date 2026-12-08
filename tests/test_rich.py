@@ -17,7 +17,7 @@ def ribbon(ui):  # noqa: F811
     def keys(command):
         tab = 2 if command in (ZOOMIN, ZOOMOUT) else 3
         ui.of_ui_set_tab(tab)
-        at = buttons(ui, 640)
+        at = buttons(ui, 800)
         ui.of_ui_set_tab(0)
         home = buttons(ui, 640)
         return press(home[TAB + tab]) + press(at[command])
@@ -84,3 +84,36 @@ def test_pdf_double_spacing_fits_half_as_many_lines(tmp_path):
     single = pdf_of(tmp_path, [("x\n" * 100, 0)])
     double = pdf_of(tmp_path, [("x\n" * 100, 3 << 13)])
     assert (len(single.pages), len(double.pages)) == (3, 5)
+
+
+INDENT, OUTDENT = 29, 30
+STEP = 1 << 15
+
+
+def test_indent_and_outdent_whole_paragraphs(tmp_path, ribbon):
+    base = build("a\nb\nc", [("a\nb\nc", 0)])
+    assert doc(tmp_path, ribbon(INDENT), base)[1] == [("a\n", STEP), ("b\nc", 0)]
+    assert doc(tmp_path, ribbon(INDENT) * 2 + ribbon(OUTDENT), base)[1] == [("a\n", STEP), ("b\nc", 0)]
+    assert doc(tmp_path, ctrl("a") + ribbon(INDENT) * 9, base)[1] == [("a\nb\nc", 7 * STEP)]   # at most 7
+    assert doc(tmp_path, ribbon(OUTDENT), base)[1] == [("a\nb\nc", 0)]
+    assert doc(tmp_path, ribbon(INDENT) + ctrl("z"), base)[1] == [("a\nb\nc", 0)]
+    # indent goes with the other paragraph settings
+    assert doc(tmp_path, ribbon(BULLETS) + ribbon(INDENT), base)[1][0] == ("a\n", BULLET | STEP)
+
+
+def test_clicks_follow_the_indent(tmp_path):
+    (tmp_path / "d.adoc").write_bytes(build("ab", [("ab", 3 * STEP)]))
+    # the text starts 120 pixels in: a click left of it lands at its start
+    assert doc(tmp_path, click(100, 24) + "|")[0] == "|ab"
+    (tmp_path / "d.adoc").write_bytes(build("ab", [("ab", 3 * STEP)]))
+    assert doc(tmp_path, click(600, 24) + "|")[0] == "ab|"
+
+
+def test_indented_text_wraps_earlier_and_is_indented_in_the_pdf(tmp_path):
+    words = "mot hai ba bon nam " * 12
+    plain = pdf_of(tmp_path, [(words, 0)]).pages[0]
+    deep = pdf_of(tmp_path, [(words, 4 * STEP)]).pages[0]
+    count = lambda page: page.get_contents().get_data().count(b" TJ")
+    assert count(deep) > count(plain)
+    assert b"BT 72.000 " in plain.get_contents().get_data()
+    assert b"BT 168.000 " in deep.get_contents().get_data()               # 72 + 4 x 24

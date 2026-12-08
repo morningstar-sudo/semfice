@@ -146,6 +146,8 @@ extern text_find
 %define ST_COLOR     0x700         ; palette index << 8
 %define ST_LIST      0x1800        ; 1 bullets, 2 numbers  (<< 11)
 %define ST_SPACING   0x6000        ; 1.0, 1.15, 1.5, 2.0   (<< 13)
+%define ST_INDENT    0x38000       ; 0..7 steps from the margin (<< 15)
+%define INDENT_STEP  40
 %define LIST_INDENT  30
 %define SCROLL_W     8
 %define DOUBLE_MS    500
@@ -296,7 +298,7 @@ title_now:  resb 512
 title_new:  resb 512
 native:     resd 1                ; the document is an .adoc file
 alignb 8
-styles:     resq 1                ; one word per byte of `text`
+styles:     resq 1                ; one dword per byte of `text`
 breaks:     resq 1                ; where a line may start (UAX #14)
 cache:      resq 1                ; paragraph line cache
 cache_used: resd 1
@@ -348,7 +350,7 @@ PROC sync_text
   jz .oom
   mov [text], rax
   mov rdi, [styles]
-  lea rsi, [r12 * 2]
+  lea rsi, [r12 * 4]
   call heap_realloc
   test rax, rax
   jz .oom
@@ -404,7 +406,7 @@ LEAF line_height
   jae .scale
   xor eax, eax
 .next:                             ; at least the character at start
-  movzx ecx, word [r9 + rdi * 2]
+  mov ecx, [r9 + rdi * 4]
   shr ecx, 3
   and ecx, 7
   movzx ecx, byte [r8 + rcx]
@@ -420,7 +422,7 @@ LEAF line_height
   div ecx
   cmp r10, [text_len]
   jae .zoomed
-  movzx edx, word [r9 + r10 * 2]
+  mov edx, [r9 + r10 * 4]
   shr edx, 13
   and edx, 3
   lea rcx, [spacing_pct]
@@ -437,7 +439,7 @@ PROC style_at
   cmp rdi, [text_len]
   jae .tail
   mov rax, [styles]
-  movzx eax, word [rax + rdi * 2]
+  mov eax, [rax + rdi * 4]
   EPILOG
 .tail:
   mov rax, [cursor]
@@ -451,7 +453,7 @@ PROC style_at
   test rcx, rcx
   jz .done
   mov rax, [styles]
-  movzx eax, word [rax + rcx * 2 - 2]
+  mov eax, [rax + rcx * 4 - 4]
 .done:
   EPILOG
 ENDPROC style_at
@@ -481,6 +483,11 @@ PROC align_line
   jz .no_list
   mov dword [rbx + 16], LIST_INDENT
 .no_list:
+  mov eax, r15d
+  and eax, ST_INDENT
+  shr eax, 15
+  imul eax, eax, INDENT_STEP
+  add [rbx + 16], eax
   shr r15d, 6
   and r15d, 3
   jz .done
@@ -534,9 +541,16 @@ PROC para_width
   call style_at
   mov ecx, [wrap_w]
   test eax, ST_LIST
-  jz .done
+  jz .no_list
   sub ecx, LIST_INDENT
-.done:
+.no_list:
+  and eax, ST_INDENT
+  shr eax, 15
+  imul eax, eax, INDENT_STEP
+  sub ecx, eax
+  mov eax, 32                     ; never squeezed away
+  cmp ecx, eax
+  cmovl ecx, eax
   mov eax, ecx
   EPILOG
 ENDPROC para_width
@@ -613,13 +627,13 @@ LEAF font_param
 ; run_end(rdi=pos, rsi=limit) -> rax=end of the run of equal style at pos
 LEAF run_end
   mov r8, [styles]
-  mov cx, [r8 + rdi * 2]
+  mov ecx, [r8 + rdi * 4]
   mov rax, rdi
 .next:
   inc rax
   cmp rax, rsi
   jae .done
-  cmp [r8 + rax * 2], cx
+  cmp [r8 + rax * 4], ecx
   je .next
 .done:
   ret
@@ -637,7 +651,7 @@ PROC width_of
   call run_end
   mov r15, rax
   mov rax, [styles]
-  movzx edi, word [rax + r12 * 2]
+  mov edi, [rax + r12 * 4]
   call font_param
   mov edx, eax
   mov rdi, [text]
@@ -697,7 +711,7 @@ LEAF para_hash
 .byte:
   cmp rdi, rsi
   jae .tail
-  movzx ecx, word [r10 + rdi * 2]
+  mov ecx, [r10 + rdi * 4]
   shl ecx, 8
   movzx edx, byte [r9 + rdi]
   or ecx, edx
@@ -708,8 +722,8 @@ LEAF para_hash
 .tail:
   cmp rsi, [text_len]
   jae .done
-  movzx ecx, word [r10 + rsi * 2]
-  or ecx, 0x1000000
+  mov ecx, [r10 + rsi * 4]
+  bts rcx, 40
   xor rax, rcx
   imul rax, r8
 .done:
@@ -1500,7 +1514,7 @@ PROC load_pdf
   test rax, rax
   jz .no
   call rax
-  cmp eax, 2                      ; plugin interface version
+  cmp eax, 3                      ; plugin interface version
   jne .no
   mov rdi, rbx
   lea rsi, [n_free]
@@ -1816,7 +1830,7 @@ PROC restyle, 32
   call run_end
   mov r14, rax
   mov rax, [styles]
-  movzx edi, word [rax + r12 * 2]
+  mov edi, [rax + r12 * 4]
   mov esi, [LOC]
   mov edx, [LOC + 4]
   call new_style
@@ -1851,7 +1865,7 @@ PROC toggle
   call sync_text
   mov rax, [styles]
 .all:
-  test [rax + r12 * 2], bx
+  test [rax + r12 * 4], ebx
   jz .set
   inc r12
   cmp r12, r13
@@ -2139,7 +2153,7 @@ PROC para_attr, 16
   call run_end
   mov r14, rax
   mov rax, [styles]
-  movzx ecx, word [rax + r12 * 2]
+  mov ecx, [rax + r12 * 4]
   mov edx, [LOC + 4]
   not edx
   and ecx, edx
@@ -2175,6 +2189,25 @@ PROC toggle_list
   EPILOG
 ENDPROC toggle_list
 
+; indent_by(edi=+1 or -1 steps)
+PROC indent_by
+  mov ebx, edi
+  call sync_text
+  call current_style
+  and eax, ST_INDENT
+  shr eax, 15
+  add eax, ebx
+  js .done
+  cmp eax, 7
+  ja .done
+  shl eax, 15
+  mov esi, eax
+  mov edi, ST_INDENT
+  call para_attr
+.done:
+  EPILOG
+ENDPROC indent_by
+
 ; cycle_spacing(): 1.0 -> 1.15 -> 1.5 -> 2.0 -> 1.0
 PROC cycle_spacing
   call sync_text
@@ -2195,6 +2228,18 @@ PROC extra_command
   call dlg_active
   test eax, eax
   jnz .done
+  cmp ebx, CMD_INDENT
+  jne .not_indent
+  mov edi, 1
+  call indent_by
+  jmp .done
+.not_indent:
+  cmp ebx, CMD_OUTDENT
+  jne .not_outdent
+  mov edi, -1
+  call indent_by
+  jmp .done
+.not_outdent:
   cmp ebx, CMD_BULLETS
   jne .not_bullets
   mov edi, 1
@@ -2512,7 +2557,7 @@ PROC md_paragraph
   cmp r12, r13
   jae .done
   mov rax, [styles]
-  movzx ebx, word [rax + r12 * 2]
+  mov ebx, [rax + r12 * 4]
   and ebx, ST_BOLD | ST_ITALIC
   mov r14, r12                    ; end of the run of equal emphasis
 .extend:
@@ -2520,7 +2565,7 @@ PROC md_paragraph
   cmp r14, r13
   jae .have
   mov rax, [styles]
-  movzx ecx, word [rax + r14 * 2]
+  mov ecx, [rax + r14 * 4]
   and ecx, ST_BOLD | ST_ITALIC
   cmp ecx, ebx
   je .extend
@@ -2600,7 +2645,7 @@ PROC print_markdown, 32
   cmp r14, r12
   je .skip                        ; empty paragraphs only separate
   mov rax, [styles]
-  movzx ebx, word [rax + r12 * 2]
+  mov ebx, [rax + r12 * 4]
   mov eax, ebx
   and eax, ST_LIST
   mov [LOC + 8], eax
@@ -3058,7 +3103,7 @@ LEAF has_formatting
 .next:
   test rcx, rcx
   jz .no
-  cmp word [rax + rcx * 2 - 2], 0
+  cmp dword [rax + rcx * 4 - 4], 0
   jne .yes
   dec rcx
   jmp .next
@@ -3102,7 +3147,7 @@ PROC build_native
   sub rcx, r12
   mov [r14], ecx
   mov rdx, [styles]
-  movzx ecx, word [rdx + r12 * 2]
+  mov ecx, [rdx + r12 * 4]
   mov [r14 + 4], ecx
   add r14, 8
   inc r15d
@@ -3725,7 +3770,7 @@ LEAF list_number
   dec rdi
   jmp .start
 .check:
-  movzx ecx, word [r9 + rdi * 2]
+  mov ecx, [r9 + rdi * 4]
   and ecx, ST_LIST
   cmp ecx, 2 << 11
   jne .done
@@ -3831,7 +3876,7 @@ PROC draw_line, 48
   mov r14, rcx
 .have_end:
   mov rax, [styles]
-  movzx r15d, word [rax + r12 * 2]
+  mov r15d, [rax + r12 * 4]
   mov edi, r15d
   call font_param
   mov rdi, [cmds]
@@ -4280,7 +4325,7 @@ PROC open_document
   jae .runs_checked
   mov ebx, [r15 + rax * 8 + 4]
   add rdx, rbx
-  cmp dword [r15 + rax * 8 + 8], 0x8000
+  cmp dword [r15 + rax * 8 + 8], 0x40000
   jae .fail
   inc eax
   jmp .check_run

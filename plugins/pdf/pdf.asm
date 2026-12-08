@@ -2,16 +2,17 @@
 ; CID fonts with a ToUnicode map, so text can be selected and searched.
 ; Faces are subset to the glyphs used (subset.asm). No compression yet.
 ;
-; sf_abi() -> 2
+; sf_abi() -> 3
 ; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx={file, length}[4] faces
 ;               (regular, bold, italic, bold italic; only regular is required),
-;               rcx=one 16-bit style per text byte, or 0)
+;               rcx=one 32-bit style per text byte, or 0)
 ;     -> rax=document or 0, rdx=its length
 ; sf_pdf_draw(records, page ends, pages, faces, size): pages drawn from a
 ;     render command buffer (see pdf_draw)
 ; sf_free(rdi)   releases the document
 ; Style: bit 0 bold, 1 italic, 2 underline, 3-5 size code, 6-7 alignment,
-; 8-10 colour, 11-12 list (bullets, numbers), 13-14 line spacing.
+; 8-10 colour, 11-12 list (bullets, numbers), 13-14 line spacing,
+; 15-17 indent steps.
 %include "inc/abi.inc"
 %include "inc/font.inc"
 %include "inc/gfx.inc"
@@ -35,6 +36,7 @@ extern subset_font
 %define ST_UNDERLINE 4
 %define ST_LIST      0x1800
 %define LIST_PT      20000        ; list indent, thousandths of a point
+%define INDENT_PT    24000        ; one indent step
 
 ; growable buffer
 %define B_PTR  0
@@ -176,7 +178,7 @@ gap_end:    resd 1                ; glyphs before the trailing spaces
 line_sp:    resb LINE_MAX
 line_gid:   resw LINE_MAX
 line_adv:   resd LINE_MAX
-line_sty:   resw LINE_MAX
+line_sty:   resd LINE_MAX
 max_w:      resd 1                ; room for the text of this paragraph
 list_pad:   resd 1                ; its indent
 para_first: resd 1                ; the next line starts a paragraph
@@ -353,13 +355,13 @@ LEAF name_of
 ; size and underline
 LEAF run_end
   lea r8, [line_sty]
-  mov cx, [r8 + rdi * 2]
+  mov ecx, [r8 + rdi * 4]
   mov eax, edi
 .next:
   inc eax
   cmp eax, esi
   jae .done
-  cmp [r8 + rax * 2], cx
+  cmp [r8 + rax * 4], ecx
   je .next
 .done:
   ret
@@ -412,7 +414,7 @@ PROC place_line
   mov eax, [max_w]
   sub eax, edx
   jle .done                       ; eax = free space
-  movzx ecx, word [line_sty]
+  mov ecx, [line_sty]
   shr ecx, 6
   and ecx, 3
   cmp ecx, 1
@@ -460,7 +462,7 @@ PROC emit_line, 32
   call run_end
   mov r14d, eax
   lea rax, [line_sty]
-  movzx r15d, word [rax + r13 * 2]
+  mov r15d, [rax + r13 * 4]
   mov edi, r15d
   call put_colour
   PUT body, t_res_f
@@ -530,10 +532,10 @@ PROC emit_line, 32
   cmp ecx, r14d
   jb .sum
   lea rax, [line_sty]
-  test word [rax + r13 * 2], ST_UNDERLINE
+  test dword [rax + r13 * 4], ST_UNDERLINE
   jz .no_line
   lea rax, [line_sty]
-  movzx edi, word [rax + r13 * 2]
+  mov edi, [rax + r13 * 4]
   call put_colour
   PUT body, t_space
   lea rdi, [body]
@@ -568,7 +570,7 @@ PROC flush_line
   xor r13d, r13d
 .largest:
   lea rcx, [line_sty]
-  movzx edi, word [rcx + r13 * 2]
+  mov edi, [rcx + r13 * 4]
   mov r14d, eax
   call pt_of
   cmp eax, r14d
@@ -585,7 +587,7 @@ PROC flush_line
   mov ecx, [blank_style]
   test r12d, r12d
   jz .spacing
-  movzx ecx, word [line_sty]
+  mov ecx, [line_sty]
 .spacing:
   shr ecx, 13
   and ecx, 3
@@ -645,10 +647,10 @@ PROC flush_line
   mov ecx, r13d
   rep movsd
   lea rsi, [line_sty]
-  lea rsi, [rsi + r12 * 2]
+  lea rsi, [rsi + r12 * 4]
   lea rdi, [line_sty]
   mov ecx, r13d
-  rep movsw
+  rep movsd
   lea rsi, [line_sp]
   add rsi, r12
   lea rdi, [line_sp]
@@ -697,16 +699,22 @@ ENDPROC mark_glyph
 PROC begin_paragraph, 32
   mov r12d, edi
   mov dword [mark_len], 0
-  mov dword [list_pad], 0
-  mov dword [max_w], MAX_WIDTH
+  mov eax, r12d
+  shr eax, 15
+  and eax, 7
+  imul eax, eax, INDENT_PT
+  mov [list_pad], eax
+  mov ecx, MAX_WIDTH
+  sub ecx, eax
+  mov [max_w], ecx
   mov eax, r12d
   and eax, ST_LIST
   jnz .list
   mov dword [numbering], 0
   EPILOG
 .list:
-  mov dword [list_pad], LIST_PT
-  mov dword [max_w], MAX_WIDTH - LIST_PT
+  add dword [list_pad], LIST_PT
+  sub dword [max_w], LIST_PT
   cmp eax, 2 << 11
   je .number
   mov dword [numbering], 0
@@ -738,7 +746,8 @@ PROC emit_marker
   mov r12d, edi
   PUT body, t_mark
   lea rdi, [body]
-  mov esi, MARGIN * 1000 + 4000
+  mov esi, [list_pad]             ; the marker sits before the indented text
+  add esi, MARGIN * 1000 + 4000 - LIST_PT
   call putm
   PUT body, t_space
   NUM body, r12
@@ -747,7 +756,7 @@ PROC emit_marker
   PUT body, t_res_f
   NUM body, 0
   PUT body, t_space
-  movzx edi, word [line_sty]
+  mov edi, [line_sty]
   call pt_of
   NUM body, rax
   PUT body, t_tf
@@ -827,7 +836,7 @@ PROC add_char, 16
   mov [rcx + rax * 4], r14d
   lea rcx, [line_sty]
   mov edx, [LOC]
-  mov [rcx + rax * 2], dx
+  mov [rcx + rax * 4], edx
   cmp r12d, ' '
   sete dl
   lea rcx, [line_sp]
@@ -855,7 +864,7 @@ PROC lay_out, 16
   jz .decode
   mov rcx, r12
   sub rcx, [text_base]
-  movzx ebx, word [rax + rcx * 2]
+  mov ebx, [rax + rcx * 4]
 .decode:
   mov rdi, r12
   mov rsi, r13
@@ -1409,7 +1418,7 @@ PLUGIN_EXPORT sf_pdf_draw, pdf_draw
 PLUGIN_EXPORT sf_free, plugin_free
 
 LEAF plugin_abi
-  mov eax, 2
+  mov eax, 3
   ret
 
 ; prepare(rdi=face table) -> eax=1: fresh state, fonts open

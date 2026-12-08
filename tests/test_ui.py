@@ -56,13 +56,17 @@ def test_each_tab_offers_its_commands(ui):
     ui.of_ui_set_tab(2)
     assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28}
     ui.of_ui_set_tab(3)
-    assert set(buttons(ui)) == tabs | {20, 21, 22, 23, 24, 25, 26} | set(range(32, 40))
+    assert set(buttons(ui)) == tabs | {20, 21, 22, 23, 24, 25, 26, 29, 30} | set(range(32, 40))
     ui.of_ui_set_tab(0)
 
 
 def test_everything_fits_in_the_default_window(ui):
     ui.of_ui_set_tab(0)
     assert max(x for x, _ in buttons(ui, 2000).values()) < 640
+    for tab in range(4):                                  # the window opens 800 wide
+        ui.of_ui_set_tab(tab)
+        assert max(x for x, _ in buttons(ui, 2000).values()) < 790, tab
+    ui.of_ui_set_tab(0)
 
 
 @pytest.mark.parametrize("theme", [0, 1])

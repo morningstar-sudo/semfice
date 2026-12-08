@@ -56,6 +56,8 @@ s_delrow:   db "Delete row", 0
 s_addcol:   db "Insert col", 0
 s_delcol:   db "Delete col", 0
 g_cells:    db "Cells", 0
+s_indent:   db "Indent", 0
+s_outdent:  db "Outdent", 0
 s_general:  db "General", 0
 s_fixed:    db "0.00", 0
 s_commas:   db "#,##0", 0
@@ -244,6 +246,8 @@ layout:
   ITEM R_BUTTON, CMD_BULLETS, s_bullets
   ITEM R_BUTTON, CMD_NUMBERS, s_numbers
   ITEM R_BUTTON, CMD_SPACING, s_spacing
+  ITEM R_BUTTON, CMD_OUTDENT, s_outdent
+  ITEM R_BUTTON, CMD_INDENT, s_indent
   ITEM R_GROUP, 0, g_list
 %assign i 0
 %rep 8
