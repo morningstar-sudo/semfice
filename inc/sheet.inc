@@ -38,11 +38,20 @@
 %define SH_BYTES    56            ; held by chunks
 %define SH_WIDTHS   64            ; {u32 column, u32 width}[MAX_WIDTHS] or 0
 %define SH_NWIDTHS  72
-%define SH_SIZE     80
+%define SH_STYLES   80            ; sheet whose numbers are cell styles, or 0
+%define SH_SIZE     88
 %define MAX_WIDTHS  1024
 %define DEFAULT_WIDTH 96
 %define MIN_WIDTH     24
 %define MAX_WIDTH_PX  600
+; cell style bits
+%define CS_BOLD    1
+%define CS_ITALIC  2
+%define CS_ALIGN   0x0C           ; 0 by type, 1 left, 2 centre, 3 right
+%define CS_COLOUR  0x70           ; text colour 0..7
+%define CS_FILL    0x380          ; background 0 (none)..7
+%define CS_FORMAT  0xC00          ; 0 general, 1 0.00, 2 #,##0, 3 0%
+%define CS_ALL     0xFFF
 
 ; formula record
 %define F_ROW      0

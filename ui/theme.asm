@@ -21,6 +21,13 @@ global g_palette:data hidden
 ; text colours; index 0 means the theme's ink
 g_palette: dd 0xFF000000, 0xFFC00000, 0xFFE36C09, 0xFF00803C
            dd 0xFF1F6FC4, 0xFF7030A0, 0xFF7F7F7F, 0xFFB58900
+global g_fills
+%ifndef WIN64
+global g_fills:data hidden
+%endif
+; cell backgrounds; 0 means none
+g_fills:   dd 0xFFFFFFFF, 0xFFFFC7CE, 0xFFFCE4D6, 0xFFE2EFDA
+           dd 0xFFDDEBF7, 0xFFE4D2F0, 0xFFE7E6E6, 0xFFFFF2CC
 
 section .data
 align 4

@@ -8,7 +8,9 @@ BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab o
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
-**New in `excel`:** insert and delete rows and columns (ribbon; formulas
+**New in `excel`:** a Format tab (bold, italic, alignment, text and fill
+colours, `0.00` / `#,##0` / `0%`), kept in `.asht` and shown in the PDF.
+Insert and delete rows and columns (ribbon; formulas
 follow the cells, undo works). Drag column borders to resize them (kept in `.asht`), and
 PDF export (`Ctrl+P` or `excel export FILE OUT.pdf`, A4 landscape).
 
@@ -16,7 +18,7 @@ PDF export (`Ctrl+P` or `excel export FILE OUT.pdf`, A4 landscape).
 Excel's, formulas (`SUM AVERAGE MIN MAX COUNT IF ROUND ABS` and the usual
 operators), cycle detection, copy / paste with relative references, fill down,
 undo, `.asht` / `.csv` / `.tsv` files, and `excel eval`, `query`, `convert`,
-`render` without a window. No cell formatting or multiple sheets yet.
+`render` without a window. No multiple sheets yet.
 
 **`slides`**, a first slice of the presentation program: slides with
 thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,

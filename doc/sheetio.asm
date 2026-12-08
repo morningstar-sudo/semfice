@@ -2,7 +2,7 @@
 ; .asht: "SFSHT1\0\0", u64 cells, then per cell
 ;        u32 row, u32 column, u32 kind, u32 length, payload
 ;        kind 1: a double; kind 2: the text as typed;
-;        kind 3: u32 width of a column (row 0)
+;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern heap_alloc
@@ -18,6 +18,8 @@ extern sheet_recalc
 extern cell_get
 extern cell_put
 extern sheet_set_width
+extern sheet_style
+extern sheet_set_style
 
 %define TEXT_MAX 8192
 
@@ -245,6 +247,26 @@ ENDPROC end_output
 ; sheet_serialize(rdi=sheet) -> rax=file image or 0, rdx=length
 PROC sheet_serialize, 64
   mov rbx, rdi
+  mov qword [LOC + 40], 0         ; styled cells
+  mov rdi, [rbx + SH_STYLES]
+  test rdi, rdi
+  jz .counted_styles
+  mov rax, [rdi + SH_SLOTS]       ; count them from the chunks
+  xor ecx, ecx
+.style_chunk:
+  cmp rcx, [rdi + SH_CAP]
+  jae .counted_styles
+  mov rdx, rcx
+  shl rdx, 4
+  inc rcx
+  cmp qword [rax + rdx], 0
+  je .style_chunk
+  mov rdx, [rax + rdx + 8]
+  mov edx, [rdx + CH_COUNT]
+  add [LOC + 40], rdx
+  jmp .style_chunk
+.counted_styles:
+  mov rdi, rbx
   call collect
   test eax, eax
   jz .fail
@@ -254,6 +276,7 @@ PROC sheet_serialize, 64
   call put
   mov eax, [rbx + SH_NWIDTHS]
   add rax, [key_count]
+  add rax, [LOC + 40]
   mov [LOC + 32], rax
   lea rdi, [LOC + 32]
   mov esi, 8
@@ -330,6 +353,34 @@ PROC sheet_serialize, 64
   call put
   jmp .width
 .widths_done:
+  cmp qword [LOC + 40], 0
+  je .styles_done
+  mov rdi, [rbx + SH_STYLES]
+  call collect
+  test eax, eax
+  jz .fail
+  xor r12d, r12d
+.style:
+  cmp r12, [key_count]
+  jae .styles_done
+  mov rax, [keys]
+  mov rax, [rax + r12 * 8]
+  inc r12
+  mov [LOC + 4], eax              ; column
+  shr rax, 32
+  mov [LOC], eax                  ; row
+  mov rdi, rbx
+  mov esi, eax
+  mov edx, [LOC + 4]
+  call sheet_style
+  mov [LOC + 16], eax
+  mov dword [LOC + 8], 4
+  mov dword [LOC + 12], 4
+  lea rdi, [LOC]
+  mov esi, 20
+  call put
+  jmp .style
+.styles_done:
   call end_output
   EPILOG
 .fail:
@@ -396,6 +447,19 @@ PROC sheet_deserialize, 48
   jz .damaged
   jmp .next
 .words:
+  cmp dword [r12 + 8], 4
+  jne .typed_text
+  cmp r14d, 4
+  jne .damaged
+  mov rdi, rbx
+  mov esi, [r12]
+  mov edx, [r12 + 4]
+  mov ecx, [r12 + 16]
+  call sheet_set_style
+  test eax, eax
+  jz .damaged
+  jmp .next
+.typed_text:
   cmp dword [r12 + 8], 2
   jne .damaged
   lea rdi, [r12 + 16]

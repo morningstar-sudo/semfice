@@ -58,6 +58,13 @@ extern csv_export
 extern used_bounds
 extern cell_get
 extern put_column
+extern sheet_style
+extern sheet_set_style
+extern sheet_value
+extern number_styled
+extern text_set_face
+extern g_palette
+extern g_fills
 extern sheet_keys
 extern sheet_adjust
 extern sheet_shift_widths
@@ -115,7 +122,12 @@ extern g_tokens
 %define U_OLDLEN  16
 %define U_NEW     24
 %define U_NEWLEN  32
-%define U_SIZE    40
+%define U_KIND    40              ; what the record changed:
+%define U_SIZE    48
+%define KIND_CELL   0
+%define KIND_SHIFT  1             ; widths moved: column U_COL, U_NEWLEN lines
+%define KIND_WIDTH  2             ; column U_COL had width U_NEWLEN
+%define KIND_STYLE  3             ; style U_OLDLEN -> U_NEWLEN
 %define ACTIONS   1000
 
 %define ACT_NONE   0
@@ -137,6 +149,9 @@ s_empty:     db 0
 s_sumopen:   db "=SUM(", 0
 ext_asht:    db ".asht", 0
 font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
+face_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
+face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
+face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
 c_export:    db "export", 0
@@ -173,6 +188,7 @@ view_h:      resd 1
 offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
+printing:    resd 1               ; drawing for paper: no selection
 sizing:      resd 1               ; column being resized + 1
 size_left:   resd 1               ; its left edge
 ime:         resd 1
@@ -640,6 +656,7 @@ PROC record
   call keep
   mov [rbx + U_OLD], rax
   mov [rbx + U_OLDLEN], r14
+  mov qword [rbx + U_KIND], KIND_CELL
   xor eax, eax
   mov [rbx + U_NEW], rax
   mov [rbx + U_NEWLEN], rax
@@ -694,19 +711,19 @@ ENDPROC set_cell
 PROC replay
   mov rbx, rdi
   mov r12d, esi
-  cmp dword [rbx + U_ROW], -2
+  mov eax, [rbx + U_KIND]
+  cmp eax, KIND_WIDTH
   jne .not_width
   test r12d, r12d                 ; redo: the shift that follows drops it
-  jnz .width_done
+  jnz .handled
   mov rdi, [sheet]
   mov esi, [rbx + U_COL]
   mov edx, [rbx + U_NEWLEN]
   call sheet_set_width
-.width_done:
-  EPILOG
+  jmp .handled
 .not_width:
-  cmp dword [rbx + U_ROW], -1
-  jne .cell
+  cmp eax, KIND_SHIFT
+  jne .not_shift
   mov edx, [rbx + U_NEWLEN]       ; columns were moved: move the widths too
   test r12d, r12d
   jnz .shift
@@ -715,6 +732,20 @@ PROC replay
   mov rdi, [sheet]
   mov esi, [rbx + U_COL]
   call sheet_shift_widths
+  jmp .handled
+.not_shift:
+  cmp eax, KIND_STYLE
+  jne .cell
+  mov ecx, [rbx + U_OLDLEN]
+  test r12d, r12d
+  jz .style
+  mov ecx, [rbx + U_NEWLEN]
+.style:
+  mov rdi, [sheet]
+  mov esi, [rbx + U_ROW]
+  mov edx, [rbx + U_COL]
+  call sheet_set_style
+.handled:
   mov dword [dirty], 1
   EPILOG
 .cell:
@@ -1029,6 +1060,189 @@ ENDPROC type_char
 %define M_LEN    24
 %define M_SIZE   32
 
+; restyle_cell(edi=row, esi=column, edx=new style): inside an action
+PROC restyle_cell
+  mov r12d, edi
+  mov r13d, esi
+  mov r14d, edx
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  call sheet_style
+  cmp eax, r14d
+  je .done
+  mov r15d, eax
+  mov edi, r12d
+  mov esi, r13d
+  call record
+  mov qword [rax + U_KIND], KIND_STYLE
+  mov [rax + U_OLDLEN], r15
+  mov [rax + U_NEWLEN], r14
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  mov ecx, r14d
+  call sheet_set_style
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC restyle_cell
+
+; apply_style(edi=bits to replace, esi=their new value): to the selection
+PROC apply_style, 48
+  mov [LOC + 16], edi
+  mov [LOC + 20], esi
+  call commit
+  lea rdi, [LOC]
+  call selection
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, CLIP_CELLS
+  ja .too_big
+  call begin_action
+  mov r12d, [LOC]
+.row:
+  mov r13d, [LOC + 4]
+.column:
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  call sheet_style
+  mov ecx, [LOC + 16]
+  not ecx
+  and eax, ecx
+  or eax, [LOC + 20]
+  mov edx, eax
+  mov edi, r12d
+  mov esi, r13d
+  call restyle_cell
+  inc r13d
+  cmp r13d, [LOC + 12]
+  jbe .column
+  inc r12d
+  cmp r12d, [LOC + 8]
+  jbe .row
+  EPILOG
+.too_big:
+  lea rax, [s_toomuch]
+  mov [message], rax
+  EPILOG
+ENDPROC apply_style
+
+; toggle_style(edi=bit): off if the current cell has it, on otherwise
+PROC toggle_style
+  mov ebx, edi
+  mov rdi, [sheet]
+  mov esi, [cur_row]
+  mov edx, [cur_col]
+  call sheet_style
+  and eax, ebx
+  xor eax, ebx
+  mov edi, ebx
+  mov esi, eax
+  call apply_style
+  EPILOG
+ENDPROC toggle_style
+
+; move_styles(edi=0 rows / 1 columns, esi=where, edx=inserted or deleted):
+; styles follow their cells, inside the current action
+PROC move_styles, 48
+  mov [LOC], edi
+  mov [LOC + 4], esi
+  mov [LOC + 8], edx
+  mov rax, [sheet]
+  mov rdi, [rax + SH_STYLES]
+  test rdi, rdi
+  jz .done
+  call sheet_keys
+  test rax, rax
+  jz .done
+  test rdx, rdx
+  jz .done
+  cmp rdx, CLIP_CELLS
+  ja .done
+  mov [LOC + 16], rdx             ; count
+  mov r15, rax                    ; keys
+  lea rdi, [rdx * 8]
+  lea rdi, [rdi + rdx * 4]        ; {row, column, style} = 12 bytes
+  call heap_alloc
+  test rax, rax
+  jz .done
+  mov [LOC + 24], rax
+  xor r14d, r14d
+.note:
+  cmp r14, [LOC + 16]
+  jae .clear
+  mov rax, [r15 + r14 * 8]
+  imul rbx, r14, 12
+  add rbx, [LOC + 24]
+  mov [rbx + 4], eax
+  shr rax, 32
+  mov [rbx], eax
+  mov rdi, [sheet]
+  mov esi, eax
+  mov edx, [rbx + 4]
+  call sheet_style
+  mov [rbx + 8], eax
+  inc r14
+  jmp .note
+.clear:                           ; first take away every style that moves
+  xor r14d, r14d
+.take:
+  cmp r14, [LOC + 16]
+  jae .put
+  imul rbx, r14, 12
+  add rbx, [LOC + 24]
+  inc r14
+  mov eax, [LOC]
+  mov eax, [rbx + rax * 4]        ; its row or column
+  cmp eax, [LOC + 4]
+  jb .take
+  mov edi, [rbx]
+  mov esi, [rbx + 4]
+  xor edx, edx
+  call restyle_cell
+  jmp .take
+.put:
+  xor r14d, r14d
+.give:
+  cmp r14, [LOC + 16]
+  jae .free
+  imul rbx, r14, 12
+  add rbx, [LOC + 24]
+  inc r14
+  mov eax, [LOC]
+  mov ecx, [rbx + rax * 4]
+  cmp ecx, [LOC + 4]
+  jb .give
+  mov edx, [LOC + 8]
+  test edx, edx
+  jns .moved
+  mov eax, [LOC + 4]
+  sub eax, edx
+  cmp ecx, eax
+  jb .give                        ; deleted with its line
+.moved:
+  add ecx, edx
+  mov edi, [rbx]
+  mov esi, [rbx + 4]
+  cmp dword [LOC], 0
+  jne .column
+  mov edi, ecx
+  jmp .set
+.column:
+  mov esi, ecx
+.set:
+  mov edx, [rbx + 8]
+  call restyle_cell
+  jmp .give
+.free:
+  mov rdi, [LOC + 24]
+  call heap_free
+.done:
+  EPILOG
+ENDPROC move_styles
+
 ; restructure(edi=0 rows / 1 columns, esi=where, edx=inserted (> 0) or
 ;             deleted (< 0))
 PROC restructure, 96
@@ -1188,6 +1402,10 @@ PROC restructure, 96
   dec r14
   jmp .place
 .widths:
+  mov edi, [S_AXIS]
+  mov esi, [S_AT]
+  mov edx, [S_DELTA]
+  call move_styles
   cmp dword [S_AXIS], 0
   je .free
   ; the widths of deleted columns, so that undo can give them back
@@ -1207,7 +1425,7 @@ PROC restructure, 96
   xor edi, edi
   xor esi, esi
   call record
-  mov dword [rax + U_ROW], -2
+  mov qword [rax + U_KIND], KIND_WIDTH
   mov [rax + U_COL], r14d
   mov [rax + U_NEWLEN], r15
 .next_lost:
@@ -1218,7 +1436,7 @@ PROC restructure, 96
   xor edi, edi
   xor esi, esi
   call record
-  mov dword [rax + U_ROW], -1
+  mov qword [rax + U_KIND], KIND_SHIFT
   mov ecx, [S_AT]
   mov [rax + U_COL], ecx
   movsxd rcx, dword [S_DELTA]
@@ -1410,9 +1628,19 @@ PROC paste_cells, 64
   mov esi, r14d
   mov ecx, r12d
   mov r8d, r13d
+  mov [LOC + 40], esi
+  mov [LOC + 44], edx
   call sheet_copy
   mov rdi, rbx
   call recorded
+  mov rdi, [sheet]
+  mov esi, [LOC + 40]
+  mov edx, [LOC + 44]
+  call sheet_style
+  mov edx, eax
+  mov edi, r12d
+  mov esi, r13d
+  call restyle_cell
   inc r13d
   cmp r13d, [LOC + 12]
   jbe .column
@@ -1564,6 +1792,14 @@ PROC fill_down, 32
   call sheet_copy
   mov rdi, rbx
   call recorded
+  mov rdi, [sheet]
+  mov esi, [LOC]
+  mov edx, r13d
+  call sheet_style
+  mov edx, eax
+  mov edi, r12d
+  mov esi, r13d
+  call restyle_cell
   jmp .row
 .next_column:
   inc r13d
@@ -1978,6 +2214,23 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_UNDO, .undo
   ON CMD_REDO, .redo
   ON CMD_SUM, .sum
+  ON CMD_BOLD, .bold
+  ON CMD_ITALIC, .italic
+  ON CMD_LEFT, .left
+  ON CMD_CENTER, .center
+  ON CMD_RIGHT, .right
+  mov eax, ebx
+  sub eax, CMD_FMT
+  cmp eax, 4
+  jb .format
+  mov eax, ebx
+  sub eax, CMD_COLOR
+  cmp eax, 8
+  jb .colour
+  mov eax, ebx
+  sub eax, CMD_CELLFILL
+  cmp eax, 8
+  jb .background
   ON CMD_ROW_INSERT, .row_insert
   ON CMD_ROW_DELETE, .row_delete
   ON CMD_COL_INSERT, .col_insert
@@ -2014,6 +2267,44 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .export:
   call export_beside
+  EPILOG
+.bold:
+  mov edi, CS_BOLD
+  call toggle_style
+  EPILOG
+.italic:
+  mov edi, CS_ITALIC
+  call toggle_style
+  EPILOG
+.left:
+  mov esi, 1 << 2
+  jmp .align
+.center:
+  mov esi, 2 << 2
+  jmp .align
+.right:
+  mov esi, 3 << 2
+.align:
+  mov edi, CS_ALIGN
+  call apply_style
+  EPILOG
+.format:
+  shl eax, 10
+  mov esi, eax
+  mov edi, CS_FORMAT
+  call apply_style
+  EPILOG
+.colour:
+  shl eax, 4
+  mov esi, eax
+  mov edi, CS_COLOUR
+  call apply_style
+  EPILOG
+.background:
+  shl eax, 7
+  mov esi, eax
+  mov edi, CS_FILL
+  call apply_style
   EPILOG
 .row_insert:
   xor edi, edi
@@ -2128,6 +2419,18 @@ PROC key
   call select_all
   EPILOG
 .not_all:
+  cmp r12d, 'B'
+  jne .not_bold
+  mov edi, CMD_BOLD
+  call command
+  EPILOG
+.not_bold:
+  cmp r12d, 'I'
+  jne .not_italic
+  mov edi, CMD_ITALIC
+  call command
+  EPILOG
+.not_italic:
   cmp r12d, 'D'
   jne .not_fill
   mov edi, CMD_FILL
@@ -2505,8 +2808,16 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
-PROC draw_cell, 64
-  %define DC_W LOC + 40
+PROC draw_cell, 112
+  %define DC_CELL  LOC            ; 16 bytes
+  %define DC_X     LOC + 16       ; where the text starts
+  %define DC_W     LOC + 20
+  %define DC_STYLE LOC + 24
+  %define DC_SIZE  LOC + 28       ; font size | face << 16
+  %define DC_INK   LOC + 32
+  %define DC_VALUE LOC + 40
+  %define DC_TYPE  LOC + 48
+  %define DC_BOX   LOC + 56       ; selection
   mov r12d, edi
   mov r13d, esi
   mov r14d, edx
@@ -2514,9 +2825,39 @@ PROC draw_cell, 64
   mov rdi, [sheet]
   mov esi, r12d
   mov edx, r13d
-  lea rcx, [LOC]
+  call sheet_style
+  mov [DC_STYLE], eax
+  mov edi, r13d
+  call width_of
+  mov [DC_W], eax
+  ; the background, unless the selection shows there
+  mov ebx, [DC_STYLE]
+  and ebx, CS_FILL
+  shr ebx, 7
+  jz .content
+  cmp dword [printing], 0
+  jne .fill
+  lea rdi, [DC_BOX]
+  call selection
+  cmp r12d, [DC_BOX]
+  jb .fill
+  cmp r12d, [DC_BOX + 8]
+  ja .fill
+  cmp r13d, [DC_BOX + 4]
+  jb .fill
+  cmp r13d, [DC_BOX + 12]
+  jbe .content
+.fill:
+  lea rax, [g_fills]
+  mov ebx, [rax + rbx * 4]
+  RECT r14d, r15d, [DC_W], ROW_H, ebx
+.content:
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [DC_CELL]
   call cell_get
-  cmp byte [LOC + C_TYPE], T_EMPTY
+  cmp byte [DC_CELL + C_TYPE], T_EMPTY
   je .done
   mov rdi, [sheet]
   mov esi, r12d
@@ -2525,9 +2866,50 @@ PROC draw_cell, 64
   mov r8d, 400
   call sheet_display
   mov rbx, rax                    ; length
-  mov edi, r13d
-  call width_of
-  mov [DC_W], eax
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  call cell_get_numeric
+  test eax, eax
+  jz .face
+  mov eax, [DC_STYLE]             ; numbers take the cell's format
+  and eax, CS_FORMAT
+  shr eax, 10
+  jz .face
+  mov [DC_TYPE], eax
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [DC_INK]
+  call sheet_value
+  cmp dword [DC_INK], T_NUMBER
+  jne .face
+  movsd [DC_VALUE], xmm0
+  lea rdi, [DC_VALUE]
+  mov esi, [DC_TYPE]
+  lea rdx, [cell_buf]
+  call number_styled
+  mov rbx, rax
+.face:
+  mov eax, [DC_STYLE]
+  and eax, CS_BOLD | CS_ITALIC
+  shl eax, 16
+  or eax, FONT
+  mov [DC_SIZE], eax
+  mov eax, [DC_STYLE]
+  and eax, CS_COLOUR
+  shr eax, 4
+  jz .default_ink
+  lea rcx, [g_palette]
+  mov eax, [rcx + rax * 4]
+  jmp .ink
+.default_ink:
+  mov eax, [g_tokens + TK_INK * 4]
+  test dword [DC_STYLE], CS_FILL
+  jz .ink
+  mov eax, 0xFF1E1E1E             ; the backgrounds are light in both themes
+.ink:
+  mov [DC_INK], eax
   mov rdi, [cmds]
   lea esi, [r14 + 1]
   mov edx, r15d
@@ -2536,32 +2918,62 @@ PROC draw_cell, 64
   mov r8d, ROW_H
   call cmd_clip_push
   lea eax, [r14 + 4]
-  mov [LOC + 32], eax             ; x
-  cmp byte [LOC + C_NUMERIC], 0   ; numbers to the right
-  je .draw
+  mov [DC_X], eax
   lea rdi, [cell_buf]
   mov rsi, rbx
-  mov edx, FONT
+  mov edx, [DC_SIZE]
   call text_measure
-  mov ecx, r14d
-  add ecx, [DC_W]
-  sub ecx, 5
-  sub ecx, eax
-  cmp ecx, [LOC + 32]
+  mov ecx, [DC_STYLE]
+  and ecx, CS_ALIGN
+  shr ecx, 2
+  jnz .aligned
+  mov ecx, 1                      ; by type: numbers right, text left
+  cmp byte [DC_CELL + C_NUMERIC], 0
+  je .aligned
+  mov ecx, 3
+.aligned:
+  cmp ecx, 1
+  je .draw
+  mov edx, [DC_W]
+  sub edx, eax                    ; room left over
+  cmp ecx, 2
+  jne .right
+  sar edx, 1
+  add edx, r14d
+  jmp .place
+.right:
+  sub edx, 5
+  add edx, r14d
+.place:
+  cmp edx, [DC_X]
   jl .draw
-  mov [LOC + 32], ecx
+  mov [DC_X], edx
 .draw:
+  mov rdi, [cmds]
+  mov esi, [DC_SIZE]
+  call cmd_font_size
   lea rdi, [cell_buf]
   mov rsi, rbx
-  mov edx, [LOC + 32]
+  mov edx, [DC_X]
   lea ecx, [r15 + 16]
-  mov r8d, [g_tokens + TK_INK * 4]
+  mov r8d, [DC_INK]
   call draw_str
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
   mov rdi, [cmds]
   call cmd_clip_pop
 .done:
   EPILOG
 ENDPROC draw_cell
+
+; cell_get_numeric(rdi=sheet, esi=row, edx=column) -> eax=1 for a number
+PROC cell_get_numeric, 32
+  lea rcx, [LOC]
+  call cell_get
+  movzx eax, byte [LOC + C_NUMERIC]
+  EPILOG
+ENDPROC cell_get_numeric
 
 ; draw_editor(edi=x, esi=y, edx=width): the text being typed, with the caret
 PROC draw_editor, 32
@@ -3075,6 +3487,7 @@ PROC export_to, 64
   mov rdi, [cmds]
   call cmd_reset
   mov dword [page_count], 0
+  mov dword [printing], 1
   mov dword [X_ROWS], (PAGE_H - 2 * MARGIN) / ROW_H
   xor r12d, r12d                  ; first column of the strip
 .strip:
@@ -3129,11 +3542,13 @@ PROC export_to, 64
   mov r9, [X_PATH]
   call export_pages
   mov rbx, rax
+  mov dword [printing], 0
   mov edi, [X_THEME]
   call ui_set_theme
   mov rax, rbx
   EPILOG
 .too_large:
+  mov dword [printing], 0
   mov edi, [X_THEME]
   call ui_set_theme
   lea rax, [s_pages]
@@ -3512,6 +3927,18 @@ PROC app_main, 32
   mov rdi, rax
   mov rsi, rdx
   call text_set_font
+%macro FACE 2                     ; slot, path
+  lea rdi, [%2]
+  call asset_map
+  mov [face_files + (%1) * 16], rax
+  mov [face_files + (%1) * 16 + 8], rdx
+  mov rsi, rax
+  mov edi, %1
+  call text_set_face
+%endmacro
+  FACE 1, face_bold
+  FACE 2, face_italic
+  FACE 3, face_both
   call cmd_new
   mov [cmds], rax
 

@@ -1701,12 +1701,23 @@ PROC draw_words, 32
   mov rbx, rdi
   cmp dword [rbx + 16], 0
   je .done
+  movzx eax, word [rbx + 22]      ; face, regular when that one is missing
+  and eax, 3
+  lea rcx, [fonts]
+  cmp qword [rcx + rax * 8], 0
+  jne .face
+  xor eax, eax
+.face:
+  mov [LOC], eax
+  lea rcx, [present]
+  mov dword [rcx + rax * 4], 1
   mov edi, [rbx + 4]
   lea rsi, [op_rg]
   call put_rgb
   PUT body, op_bt
   PUT body, t_res_f
-  NUM body, 0
+  mov eax, [LOC]
+  NUM body, rax
   PUT body, t_space
   movzx eax, word [rbx + 20]      ; size in pixels
   NUM body, rax
@@ -1730,13 +1741,17 @@ PROC draw_words, 32
   cmp eax, 32
   jb .char
   mov r14d, eax                   ; code point
-  mov rdi, [fonts]
+  mov ecx, [LOC]
+  lea rdi, [fonts]
+  mov rdi, [rdi + rcx * 8]
   mov esi, eax
   call font_glyph_index
   movzx r15d, ax
   test r15d, r15d
   jz .put
-  mov rax, [used]
+  mov ecx, [LOC]
+  lea rax, [used]
+  mov rax, [rax + rcx * 8]
   lea ecx, [r14 + 1]
   mov [rax + r15 * 4], ecx
 .put:

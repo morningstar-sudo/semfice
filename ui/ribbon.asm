@@ -8,6 +8,7 @@ extern cmd_font_size
 extern text_measure
 extern g_tokens
 extern g_palette
+extern g_fills
 
 %define FONT_BUTTON  13
 %define FONT_GROUP   11
@@ -48,11 +49,21 @@ g_zoom:    db "Zoom", 0
 s_none:    db 0
 s_sum:      db "Sum", 0
 s_line:     db "Line", 0
+s_bold_cell:   db "Bold", 0
+s_italic_cell: db "Italic", 0
 s_addrow:   db "Insert row", 0
 s_delrow:   db "Delete row", 0
 s_addcol:   db "Insert col", 0
 s_delcol:   db "Delete col", 0
 g_cells:    db "Cells", 0
+s_general:  db "General", 0
+s_fixed:    db "0.00", 0
+s_commas:   db "#,##0", 0
+s_percent:  db "0%", 0
+g_number:   db "Number", 0
+g_fill:     db "Fill", 0
+g_font2:    db "Text", 0
+s_format:   db "Format", 0
 s_picture:  db "Picture", 0
 s_arrow:    db "Arrow", 0
 s_fill:     db "Fill down", 0
@@ -101,12 +112,14 @@ g_typing:  db "Typing", 0
 tabs:
   dw s_home - strings, s_filetab - strings, s_view - strings, s_layout - strings
 %define TAB_COUNT 4
+sheet_tabs:                       ; the spreadsheet's fourth tab
+  dw s_home - strings, s_filetab - strings, s_view - strings, s_format - strings
 tab_items:
   dw home - items, filetab - items, view - items, layout - items
 slide_tab_items:
   dw slide_home - items, deck_file - items, view_slides - items
 sheet_tab_items:
-  dw sheet_home - items, deck_file - items, view_slides - items
+  dw sheet_home - items, deck_file - items, view_slides - items, sheet_format - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -151,6 +164,31 @@ sheet_home:
   ITEM R_BUTTON, CMD_COL_DELETE, s_delcol
   ITEM R_GROUP, 0, g_cells
   ITEM R_END, 0, s_home
+sheet_format:
+  ITEM R_BUTTON, CMD_BOLD, s_bold_cell
+  ITEM R_BUTTON, CMD_ITALIC, s_italic_cell
+  ITEM R_BUTTON, CMD_LEFT, s_left
+  ITEM R_BUTTON, CMD_CENTER, s_center
+  ITEM R_BUTTON, CMD_RIGHT, s_right
+  ITEM R_GROUP, 0, g_font2
+  ITEM R_BUTTON, CMD_FMT, s_general
+  ITEM R_BUTTON, CMD_FMT + 1, s_fixed
+  ITEM R_BUTTON, CMD_FMT + 2, s_commas
+  ITEM R_BUTTON, CMD_FMT + 3, s_percent
+  ITEM R_GROUP, 0, g_number
+%assign i 0
+%rep 8
+  ITEM R_SWATCH, CMD_COLOR + i, s_none
+%assign i i + 1
+%endrep
+  ITEM R_GROUP, 0, g_colour
+%assign i 0
+%rep 8
+  ITEM R_SWATCH, CMD_CELLFILL + i, s_none
+%assign i i + 1
+%endrep
+  ITEM R_GROUP, 0, g_fill
+  ITEM R_END, 0, s_format
 slide_home:
   ITEM R_BUTTON, CMD_SLIDE_NEW, s_newslide
   ITEM R_BUTTON, CMD_SLIDE_DEL, s_delslide
@@ -242,9 +280,9 @@ LEAF ui_set_profile
 ; tab_count() -> eax
 LEAF tab_count
   mov eax, TAB_COUNT
-  cmp dword [profile], 0
-  je .word
-  mov eax, 3                      ; only word has a Layout tab
+  cmp dword [profile], 1
+  jne .word
+  mov eax, 3                      ; slides have no fourth tab
 .word:
   ret
 
@@ -351,6 +389,10 @@ PROC ui_ribbon, 64
   xor r12d, r12d                  ; tab
 .tab:
   lea rax, [tabs]
+  cmp dword [profile], 2
+  jne .names
+  lea rax, [sheet_tabs]
+.names:
   movzx eax, word [rax + r12 * 2]
   lea rdi, [strings]
   add rdi, rax
@@ -487,8 +529,12 @@ PROC ui_ribbon, 64
   RECT r15d, BUTTON_Y + 3, SWATCH_W + 4, SWATCH_W + 4, TK_ACCENT
 .swatch_fill:
   movzx eax, byte [r13 + 1]
-  sub eax, CMD_COLOR
+  lea rcx, [g_fills]
+  sub eax, CMD_CELLFILL
+  jns .swatch_colour
+  add eax, CMD_CELLFILL - CMD_COLOR
   lea rcx, [g_palette]
+.swatch_colour:
   mov r9d, [rcx + rax * 4]
   mov rdi, [U_CMDS]
   mov esi, [U_X]

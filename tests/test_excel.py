@@ -628,3 +628,93 @@ def test_insert_and_delete_columns_move_widths_too(ui, tmp_path):  # noqa: F811
     assert table(path)[0] == ["1", "6"]
     path = script(tmp_path, RIGHT + button(ui, DELETE_COL) + ctrl("z") + ctrl("y"))
     assert widths(path) == {} and table(path)[0] == ["1"]
+
+
+BOLD, ITALIC, LEFT_ALIGN, CENTRE, RIGHT_ALIGN = 12, 13, 20, 21, 22
+GENERAL, FIXED, COMMAS, PERCENT, TEXT_COLOUR, BACKGROUND = 59, 60, 61, 62, 32, 64
+
+
+def format_button(ui_lib, command):
+    """Open the Format tab (the fourth) and click a button there."""
+    ui_lib.of_ui_set_profile(2)
+    ui_lib.of_ui_set_tab(0)
+    tabs = buttons(ui_lib, 960)
+    ui_lib.of_ui_set_tab(3)
+    x, y = buttons(ui_lib, 960)[command]
+    ui_lib.of_ui_set_profile(0)
+    press = lambda p: "\x1d" + chr((p[0] + 4) // 8) + chr((p[1] + 4) // 8) + "\x16"
+    return press(tabs[0x103]) + press((x, y))
+
+
+def styles(path):
+    data = path.read_bytes()
+    found, at = {}, 16
+    for _ in range(struct.unpack_from("<Q", data, 8)[0]):
+        row, column, kind, length = struct.unpack_from("<IIII", data, at)
+        if kind == 4:
+            found[row, column] = struct.unpack_from("<I", data, at + 16)[0]
+        at += 16 + length
+    assert at == len(data)
+    return found
+
+
+@pytest.mark.parametrize("value,fmt,want", [
+    (1234567.891, 1, "1234567.89"), (1234567.891, 2, "1,234,568"), (0.1256, 3, "13%"),
+    (0, 1, "0.00"), (0.05, 1, "0.05"), (-0.001, 1, "0.00"), (-2.5, 2, "-3"), (999.999, 1, "1000.00"),
+    (100, 2, "100"), (1000, 2, "1,000"), (-1000000, 2, "-1,000,000"), (0, 3, "0%"), (12, 3, "1200%"),
+    (1e20, 2, "1e+20"), (1.5, 0, "1.5"),
+])
+def test_number_formats(lib, value, fmt, want):
+    lib.of_number_styled.restype = ctypes.c_size_t
+    out = ctypes.create_string_buffer(80)
+    n = lib.of_number_styled(ctypes.byref(ctypes.c_double(value)), fmt, out)
+    got = out.raw[:n].decode()
+    assert got == want or (want == "1e+20" and float(got) == 1e20)
+
+
+def test_formatting_the_selection_is_saved_and_undoable(ui, tmp_path):  # noqa: F811
+    start = "1234.5" + TAB + "x" + ENTER + HOME + UP
+    keys = start + shift(RIGHT) + format_button(ui, BOLD) + format_button(ui, COMMAS)
+    keys += format_button(ui, TEXT_COLOUR + 1) + format_button(ui, BACKGROUND + 7)
+    path = script(tmp_path, keys)
+    want = 1 | (2 << 10) | (1 << 4) | (7 << 7)
+    assert styles(path) == {(0, 0): want, (0, 1): want}
+    assert table(path) == [["1234.5", "x"]]                  # data stays unformatted
+    assert script(tmp_path, "").read_bytes() == path.read_bytes()
+    before = path.read_bytes()
+    for change in (ctrl("b"), format_button(ui, CENTRE), format_button(ui, GENERAL)):
+        assert script(tmp_path, change).read_bytes() != before
+        script(tmp_path, ctrl("z"))                          # a new run has no history
+        path.write_bytes(before)
+        assert script(tmp_path, change + ctrl("z")).read_bytes() == before
+    path = script(tmp_path, ctrl("b"))                       # toggles off again
+    assert styles(path)[0, 0] == want & ~1
+
+
+def test_styles_travel_with_their_cells(ui, tmp_path):  # noqa: F811
+    keys = "5" + ENTER + HOME + UP + ctrl("i") + ctrl("c") + RIGHT + RIGHT + ctrl("v")
+    path = script(tmp_path, keys)
+    assert styles(path) == {(0, 0): 2, (0, 2): 2}
+    path = script(tmp_path, button(ui, INSERT_ROW))
+    assert styles(path) == {(1, 0): 2, (1, 2): 2}
+    path = script(tmp_path, DOWN + button(ui, INSERT_COL))
+    assert styles(path) == {(1, 1): 2, (1, 3): 2}
+    path = script(tmp_path, DOWN + button(ui, DELETE_ROW))
+    assert styles(path) == {}
+    path = script(tmp_path, "7" + ENTER + HOME + UP + ctrl("b") + shift(DOWN) + shift(DOWN) + ctrl("d"))
+    assert styles(path) == {(0, 0): 1, (1, 0): 1, (2, 0): 1}
+    path = script(tmp_path, DOWN + button(ui, DELETE_ROW) + ctrl("z"))
+    assert styles(path) == {(0, 0): 1, (1, 0): 1, (2, 0): 1}
+
+
+def test_formats_show_in_the_pdf(ui, tmp_path):  # noqa: F811
+    pypdf = pytest.importorskip("pypdf")
+    keys = "1234.5" + ENTER + "0.5" + ENTER + HOME + UP + UP + format_button(ui, COMMAS)
+    keys += DOWN + format_button(ui, PERCENT) + ctrl("b") + format_button(ui, BACKGROUND + 4)
+    path = script(tmp_path, keys)
+    reader = export(tmp_path, path)
+    page = reader.pages[0]
+    assert page.extract_text().split() == ["1,235", "50%"]
+    fonts = {f.get_object()["/BaseFont"].split("+")[1] for f in page["/Resources"]["/Font"].values()}
+    assert "NotoSans-Bold" in fonts
+    assert b"0.866 0.921 0.968 rg" in page.get_contents().get_data()

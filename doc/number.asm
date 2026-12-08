@@ -370,5 +370,100 @@ PROC number_format, 64
   EPILOG
 ENDPROC number_format
 
+section .rodata
+n_hundred: dq 100.0
+n_half:    dq 0.5
+n_limit:   dq 9.0e15
+section .text
+
+; number_styled(rdi=*double, esi=1 "0.00", 2 "#,##0", 3 "0%", rdx=out) -> rax
+; = length; anything else, or a huge value, is shown the general way
+PROC number_styled, 64
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13, rdx
+  test r12d, r12d
+  jz .general
+  cmp r12d, 3
+  ja .general
+  mov rax, [rbx]
+  btr rax, 63
+  movq xmm0, rax                  ; magnitude
+  cmp r12d, 2
+  je .scaled
+  mulsd xmm0, [n_hundred]
+.scaled:
+  addsd xmm0, [n_half]
+  ucomisd xmm0, [n_limit]
+  jp .general
+  jae .general
+  cvttsd2si rax, xmm0             ; digits to show, as one integer
+  xor r14d, r14d                  ; negative?
+  cmp qword [rbx], 0
+  jge .digits                     ; the sign bit
+  test rax, rax
+  setnz r14b
+.digits:                          ; backwards into LOC + 48
+  lea rdi, [LOC + 48]
+  xor ecx, ecx                    ; digits written
+  cmp r12d, 3
+  jne .next
+  dec rdi
+  mov byte [rdi], '%'
+.next:
+  xor edx, edx
+  mov r8d, 10
+  div r8
+  add dl, '0'
+  dec rdi
+  mov [rdi], dl
+  inc ecx
+  cmp r12d, 1
+  jne .grouping
+  cmp ecx, 2
+  jne .more
+  dec rdi
+  mov byte [rdi], '.'
+  jmp .next
+.grouping:
+  cmp r12d, 2
+  jne .more
+  test rax, rax
+  jz .more
+  mov r9d, ecx
+  imul r9d, r9d, 0xAAAB           ; divisible by three?
+  cmp r9w, 0x5555
+  ja .next
+  dec rdi
+  mov byte [rdi], ','
+  jmp .next
+.more:
+  test rax, rax
+  jnz .next
+  cmp r12d, 1                     ; "0.00" keeps a digit before the point
+  jne .signed
+  cmp ecx, 3
+  jb .next
+.signed:
+  test r14d, r14d
+  jz .copy
+  dec rdi
+  mov byte [rdi], '-'
+.copy:
+  mov rsi, rdi
+  lea rcx, [LOC + 48]
+  sub rcx, rsi
+  mov rax, rcx
+  mov rdi, r13
+  rep movsb
+  EPILOG
+.general:
+  mov rdi, rbx
+  mov rsi, r13
+  call number_format
+  EPILOG
+ENDPROC number_styled
+
+EXPORT of_number_styled, number_styled
 EXPORT of_number_parse, number_parse
 EXPORT of_number_format, number_format

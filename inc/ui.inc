@@ -54,6 +54,8 @@
 %define CMD_ROW_DELETE 56
 %define CMD_COL_INSERT 57
 %define CMD_COL_DELETE 58
+%define CMD_FMT        59          ; 59..62: general, 0.00, #,##0, 0%
+%define CMD_CELLFILL   64          ; 64..71: background 0..7
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

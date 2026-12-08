@@ -212,9 +212,71 @@ LEAF sheet_shift_widths
   mov [rdi + SH_NWIDTHS], r10d
   ret
 
+; sheet_style(rdi=sheet, esi=row, edx=column) -> eax=style bits
+PROC sheet_style, 32
+  xor eax, eax
+  mov rdi, [rdi + SH_STYLES]
+  test rdi, rdi
+  jz .done
+  lea rcx, [LOC]
+  call cell_get
+  xor eax, eax
+  cmp byte [LOC + C_TYPE], T_NUMBER
+  jne .done
+  cvttsd2si eax, [LOC + C_VALUE]
+  and eax, CS_ALL
+.done:
+  EPILOG
+ENDPROC sheet_style
+
+; sheet_set_style(rdi=sheet, esi=row, edx=column, ecx=style) -> eax=1 ok
+PROC sheet_set_style, 32
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13d, edx
+  mov r14d, ecx
+  and r14d, CS_ALL
+  cmp qword [rbx + SH_STYLES], 0
+  jne .have
+  test r14d, r14d
+  jz .ok
+  call sheet_new
+  test rax, rax
+  jz .no
+  mov [rbx + SH_STYLES], rax
+.have:
+  xor eax, eax
+  mov [LOC], rax
+  mov [LOC + 8], rax
+  test r14d, r14d
+  jz .put                         ; an empty cell forgets the style
+  mov byte [LOC + C_TYPE], T_NUMBER
+  mov byte [LOC + C_NUMERIC], 1
+  cvtsi2sd xmm0, r14d
+  movsd [LOC + C_VALUE], xmm0
+.put:
+  mov rdi, [rbx + SH_STYLES]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [LOC]
+  call cell_put
+  EPILOG
+.ok:
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_set_style
+
 ; sheet_free(rdi=sheet)
 PROC sheet_free
   mov rbx, rdi
+  mov rdi, [rbx + SH_STYLES]
+  test rdi, rdi
+  jz .no_styles
+  call sheet_free
+.no_styles:
   xor r12d, r12d
 .chunk:
   cmp r12, [rbx + SH_CAP]
@@ -911,6 +973,8 @@ section .text
 EXPORT of_sheet_new, sheet_new
 EXPORT of_sheet_free, sheet_free
 EXPORT of_sheet_width, sheet_width
+EXPORT of_sheet_style, sheet_style
+EXPORT of_sheet_set_style, sheet_set_style
 EXPORT of_sheet_set_width, sheet_set_width
 EXPORT of_sheet_chunk_kind, sheet_chunk_kind
 EXPORT of_sheet_chunk_bytes, sheet_chunk_bytes
