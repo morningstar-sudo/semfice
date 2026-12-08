@@ -328,7 +328,7 @@ struct ThreadContext          ; căn 64 byte, tránh false sharing
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
 | 1 Đồ họa, chữ, UI toolkit | Chưa |
-| 2 Word · 3 PPT · 4 Excel | Chưa |
+| 2 Word · 3 PPT · 4 Excel | Mới có Flat Piece Array (`doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:
 - X11: display qua TCP (SSH forwarding), visual khác BGRX 24/32-bit, `ShmAttachFd`, clipboard + INCR, chuyển keycode thành ký tự.
