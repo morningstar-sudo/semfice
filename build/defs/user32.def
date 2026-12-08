@@ -1,0 +1,18 @@
+LIBRARY user32.dll
+EXPORTS
+AdjustWindowRect
+BeginPaint
+CreateWindowExW
+DefWindowProcW
+DestroyWindow
+DispatchMessageW
+EndPaint
+GetDC
+GetMessageW
+LoadCursorW
+PostMessageW
+RegisterClassExW
+ReleaseDC
+SetWindowPos
+TranslateMessage
+UpdateWindow

@@ -5,6 +5,7 @@ extern app_main
 extern crash_install
 extern tctx_bind
 extern altstack_set
+extern g_envp
 
 %define SYS_gettid      186
 %define SYS_exit_group  231
@@ -25,6 +26,9 @@ _start:
   xor ebp, ebp
   mov rbx, rsp                    ; [rbx]=argc, [rbx+8..]=argv
   and rsp, -16
+  mov rax, [rbx]                  ; argc
+  lea rax, [rbx + rax * 8 + 16]
+  mov [g_envp], rax
   lea rax, [rbx + 4096]           ; argv/envp live above; good enough as top
   mov [main_tctx + TC_STACK_HI], rax
   mov eax, SYS_gettid

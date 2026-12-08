@@ -320,6 +320,29 @@ struct ThreadContext          ; căn 64 byte, tránh false sharing
 
 ---
 
+## 5b. Trạng thái triển khai
+
+| Cột mốc | Trạng thái |
+|---|---|
+| 0.1 Build + core + test | Xong |
+| 0.2 TLS + crash handler | Xong |
+| 0.3 PAL cửa sổ + Command Buffer | Xong |
+| 1 Đồ họa, chữ, UI toolkit | Chưa |
+| 2 Word · 3 PPT · 4 Excel | Chưa |
+
+Còn nợ từ giai đoạn 0:
+- X11: display qua TCP (SSH forwarding), visual khác BGRX 24/32-bit, `ShmAttachFd`, clipboard + INCR, chuyển keycode thành ký tự.
+- Crash log chưa ghi thanh ghi XMM.
+- `ThreadContext` của thread bên ngoài (Python) chưa được giải phóng khi thread kết thúc.
+- AVX2 và CPUID dispatch chưa cần dùng.
+
+Điểm phát hiện khi làm:
+- Mọi `PROC` luôn push `rbp rbx r12-r15`, nên prologue và unwind info cố định.
+- X server có thể chỉ mở **abstract socket** (ví dụ Xvfb trong WSL): thử abstract trước, rồi tới `/tmp/.X11-unix`.
+- Repo dùng **SHA-256**, `actions/checkout` chưa hỗ trợ nên CI checkout thủ công.
+
+---
+
 ## 6. Giai đoạn nâng cao (sau MVP)
 
 ### Chung
