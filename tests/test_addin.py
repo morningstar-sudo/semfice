@@ -1,11 +1,17 @@
 """Add-ins, step P1: the C interface and turning plugins off."""
 import ctypes
 import os
+import shutil
 import subprocess
 
 import pytest
 
 from conftest import OUT, ROOT
+from test_rich import ribbon  # noqa: F401
+from test_ui import ui  # noqa: F401
+from test_word import END, RIGHT, click, ctrl, shift, text
+
+ESC = ""
 
 SUFFIX = ".exe" if os.name == "nt" else ""
 APPS = [os.path.join(OUT, name + SUFFIX) for name in ("word", "excel", "slides")]
@@ -79,12 +85,12 @@ def export(config, tmp_path, name="o.pdf"):
 
 def test_turning_a_plugin_off_and_on(tmp_path):
     config = tmp_path / "cấu hình" / "sâu" / "hơn"          # made when needed
-    assert plugin(APPS[0], "list", config=config) == "pdf enabled\n"
+    assert plugin(APPS[0], "list", config=config) == "pdf enabled\ntools enabled\n"
     assert not config.exists()                              # looking creates nothing
     plugin(APPS[0], "disable", "pdf", config=config)
     assert (config / "plugins.cfg").read_bytes() == b"pdf\n"
     for app in APPS:                                        # one setting for the suite
-        assert plugin(app, "list", config=config) == "pdf disabled\n"
+        assert plugin(app, "list", config=config) == "pdf disabled\ntools enabled\n"
     refused = export(config, tmp_path)
     assert refused.returncode == 1 and b"turned off" in refused.stderr
     assert not (tmp_path / "o.pdf").exists()
@@ -117,4 +123,64 @@ def test_a_hand_edited_settings_file(tmp_path):
     for content, state in [(b"pdf\r\n", "disabled"), (b"pdf", "disabled"), (b"other\npdf\n", "disabled"),
                            (b"pdfx\n", "enabled"), (b"pd\n", "enabled"), (b"\n\n", "enabled"), (b"", "enabled")]:
         (config / "plugins.cfg").write_bytes(content)
-        assert plugin(APPS[0], "list", config=config) == f"pdf {state}\n", content
+        assert plugin(APPS[0], "list", config=config) == f"pdf {state}\ntools enabled\n", content
+
+
+# ------------------------------------------------- step P2: commands in word
+ADDINS = 75
+OPEN_QUOTE, CLOSE_QUOTE = "\u201c", "\u201d"
+
+
+def command(row):
+    """Click a row of the add-in list."""
+    return click(210, 4 + 22 * row + 8)
+
+
+def test_a_plugin_command_acts_on_the_selection(tmp_path, ribbon):  # noqa: F811
+    start = b"xin ch\xc3\xa0o"
+    quoted = text(tmp_path, shift(RIGHT) * 3 + ribbon(ADDINS) + command(0), start)
+    assert quoted == OPEN_QUOTE + "xin" + CLOSE_QUOTE + " ch\u00e0o"
+    assert text(tmp_path, shift(RIGHT) * 3 + ribbon(ADDINS) + command(0) + ctrl("z"), start) == "xin ch\u00e0o"
+    assert text(tmp_path, ribbon(ADDINS) + command(0), start) == OPEN_QUOTE + CLOSE_QUOTE + "xin ch\u00e0o"
+    ruled = text(tmp_path, END + ribbon(ADDINS) + command(1) + "sau", start)
+    assert ruled == "xin ch\u00e0o\n" + "\u2014" * 12 + "\nsau"
+
+
+def test_closing_the_list_does_nothing(tmp_path, ribbon):  # noqa: F811
+    assert text(tmp_path, ribbon(ADDINS) + click(600, 8) + "!", b"a") == "!a"
+    assert text(tmp_path, ribbon(ADDINS) + command(7) + "!", b"a") == "!a"
+    assert text(tmp_path, ribbon(ADDINS) + ESC + "!", b"a") == "!a"
+
+
+def test_a_disabled_plugin_offers_nothing(tmp_path, ribbon):  # noqa: F811
+    config = tmp_path / "c"
+    plugin(APPS[0], "disable", "tools", config=config)
+    path = tmp_path / "d.txt"
+    path.write_bytes(b"abc")
+    (tmp_path / "k").write_bytes((ribbon(ADDINS) + command(0)).encode())
+    env = dict(os.environ, SEMFICE_CONFIG_DIR=str(config))
+    assert subprocess.run([APPS[0], "--script", str(tmp_path / "k"), str(path)], env=env).returncode == 0
+    assert path.read_bytes() == b"abc"
+
+
+def test_a_missing_plugin_file_is_not_an_error(tmp_path, ribbon):  # noqa: F811
+    folder = tmp_path / "install"
+    shutil.copytree(os.path.join(OUT, "assets"), folder / "assets")
+    shutil.copy(APPS[0], folder / os.path.basename(APPS[0]))
+    path = tmp_path / "d.txt"
+    path.write_bytes(b"abc")
+    (tmp_path / "k").write_bytes((ribbon(ADDINS) + command(0)).encode())
+    done = subprocess.run([str(folder / os.path.basename(APPS[0])), "--script", str(tmp_path / "k"), str(path)])
+    assert done.returncode == 0 and path.read_bytes() == b"abc"
+
+
+def test_the_list_is_drawn(tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_bytes(b"x")
+    shots = []
+    for options in ((), ("--addins",)):
+        subprocess.run([APPS[0], "render", str(path), str(tmp_path / "a.bmp"), *options], check=True)
+        shots.append((tmp_path / "a.bmp").read_bytes())
+    row = lambda data, y: data[54 + (y * 800 + 200) * 4:54 + (y * 800 + 520) * 4]
+    assert any(row(shots[0], y) != row(shots[1], y) for y in range(108, 122))      # the second command
+    assert row(shots[0], 132) != row(shots[1], 132)                                # the border below

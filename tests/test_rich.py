@@ -15,7 +15,7 @@ BULLETS, NUMBERS, SPACING, ZOOMIN, ZOOMOUT, COLOUR = 24, 25, 26, 27, 28, 32
 def ribbon(ui):  # noqa: F811
     """Script keys that open a tab and press one of its buttons."""
     def keys(command):
-        tab = 2 if command in (ZOOMIN, ZOOMOUT, 31, 72, 73, 74) else 3   # the View tab
+        tab = 2 if command in (ZOOMIN, ZOOMOUT, 31, 72, 73, 74, 75) else 3   # the View tab
         ui.of_ui_set_tab(tab)
         at = buttons(ui, 800)
         ui.of_ui_set_tab(0)

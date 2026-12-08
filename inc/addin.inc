@@ -4,7 +4,17 @@
 ; plugin can be written in assembly, C or Rust. Both structures start with
 ; their size and the interface version, so fields can be added at the end.
 ;
-;   struct HostAPI    { uint32_t struct_size, abi_version; const char *app; };
+;   struct HostAPI    {
+;       uint32_t struct_size, abi_version;
+;       const char *app;
+;       /* the following are offered by word; check struct_size before use */
+;       void (*add_command)(const char *label, void (*run)(void));
+;       void (*insert_text)(const char *utf8, size_t length);  /* replaces the
+;                                      selection, one undo step */
+;       size_t (*selection)(char *out, size_t capacity);  /* length of the
+;                                      selection; copies it if it fits */
+;       uint32_t (*theme_color)(uint32_t token);          /* 0xAARRGGBB */
+;   };
 ;   struct PluginInfo { uint32_t struct_size, abi_version;
 ;                       const char *name, *version; const void *api; };
 ;   struct PdfApi     {  /* PluginInfo.api of the "pdf" plugin */
@@ -28,7 +38,12 @@
 %define HOST_SIZE    0
 %define HOST_ABI     4
 %define HOST_APP     8
-%define HOST_BYTES   16
+%define HOST_ADD     16
+%define HOST_INSERT  24
+%define HOST_SELECTION 32
+%define HOST_THEME   40
+%define HOST_BYTES   48
+%define HOST_BASIC   16            ; size, version and name only
 
 %define PI_SIZE      0
 %define PI_ABI       4

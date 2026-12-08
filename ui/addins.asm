@@ -22,7 +22,7 @@ below_base:   db "/.config/semfice", 0
 below_xdg:    db "/semfice", 0
 %endif
 file_name:    db "/plugins.cfg", 0
-known:        db "pdf", 0, 0      ; the plugins of this release
+known:        db "pdf", 0, "tools", 0, 0    ; the plugins of this release
 w_list:       db "list", 0
 w_enable:     db "enable", 0
 w_disable:    db "disable", 0

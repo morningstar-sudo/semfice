@@ -40,7 +40,7 @@ PROC load_addin
   call plugin_symbol
   test rax, rax
   jz .missing
-  mov dword [host + HOST_SIZE], HOST_BYTES
+  mov dword [host + HOST_SIZE], HOST_BASIC
   mov dword [host + HOST_ABI], ADDIN_ABI
   lea rcx, [n_app]
   mov [host + HOST_APP], rcx

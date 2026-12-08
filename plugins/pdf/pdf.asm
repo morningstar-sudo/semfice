@@ -1498,7 +1498,7 @@ LEAF plugin_init
   xor eax, eax
   test rdi, rdi
   jz .done
-  cmp dword [rdi + HOST_SIZE], HOST_BYTES
+  cmp dword [rdi + HOST_SIZE], HOST_BASIC
   jb .done
   cmp dword [rdi + HOST_ABI], ADDIN_ABI
   jne .done

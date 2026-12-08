@@ -83,8 +83,8 @@ pictures are on the ribbon; drag either end of a line. Headless: `slides outline
 ## Add-ins
 
 `word plugin list`, `word plugin disable pdf`, `word plugin enable pdf` (the
-setting is shared by the three programs). The interface is described in
-`inc/addin.inc`. Only plugins shipped with a release are loaded.
+setting is shared by the three programs). In `word`, View, Add-ins lists the commands plugins offer (the bundled
+`tools` plugin adds two). The interface is described in `inc/addin.inc`. Only plugins shipped with a release are loaded.
 
 ## Releases
 

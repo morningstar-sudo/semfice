@@ -269,7 +269,7 @@ Yêu cầu kỹ thuật:
 | Bước | Nội dung | Phụ thuộc |
 |---|---|---|
 | P1 | **Xong:** C ABI ổn định, `office_plugin_init`, `pdf` đã chuyển, CLI `plugin list/enable/disable`. `HostAPI` mới chỉ có tên ứng dụng; chưa nạp plugin ngoài bản phát hành | — |
-| P2 | Hàm UI trong `HostAPI` | `ui/` ribbon (Home/View) + theme sáng/tối. Còn: combo, gallery, dialog, hộp chọn file |
+| P2 | **Phần đầu xong:** `HostAPI` có `add_command`, `insert_text`, `selection`, `theme_color` (Word, View → Add-ins), plugin mẫu `tools`. Chưa có ribbon tab riêng, slider/combo/panel, vẽ từ plugin | `ui/` |
 | P3 | Đối tượng nhúng + preview | Định dạng native, tile của vùng tài liệu |
 | P4 | Worker + sandbox hai OS | P1 |
 | P5 | Protected View, capability prompt | P4, hộp thoại trong `ui/` |

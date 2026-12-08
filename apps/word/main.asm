@@ -31,6 +31,7 @@
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
+%include "inc/addin.inc"
 extern g_tokens
 extern g_palette
 extern ui_ribbon
@@ -67,6 +68,9 @@ extern fonts_path
 extern fonts_embeddable
 extern export_text
 extern addin_command
+extern addin_disabled
+extern plugin_load
+extern plugin_symbol
 extern text_set_font
 extern grapheme_set_table
 extern grapheme_next
@@ -198,12 +202,18 @@ md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 c_plugin:   db "plugin", 0
 c_pages:    db "--pages", 0
+plugin_tools: db "plugins/tools", 0
+n_tools:    db "tools", 0
+n_entry:    db "office_plugin_init", 0
+n_word:     db "word", 0
+s_noaddins: db "No add-ins", 0
 c_fontcmd:  db "fonts", 0
 t_yes:      db 9, "yes", 0
 t_no:       db 9, "no", 0
 t_tab:      db 9, 0
 t_eol:      db 10, 0
 c_fonts:    db "--fonts", 0
+c_addins:   db "--addins", 0
 s_default:  db "Noto Sans (built in)", 0
 s_nofont:   db "This document's font is not on this computer: showing Noto Sans", 0
 s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
@@ -318,6 +328,12 @@ left_x:     resd 1                 ; where the text starts on screen
 page_h:     resd 1
 page_m:     resd 1
 page_setup: resd 1
+addin_n:    resd 1                 ; commands the add-ins registered
+addins_tried: resd 1
+alignb 8
+host_api:   resb HOST_BYTES
+addin_runs: resq 8
+addin_names: resb 8 * 48
 font_menu:  resd 1                 ; the list of families is showing
 menu_top:   resd 1                 ; its first row
 menu_rows:  resd 1
@@ -1678,6 +1694,152 @@ PROC list_fonts
   EPILOG
 ENDPROC list_fonts
 
+; ----------------------------------------------------------------- add-ins
+; What a plugin may do (inc/addin.inc). These are entered with the C ABI.
+EXPORT host_add_command, add_command
+EXPORT host_insert_text, plugin_insert
+EXPORT host_selection, plugin_selection
+EXPORT host_theme_color, plugin_theme
+
+; add_command(rdi=label, rsi=function)
+LEAF add_command
+  mov eax, [addin_n]
+  cmp eax, 8
+  jae .done
+  test rdi, rdi
+  jz .done
+  test rsi, rsi
+  jz .done
+  lea rcx, [addin_runs]
+  mov [rcx + rax * 8], rsi
+  imul eax, eax, 48
+  lea rcx, [addin_names]
+  add rcx, rax
+  xor edx, edx
+.copy:
+  mov al, [rdi + rdx]
+  mov [rcx + rdx], al
+  test al, al
+  jz .copied
+  inc edx
+  cmp edx, 47
+  jb .copy
+  mov byte [rcx + rdx], 0
+.copied:
+  inc dword [addin_n]
+.done:
+  ret
+
+; plugin_insert(rdi=utf8, rsi=length): in place of the selection
+PROC plugin_insert
+  mov r12, rdi
+  mov r13, rsi
+  test r12, r12
+  jz .done
+  cmp r13, 0x100000
+  ja .done
+  call utf8_count
+  cmp rax, -1
+  je .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call selection
+  mov qword [anchor], -1
+  mov rdi, rax
+  mov rsi, rdx
+  call delete_range
+  test r13, r13
+  jz .done
+  mov rdi, r12
+  mov rsi, r13
+  call insert_bytes
+.done:
+  EPILOG
+ENDPROC plugin_insert
+
+; plugin_selection(rdi=out, rsi=capacity) -> rax=length
+PROC plugin_selection
+  mov r12, rdi
+  mov r13, rsi
+  call selection
+  mov r14, rax                    ; start
+  sub rdx, rax
+  mov r15, rdx                    ; length
+  jz .done
+  cmp r15, r13
+  ja .done
+  test r12, r12
+  jz .done
+  mov rdi, [doc]
+  mov rsi, r14
+  mov rdx, r12
+  mov rcx, r15
+  call pt_read
+.done:
+  mov rax, r15
+  EPILOG
+ENDPROC plugin_selection
+
+LEAF plugin_theme                 ; edi=TK_* -> eax
+  xor eax, eax
+  cmp edi, 12
+  jae .done
+  mov edi, edi
+  lea rax, [g_tokens]
+  mov eax, [rax + rdi * 4]
+.done:
+  ret
+
+; load_addins(): once, when their list is first opened
+PROC load_addins
+  cmp dword [addins_tried], 0
+  jne .done
+  mov dword [addins_tried], 1
+  lea rdi, [n_tools]
+  call addin_disabled
+  test eax, eax
+  jnz .done
+  lea rdi, [plugin_tools]
+  call plugin_load
+  test rax, rax
+  jz .done
+  mov rdi, rax
+  lea rsi, [n_entry]
+  call plugin_symbol
+  test rax, rax
+  jz .done
+  mov dword [host_api + HOST_SIZE], HOST_BYTES
+  mov dword [host_api + HOST_ABI], ADDIN_ABI
+  lea rcx, [n_word]
+  mov [host_api + HOST_APP], rcx
+  lea rcx, [host_add_command]
+  mov [host_api + HOST_ADD], rcx
+  lea rcx, [host_insert_text]
+  mov [host_api + HOST_INSERT], rcx
+  lea rcx, [host_selection]
+  mov [host_api + HOST_SELECTION], rcx
+  lea rcx, [host_theme_color]
+  mov [host_api + HOST_THEME], rcx
+  lea rdi, [host_api]
+  CCALL
+.done:
+  EPILOG
+ENDPROC load_addins
+
+PROC open_addin_menu
+  mov dword [nkeys], 0
+  call load_addins
+  mov eax, [addin_n]
+  test eax, eax
+  jnz .rows
+  inc eax                         ; "No add-ins"
+.rows:
+  mov [menu_rows], eax
+  mov dword [menu_top], 0
+  mov dword [font_menu], 2
+  EPILOG
+ENDPROC open_addin_menu
+
 ; ------------------------------------------------------- the document's font
 %define MENU_X     200
 %define MENU_W     320
@@ -1796,6 +1958,7 @@ ENDPROC menu_scroll
 PROC menu_click
   mov r12d, edi
   mov r13d, esi
+  mov r14d, [font_menu]           ; which list
   mov dword [font_menu], 0
   sub r12d, MENU_X
   cmp r12d, MENU_W
@@ -1810,6 +1973,16 @@ PROC menu_click
   cmp eax, [menu_rows]
   jae .done
   mov ebx, eax
+  cmp r14d, 2
+  jne .a_font
+  cmp ebx, [addin_n]
+  jae .done
+  mov qword [message], 0
+  lea rax, [addin_runs]
+  mov rax, [rax + rbx * 8]
+  CCALL
+  EPILOG
+.a_font:
   mov byte [doc_font], 0
   test ebx, ebx
   jz .chosen
@@ -1869,6 +2042,16 @@ PROC draw_font_menu, 32
   jae .done
   mov r13d, [menu_top]
   add r13d, r12d
+  cmp dword [font_menu], 2
+  jne .a_family
+  lea r15, [s_noaddins]
+  cmp dword [addin_n], 0
+  je .label
+  imul eax, r13d, 48
+  lea r15, [addin_names]
+  add r15, rax
+  jmp .label
+.a_family:
   lea r15, [s_default]
   test r13d, r13d
   jz .label
@@ -2034,6 +2217,14 @@ PROC cli
   lea rsi, [c_pages]
   call str_eq
   mov [page_view], eax
+  mov rdi, r15
+  lea rsi, [c_addins]
+  call str_eq
+  test eax, eax
+  jz .not_addin_list
+  call open_addin_menu
+  jmp .picture
+.not_addin_list:
   mov rdi, r15
   lea rsi, [c_fonts]
   call str_eq
@@ -2629,6 +2820,11 @@ PROC extra_command
   call cycle_spacing
   EPILOG
 .not_spacing:
+  cmp ebx, CMD_ADDINS
+  jne .not_addins
+  call open_addin_menu
+  jmp .done
+.not_addins:
   cmp ebx, CMD_FONT
   jne .not_font
   call open_font_menu

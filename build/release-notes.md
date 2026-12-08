@@ -13,6 +13,9 @@ snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**Add-ins:** plugins can add commands to `word` (View, Add-ins); the bundled
+`tools` plugin quotes the selection and inserts a separator line.
+
 **New in `word`:** use an installed TrueType font for the document (View,
 Font); `word fonts` lists them. A font that forbids embedding is shown on
 screen but the PDF uses Noto Sans. `.otf` (CFF) and `.ttc` files are not read.
