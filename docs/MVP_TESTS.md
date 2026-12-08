@@ -33,7 +33,9 @@ Khác với danh sách chức năng đề ra:
 | T1.6 | Golden rasterizer + TTF | Đạt | `test_stage1.py`, `test_gfx.py` | Tiếng Việt, ellipse, Bézier bậc 2/3, góc bo, alpha, clip: giống từng byte trên hai OS |
 | T1.7 | Ribbon hai theme, hover | Đạt | `test_stage1.py` | So pixel thay vì hash command buffer |
 
-Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, `kern`, quét font hệ thống, split button / combo / gallery / textbox widget.
+Văn bản được chuẩn hoá NFC khi gõ, dán và mở file (`test_nfc.py` đối chiếu với `unicodedata`).
+
+Chức năng còn thiếu: tìm kiếm không phân biệt dấu, so hash dirty-rect, `kern`, quét font hệ thống, split button / combo / gallery / textbox widget.
 
 ## Giai đoạn 2: Word
 

@@ -6,6 +6,7 @@ extern heap_alloc
 extern heap_free
 extern heap_realloc
 extern intern
+extern nfc_normalize
 extern intern_get
 extern utf8_next
 extern fold
@@ -1092,9 +1093,39 @@ PROC sheet_typed, 48
 ENDPROC sheet_typed
 
 ; sheet_set(rdi=sheet, esi=row, edx=column, rcx=text, r8=length) -> eax=1 ok
+; The text is stored in normalisation form C.
+PROC sheet_set, 32
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13d, edx
+  mov r14, rcx
+  mov r15, r8
+  mov rdi, rcx
+  mov rsi, r8
+  call nfc_normalize
+  mov [LOC], rax                  ; a new copy, or 0
+  test rax, rax
+  jz .set
+  mov r14, rax
+  mov r15, rdx
+.set:
+  mov rdi, rbx
+  mov esi, r12d
+  mov edx, r13d
+  mov rcx, r14
+  mov r8, r15
+  call sheet_store
+  mov ebx, eax
+  mov rdi, [LOC]
+  call heap_free
+  mov eax, ebx
+  EPILOG
+ENDPROC sheet_set
+
+; sheet_store(same arguments): the text as it is
 ; "=..." is a formula; numbers, TRUE and FALSE are recognised; a leading
 ; apostrophe forces text; empty text clears the cell.
-PROC sheet_set, 48
+PROC sheet_store, 48
   %define SS_CELL LOC
   mov rbx, rdi
   mov r12d, esi
@@ -1205,7 +1236,7 @@ PROC sheet_set, 48
 .fail:
   xor eax, eax
   EPILOG
-ENDPROC sheet_set
+ENDPROC sheet_store
 
 ; ---------------------------------------------------------------- evaluation
 ; value_ptr(eax=index from the top: 0 = top) -> rax

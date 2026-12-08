@@ -26,6 +26,7 @@ extern grapheme_set_table
 extern grapheme_next
 extern grapheme_prev
 extern asset_map
+extern nfc_set_table
 extern json_flush
 extern json_text
 extern json_string
@@ -178,6 +179,7 @@ face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
+nfc_path:    db "assets/unicode/nfc.bin", 0
 c_json:      db "--json", 0
 j_rows:      db '{"rows":[', 0
 j_error:     db '{"error":', 0
@@ -5254,6 +5256,11 @@ PROC app_main, 32
   mov rdi, rax
   mov rsi, rdx
   call grapheme_set_table
+  lea rdi, [nfc_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call nfc_set_table
   lea rdi, [font_path]
   call asset_map
   mov [face_files], rax

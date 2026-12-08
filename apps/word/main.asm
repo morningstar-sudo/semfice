@@ -62,6 +62,9 @@ extern hist_redo
 extern pal_read_file
 extern pal_write_file
 extern asset_map
+extern nfc_set_table
+extern nfc_normalize
+extern nfc_into
 extern json_flush
 extern json_text
 extern json_string
@@ -243,6 +246,7 @@ md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 c_plugin:   db "plugin", 0
 c_pages:    db "--pages", 0
+nfc_path:   db "assets/unicode/nfc.bin", 0
 plugin_tools: db "plugins/tools", 0
 n_tools:    db "tools", 0
 n_entry:    db "office_plugin_init", 0
@@ -1232,9 +1236,16 @@ PROC current_style
 ENDPROC current_style
 
 ; insert_bytes(rdi=data, rsi=length): at the cursor
-PROC insert_bytes
+PROC insert_bytes, 16
   mov r12, rdi
   mov r13, rsi
+  call nfc_normalize              ; everything enters in form C
+  mov [LOC], rax                  ; a new copy, or 0
+  test rax, rax
+  jz .normal
+  mov r12, rax
+  mov r13, rdx
+.normal:
   call current_style
   mov r8d, eax
   mov rdi, [doc]
@@ -1247,8 +1258,55 @@ PROC insert_bytes
   add [cursor], r13
   mov dword [dirty], 1
 .done:
+  mov rdi, [LOC]
+  call heap_free
   EPILOG
 ENDPROC insert_bytes
+
+; join_mark(edi=combining mark just typed) -> eax=1 if it merged with the
+; character before the cursor (a keyboard that types tones separately)
+PROC join_mark, 192
+  mov r12d, edi
+  cmp qword [cursor], 0
+  je .no
+  call sync_text                  ; prev_pos reads the copy of the document
+  mov rdi, [cursor]
+  call prev_pos
+  mov r13, rax                    ; start of the character before
+  mov r14, [cursor]
+  sub r14, rax                    ; its bytes
+  cmp r14, 48
+  ja .no
+  mov rdi, [doc]
+  mov rsi, r13
+  lea rdx, [LOC]
+  mov rcx, r14
+  call pt_read
+  mov edi, r12d
+  lea rsi, [LOC + r14]
+  call utf8_encode
+  lea r15, [r14 + rax]            ; bytes with the mark
+  lea rdi, [LOC]
+  mov rsi, r15
+  lea rdx, [LOC + 96]
+  mov ecx, 80
+  call nfc_into
+  cmp rax, r15
+  jae .no                         ; nothing composed
+  mov rbx, rax
+  mov rdi, r13
+  mov rsi, [cursor]
+  call delete_range
+  mov [cursor], r13
+  lea rdi, [LOC + 96]
+  mov rsi, rbx
+  call insert_bytes
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC join_mark
 
 ; delete_range(rdi=from, rsi=to)
 PROC delete_range
@@ -3621,6 +3679,15 @@ PROC type_char, 16
   EPILOG
 .plain:
   mov dword [nkeys], 0
+  mov eax, r12d
+  sub eax, 0x300                  ; a combining mark on its own
+  cmp eax, 0x70
+  jae .ordinary
+  mov edi, r12d
+  call join_mark
+  test eax, eax
+  jnz .done
+.ordinary:
   mov edi, r12d
   lea rsi, [LOC]
   call utf8_encode
@@ -5224,6 +5291,16 @@ PROC open_document
   jmp .strip
 .stripped:
   mov r13, rdx
+  mov rdi, r12
+  mov rsi, r13
+  call nfc_normalize
+  test rax, rax
+  jz .create
+  mov r12, rax
+  mov r13, rdx
+  mov rdi, [doc_buffer]
+  mov [doc_buffer], r12
+  call heap_free
   jmp .create
 
 .load_native:                     ; check everything before using any of it
@@ -5534,6 +5611,11 @@ PROC app_main, 48
     mov rsi, rax                  ; rdx already holds the length
     call text_set_face
   %endmacro
+  lea rdi, [nfc_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call nfc_set_table
   FACE ST_BOLD, face_bold
   FACE ST_ITALIC, face_italic
   FACE ST_BOLD | ST_ITALIC, face_both

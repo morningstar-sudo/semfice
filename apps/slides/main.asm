@@ -32,6 +32,8 @@ extern grapheme_prev
 extern linebreak
 extern linebreak_set_table
 extern asset_map
+extern nfc_set_table
+extern nfc_normalize
 extern json_flush
 extern json_text
 extern json_string
@@ -165,6 +167,7 @@ graph_path:  db "assets/unicode/grapheme.bin", 0
 break_path:  db "assets/unicode/linebreak.bin", 0
 magic:       db "SFSLD1", 0, 0
 c_outline:   db "outline", 0
+nfc_path:    db "assets/unicode/nfc.bin", 0
 c_json:      db "--json", 0
 j_slides:    db '{"slides":[', 0
 j_objects:   db '{"objects":[', 0
@@ -1213,9 +1216,16 @@ PROC move_slide
 ENDPROC move_slide
 
 ; insert_bytes(rdi=data, rsi=length): into the text at the caret
-PROC insert_bytes
+PROC insert_bytes, 16
   mov r12, rdi
   mov r13, rsi
+  call nfc_normalize
+  mov [LOC], rax
+  test rax, rax
+  jz .normal
+  mov r12, rax
+  mov r13, rdx
+.normal:
   call chosen
   test rax, rax
   jz .done
@@ -1235,6 +1245,8 @@ PROC insert_bytes
   jz .done
   add [caret], r13
 .done:
+  mov rdi, [LOC]
+  call heap_free
   EPILOG
 ENDPROC insert_bytes
 
@@ -3702,6 +3714,11 @@ PROC app_main, 48
   mov rdi, rax
   mov rsi, rdx
   call linebreak_set_table
+  lea rdi, [nfc_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call nfc_set_table
   lea rdi, [font_path]
   call asset_map
   mov [face_files], rax

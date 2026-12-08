@@ -23,6 +23,7 @@ def main():
                        os.path.join(root, "assets", "fonts", "OFL.txt"),
                        os.path.join(root, "assets", "unicode", "grapheme.bin"),
                        os.path.join(root, "assets", "unicode", "linebreak.bin"),
+                       os.path.join(root, "assets", "unicode", "nfc.bin"),
                        os.path.join(root, "LICENSE")):
             assert os.path.isfile(needed), needed
         assert not any(n.startswith(("demo", "crashtest")) for n in os.listdir(root))

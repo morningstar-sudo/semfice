@@ -54,7 +54,7 @@ def test_editing_keys(tmp_path):
 
 
 def test_cursor_and_delete_keep_clusters_whole(tmp_path):
-    nfd = "e\u0302\u0301"                       # one visible letter, three code points
+    nfd = "q\u0302\u0301"                       # one visible letter, three code points (no composite)
     flag, family = "\U0001F1FB\U0001F1F3", "\U0001F468\u200d\U0001F469\u200d\U0001F467"
     doc = ("a" + nfd + flag + family).encode()
     assert text(tmp_path, END + BACK, doc) == "a" + nfd + flag

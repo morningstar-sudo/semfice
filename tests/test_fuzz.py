@@ -117,7 +117,7 @@ def test_presentations_and_pictures(tmp_path):
 
 # ---------------------------------------------------- random hands on the keyboard
 TYPING = ["a", "b", " ", "1", "2", "=", "+", "(", ")", ":", "!", "'", '"', "A1", "SUM(", "Sheet1!", "đ", "ệ", "👍",
-          "ee", "s", "f", "\n", "\t", ".", ",", "%", "-"]
+          "ee", "s", "f", "\n", "\t", ".", ",", "%", "-", "\u0301", "\u0323", "\u0302", "e\u0302", "\u1100", "\u1161"]
 
 
 def hands(rng, length, width=640, height=480, step=4):
