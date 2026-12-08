@@ -49,6 +49,17 @@ def test_editing_keys(tmp_path):
     assert text(tmp_path, DEL + END + RIGHT + DOWN + "!", b"q") == "!"
 
 
+def test_cursor_and_delete_keep_clusters_whole(tmp_path):
+    nfd = "e\u0302\u0301"                       # one visible letter, three code points
+    flag, family = "\U0001F1FB\U0001F1F3", "\U0001F468\u200d\U0001F469\u200d\U0001F467"
+    doc = ("a" + nfd + flag + family).encode()
+    assert text(tmp_path, END + BACK, doc) == "a" + nfd + flag
+    assert text(tmp_path, END + BACK + BACK, doc) == "a" + nfd
+    assert text(tmp_path, RIGHT + DEL, doc) == "a" + flag + family
+    assert text(tmp_path, RIGHT + RIGHT + "|", doc) == "a" + nfd + "|" + flag + family
+    assert text(tmp_path, END + LEFT + LEFT + LEFT + "|", doc) == "a|" + nfd + flag + family
+
+
 def test_up_and_down_keep_the_column(tmp_path):
     assert text(tmp_path, END + DOWN + "X", b"mmmm\nmmmmmmmm\nmm") == "mmmm\nmmmmXmmmm\nmm"
     assert text(tmp_path, DOWN + DOWN + END + UP + UP + "Y", b"iiii\nii\niiiiii") == "iiYii\nii\niiiiii"

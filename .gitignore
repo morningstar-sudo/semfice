@@ -4,4 +4,5 @@ out/
 __pycache__/
 .pytest_cache/
 dist/
+build/ucd/
 *.log

@@ -30,6 +30,9 @@ extern pal_read_file
 extern pal_write_file
 extern asset_map
 extern text_set_font
+extern grapheme_set_table
+extern grapheme_next
+extern grapheme_prev
 extern text_measure
 extern cmd_new
 extern cmd_reset
@@ -68,6 +71,7 @@ extern pal_print
 section .rodata
 title:      db "semfice word", 0
 font_path:  db "assets/fonts/NotoSans-Regular.ttf", 0
+table_path: db "assets/unicode/grapheme.bin", 0
 arg_script: db "--script", 0
 arg_keytest: db "--keytest", 0
 arg_copy:   db "--copy", 0
@@ -253,9 +257,12 @@ PROC layout, 16
   jmp .next
 .glyph:
   mov ebx, eax
-  mov [LOC + 4], edx              ; bytes of this character
   mov rdi, r12
-  mov rsi, rdx
+  call next_pos
+  sub rax, r12
+  mov [LOC + 4], eax              ; bytes of this cluster
+  mov rdi, r12
+  mov rsi, rax
   call width_of
   lea ecx, [r14 + rax]
   cmp ecx, [LOC]
@@ -302,30 +309,21 @@ LEAF cursor_line
 .done:
   ret
 
-; prev_pos(rdi=pos) -> rax=start of the previous character (text is synced)
-LEAF prev_pos
-  mov rax, rdi
-  mov rcx, [text]
-.back:
-  test rax, rax
-  jz .done
-  dec rax
-  mov dl, [rcx + rax]
-  and dl, 0xC0
-  cmp dl, 0x80
-  je .back
-.done:
-  ret
+; prev_pos(rdi=pos) -> rax=start of the previous cluster (text is synced)
+PROC prev_pos
+  mov rdx, rdi
+  mov rdi, [text]
+  mov rsi, [text_len]
+  call grapheme_prev
+  EPILOG
+ENDPROC prev_pos
 
-; next_pos(rdi=pos) -> rax
+; next_pos(rdi=pos) -> rax=end of the cluster at pos
 PROC next_pos
-  mov rbx, rdi
-  mov rax, rdi
-  cmp rdi, [text_len]
-  jae .done
-  call char_at
-  lea rax, [rbx + rdx]
-.done:
+  mov rdx, rdi
+  mov rdi, [text]
+  mov rsi, [text_len]
+  call grapheme_next
   EPILOG
 ENDPROC next_pos
 
@@ -610,10 +608,11 @@ PROC pos_in_line, 16
   cmp r13, r14
   jae .done
   mov rdi, r13
-  call char_at
-  mov r15, rdx
+  call next_pos
+  sub rax, r13
+  mov r15, rax
   mov rdi, r13
-  mov rsi, rdx
+  mov rsi, rax
   call width_of
   mov ecx, eax
   shr ecx, 1
@@ -1336,6 +1335,12 @@ PROC app_main, 48
   mov r14, rdx
   xor r15d, r15d                  ; keytest state
   mov [filename], r12
+
+  lea rdi, [table_path]
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call grapheme_set_table
 
   lea rdi, [font_path]            ; without the font the app still runs
   call asset_map

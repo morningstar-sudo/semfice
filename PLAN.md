@@ -371,7 +371,7 @@ Ghi chú:
 | 0.1 Build + core + test | Xong |
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
-| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI |
+| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI, grapheme cluster (UAX #29). Còn: UAX #14, NFC, string interning, ribbon và widget |
 | 2 Word | Đã có: soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, mở/lưu an toàn. Chưa có định dạng, trang, tìm/thay, PDF, CLI mode |
 | 3 PPT · 4 Excel | Chưa (PPT sẽ dùng lại `doc/piece.asm`) |
 
