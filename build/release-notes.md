@@ -13,6 +13,9 @@ snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**New in `word`:** `Ctrl+D` in the find bar ignores accents, so `tieng` finds
+`Tiếng` and `duong` finds `Đường`. Off by default; replace follows it.
+
 **Text is now stored in Unicode form C** in all three programs: decomposed
 text (from macOS or some web pages) and separately typed tone marks are
 combined. A decomposed plain text file is saved back composed.

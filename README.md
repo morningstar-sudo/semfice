@@ -26,7 +26,8 @@ for new, open, save, save as;
 `Ctrl+E` switches the input method (off, Telex, VNI). Leave it off if you use
 an input method of the OS such as Unikey.
 
-`Ctrl+F` / `Ctrl+H` find and replace.
+`Ctrl+F` / `Ctrl+H` find and replace; `Ctrl+D` in that bar ignores accents
+(`tieng` finds `Tiếng`).
 
 A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 `Ctrl+P` exports a PDF. Headless commands: `word read FILE`,

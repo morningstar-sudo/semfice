@@ -92,6 +92,8 @@ LEAF decomposition_of
   xor eax, eax
   cmp edi, 0xC0
   jb .done
+  cmp qword [ccc_at], 0
+  je .done                        ; no table
   mov rsi, [decomp_at]
   xor ecx, ecx
   mov rdx, [decomp_n]

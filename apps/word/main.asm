@@ -62,6 +62,7 @@ extern hist_redo
 extern pal_read_file
 extern pal_write_file
 extern asset_map
+extern search_ignore_accents
 extern nfc_set_table
 extern nfc_normalize
 extern nfc_into
@@ -204,6 +205,7 @@ s_cannot:   db "Cannot open that file (unreadable, or not UTF-8 text)", 0
 s_notfound: db "Not found", 0
 s_find:     db "Find:", 0
 s_replace:  db "Replace with:", 0
+s_accents:  db "Accents ignored (Ctrl+D)", 0
 s_empty:    db 0
 c_read:     db "read", 0
 c_edit:     db "edit", 0
@@ -373,6 +375,7 @@ left_x:     resd 1                 ; where the text starts on screen
 page_h:     resd 1
 page_m:     resd 1
 page_setup: resd 1
+plain_find: resd 1                 ; the find bar ignores accents
 addin_n:    resd 1                 ; commands the add-ins registered
 addins_tried: resd 1
 alignb 8
@@ -1702,6 +1705,13 @@ PROC bar_key
   je .reopen
   cmp r12d, 'H'
   je .reopen
+  cmp r12d, 'D'
+  jne .not_accents
+  xor dword [plain_find], 1
+  mov edi, [plain_find]
+  call search_ignore_accents
+  jmp .used
+.not_accents:
   xor eax, eax                    ; Ctrl+S, Ctrl+Z ... still work
   EPILOG
 .all:
@@ -4610,7 +4620,22 @@ PROC highlight, 16
 ENDPROC highlight
 
 ; draw_bar(): "Find: ...  Replace with: ..." in the status bar
+PROC draw_accent_note
+  cmp dword [plain_find], 0
+  je .done
+  lea rdi, [s_accents]
+  mov esi, [view_w]
+  sub esi, 200
+  mov edx, [view_h]
+  sub edx, 7
+  mov ecx, STATUS_INK
+  call draw_string
+.done:
+  EPILOG
+ENDPROC draw_accent_note
+
 PROC draw_bar, 16
+  call draw_accent_note
   lea r15, [s_find]
   lea r13, [query]
   mov r14d, [query_len]

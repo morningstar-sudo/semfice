@@ -2,6 +2,10 @@
 ; Latin Extended-A, Ơ/Ư and Latin Extended Additional (all of Vietnamese).
 %include "inc/abi.inc"
 extern utf8_next
+extern decomposition_of
+
+section .bss
+accents_ignored: resd 1           ; "tieng" also finds "Tiếng"
 
 section .text
 
@@ -64,6 +68,59 @@ LEAF fold
 .done:
   ret
 
+; search_ignore_accents(edi=0 or 1)
+LEAF search_ignore_accents
+  mov [accents_ignored], edi
+  ret
+
+; search_key(eax=code point) -> eax: what two characters are compared by
+PROC search_key
+  mov ebx, eax
+  cmp dword [accents_ignored], 0
+  je .fold
+.base:                            ; the first part of a decomposition
+  mov edi, ebx
+  call decomposition_of
+  test rax, rax
+  jz .letter
+  mov ebx, [rax + 4]
+  jmp .base
+.letter:
+  cmp ebx, 0x111                  ; d with stroke does not decompose
+  je .d
+  cmp ebx, 0x110
+  jne .fold
+.d:
+  mov ebx, 'd'
+.fold:
+  mov eax, ebx
+  call fold
+  EPILOG
+ENDPROC search_key
+
+; skip_marks(rdi=position, rsi=end) -> rax: past combining marks (U+0300..036F)
+; left standing, when accents are ignored
+PROC skip_marks
+  mov rbx, rdi
+  mov r12, rsi
+  cmp dword [accents_ignored], 0
+  je .done
+.next:
+  cmp rbx, r12
+  jae .done
+  mov rdi, rbx
+  mov rsi, r12
+  call utf8_next
+  sub eax, 0x300
+  cmp eax, 0x70
+  jae .done
+  add rbx, rdx
+  jmp .next
+.done:
+  mov rax, rbx
+  EPILOG
+ENDPROC skip_marks
+
 ; match_at(rdi=position, rsi=end of text, rdx=needle, rcx=needle end)
 ;   -> rax=end of the match in the text, or 0
 PROC match_at, 16
@@ -80,15 +137,20 @@ PROC match_at, 16
   mov rsi, r15
   call utf8_next
   add r14, rdx
-  call fold
+  call search_key
   mov ebx, eax
   mov rdi, r12
   mov rsi, r13
   call utf8_next
   add r12, rdx
-  call fold
+  call search_key
   cmp eax, ebx
-  je .next
+  jne .no
+  mov rdi, r12
+  mov rsi, r13
+  call skip_marks
+  mov r12, rax
+  jmp .next
 .no:
   xor eax, eax
   EPILOG
@@ -151,4 +213,5 @@ LEAF fold_cp
   jmp fold
 
 EXPORT of_text_find, text_find_pos
+EXPORT of_search_ignore_accents, search_ignore_accents
 EXPORT of_fold, fold_cp
