@@ -139,3 +139,22 @@ def test_bmp_encoding(gfx):
     assert struct.unpack_from("<IiiHH", out.raw, 14) == (40, 7, -5, 1, 32)
     body = struct.unpack_from("<35I", out.raw, 54)
     assert list(body) == [pixels[y * 9 + x] for y in range(5) for x in range(7)]
+
+
+def test_lines_are_anti_aliased_and_clipped(gfx):
+    p, i, u = ctypes.c_void_p, ctypes.c_int32, ctypes.c_uint32
+    gfx.of_cmd_line.argtypes = [p, p, u, i]
+    pixels = (ctypes.c_uint32 * (40 * 30))()
+    surface = Surface(ctypes.addressof(pixels), 40, 30, 40)
+    buf = gfx.of_cmd_new()
+    gfx.of_cmd_clip_push(buf, 0, 0, 30, 30)
+    gfx.of_cmd_line(buf, (ctypes.c_int32 * 4)(5, 10, 100, 10), 0xFFFF0000, 4)    # level
+    gfx.of_cmd_line(buf, (ctypes.c_int32 * 4)(2, 15, 28, 28), 0xFF00FF00, 1)     # slanted
+    gfx.of_cmd_line(buf, (ctypes.c_int32 * 4)(-50, -50, -50, -50), 0xFFFFFFFF, 3)
+    gfx.of_cmd_clip_pop(buf)
+    gfx.of_gfx_execute(buf, ctypes.byref(surface), None)
+    column = [pixels[y * 40 + 15] >> 16 & 255 for y in range(5, 15)]
+    assert column == [0, 0, 0, 255, 255, 255, 255, 0, 0, 0] and not any(pixels[y * 40 + 35] for y in range(30))
+    greens = [v >> 8 & 255 for v in pixels[40 * 15:]]
+    assert any(0 < g < 255 for g in greens) and sum(g > 0 for g in greens) >= 26
+    gfx.of_cmd_free(buf)

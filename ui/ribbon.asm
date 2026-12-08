@@ -47,6 +47,8 @@ g_colour:  db "Colour", 0
 g_zoom:    db "Zoom", 0
 s_none:    db 0
 s_sum:      db "Sum", 0
+s_line:     db "Line", 0
+s_arrow:    db "Arrow", 0
 s_fill:     db "Fill down", 0
 g_calc:     db "Calculate", 0
 s_newslide: db "New slide", 0
@@ -147,6 +149,8 @@ slide_home:
   ITEM R_BUTTON, CMD_ADD_TEXT, s_textbox
   ITEM R_BUTTON, CMD_ADD_RECT, s_rect
   ITEM R_BUTTON, CMD_ADD_ELLIPSE, s_ellipse
+  ITEM R_BUTTON, CMD_ADD_LINE, s_line
+  ITEM R_BUTTON, CMD_ADD_ARROW, s_arrow
   ITEM R_GROUP, 0, g_insert
   ITEM R_BUTTON, CMD_FRONT, s_front
   ITEM R_BUTTON, CMD_BACKWARD, s_backward

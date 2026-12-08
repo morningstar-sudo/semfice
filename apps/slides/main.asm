@@ -40,6 +40,7 @@ extern cmd_rect
 extern cmd_ellipse
 extern cmd_text
 extern cmd_font_size
+extern cmd_line
 extern cmd_clip_push
 extern cmd_clip_pop
 extern gfx_execute
@@ -94,6 +95,11 @@ extern g_palette
 %define T_TEXT    1
 %define T_RECT    2
 %define T_ELLIPSE 3
+%define T_LINE    4               ; from one corner of the box to the opposite
+%define T_ARROW   5
+%define FLIP_H    8               ; in O_COLOR: the line starts on the right
+%define FLIP_V    16              ; ... at the bottom
+%define LINE_UNITS 5
 
 ; object (32 bytes)
 %define O_TYPE   0
@@ -121,6 +127,7 @@ extern g_palette
 %define DRAG_NONE  0
 %define DRAG_MOVE  1
 %define DRAG_SIZE  2              ; 2 + handle (0..7, clockwise from top left)
+%define DRAG_END   16             ; 16 + end of a line (0 tail, 1 head)
 
 section .rodata
 app_suffix:  db " - semfice slides", 0
@@ -165,6 +172,7 @@ drag:        resd 1
 drag_x:      resd 1               ; slide units where the drag started
 drag_y:      resd 1
 drag_rect:   resd 4
+drag_colour: resd 1
 drag_saved:  resd 1               ; an undo step was recorded for it
 view_w:      resd 1
 view_h:      resd 1
@@ -478,7 +486,7 @@ PROC check_image, 16
   ja .bad
   mov eax, [rbx]
   dec eax
-  cmp eax, 2                      ; types 1..3
+  cmp eax, 4                      ; types 1..5
   ja .bad
   %macro RANGE 3                  ; offset, low, high
     mov eax, [rbx + %1]
@@ -489,9 +497,17 @@ PROC check_image, 16
   %endmacro
   RANGE 4, -4000, 4000
   RANGE 8, -4000, 4000
+  cmp dword [rbx], T_LINE
+  jae .a_line
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
   RANGE 20, 0, 7
+  jmp .sized
+.a_line:
+  RANGE 12, 0, 4000
+  RANGE 16, 0, 4000
+  RANGE 20, 0, 31
+.sized:
   RANGE 24, 0, MAX_TEXT
   mov r15d, [rbx + 24]
   add rbx, 28
@@ -704,6 +720,8 @@ PROC enter_text                   ; edit the selected object, caret at the end
   call chosen
   test rax, rax
   jz .done
+  cmp dword [rax + O_TYPE], T_LINE
+  jae .done                       ; lines hold no text
   mov rdi, [rax + O_TEXT]
   call pt_length
   mov [caret], rax
@@ -750,6 +768,11 @@ PROC add_object
   mov dword [r15 + O_W], 300
   mov dword [r15 + O_H], 200
   mov dword [r15 + O_COLOR], 4
+  cmp r12d, T_LINE
+  jb .text
+  mov dword [r15 + O_H], 0
+  lea eax, [rbx + 270]
+  mov [r15 + O_Y], eax
 .text:
   xor edi, edi
   xor esi, esi
@@ -981,6 +1004,9 @@ PROC type_char, 16
   mov qword [message], 0
   cmp dword [selected], -1
   je .done
+  call chosen
+  cmp dword [rax + O_TYPE], T_LINE
+  jae .done
   cmp dword [editing], 0
   jne .typing
   call enter_text
@@ -1289,7 +1315,8 @@ PROC set_colour
   mov edi, KIND_OTHER
   call checkpoint
   call chosen
-  mov [rax + O_COLOR], ebx
+  and dword [rax + O_COLOR], FLIP_H | FLIP_V
+  or [rax + O_COLOR], ebx
 .done:
   EPILOG
 ENDPROC set_colour
@@ -1315,6 +1342,8 @@ PROC command
   ON CMD_ADD_TEXT, .add_text
   ON CMD_ADD_RECT, .add_rect
   ON CMD_ADD_ELLIPSE, .add_ellipse
+  ON CMD_ADD_LINE, .add_line
+  ON CMD_ADD_ARROW, .add_arrow
   ON CMD_FRONT, .front
   ON CMD_BACKWARD, .backward
   ON CMD_PRESENT, .present
@@ -1357,6 +1386,14 @@ PROC command
   EPILOG
 .add_ellipse:
   mov edi, T_ELLIPSE
+  call add_object
+  EPILOG
+.add_line:
+  mov edi, T_LINE
+  call add_object
+  EPILOG
+.add_arrow:
+  mov edi, T_ARROW
   call add_object
   EPILOG
 .front:
@@ -1786,6 +1823,81 @@ LEAF to_units
   idiv dword [ow]
   ret
 
+; line_ends(rdi=object, rsi=out {tail x, y, head x, y}) in slide units
+LEAF line_ends
+  mov eax, [rdi + O_X]
+  mov edx, eax
+  add edx, [rdi + O_W]
+  test dword [rdi + O_COLOR], FLIP_H
+  jz .x
+  xchg eax, edx
+.x:
+  mov [rsi], eax
+  mov [rsi + 8], edx
+  mov eax, [rdi + O_Y]
+  mov edx, eax
+  add edx, [rdi + O_H]
+  test dword [rdi + O_COLOR], FLIP_V
+  jz .y
+  xchg eax, edx
+.y:
+  mov [rsi + 4], eax
+  mov [rsi + 12], edx
+  ret
+
+; near_line(rdi=object, esi=x, edx=y) -> eax=1 within 10 units of the line
+PROC near_line, 32
+  mov r12d, esi
+  mov r13d, edx
+  lea rsi, [LOC]
+  call line_ends
+  mov eax, r12d
+  sub eax, [LOC]
+  cvtsi2sd xmm0, eax              ; point from the tail
+  mov eax, r13d
+  sub eax, [LOC + 4]
+  cvtsi2sd xmm1, eax
+  mov eax, [LOC + 8]
+  sub eax, [LOC]
+  cvtsi2sd xmm2, eax              ; direction
+  mov eax, [LOC + 12]
+  sub eax, [LOC + 4]
+  cvtsi2sd xmm3, eax
+  movsd xmm4, xmm2
+  mulsd xmm4, xmm2
+  movsd xmm5, xmm3
+  mulsd xmm5, xmm3
+  addsd xmm4, xmm5                ; length squared
+  xorpd xmm5, xmm5                ; t
+  comisd xmm4, xmm5
+  jbe .distance
+  movsd xmm5, xmm0
+  mulsd xmm5, xmm2
+  movsd xmm6, xmm1
+  mulsd xmm6, xmm3
+  addsd xmm5, xmm6
+  divsd xmm5, xmm4
+  xorpd xmm6, xmm6
+  maxsd xmm5, xmm6
+  mov eax, 1
+  cvtsi2sd xmm6, eax
+  minsd xmm5, xmm6
+.distance:
+  mulsd xmm2, xmm5
+  subsd xmm0, xmm2
+  mulsd xmm3, xmm5
+  subsd xmm1, xmm3
+  mulsd xmm0, xmm0
+  mulsd xmm1, xmm1
+  addsd xmm0, xmm1
+  mov eax, 100
+  cvtsi2sd xmm1, eax
+  xor eax, eax
+  comisd xmm0, xmm1
+  setbe al
+  EPILOG
+ENDPROC near_line
+
 ; handle_point(rdi=object, esi=handle) -> eax=x, edx=y in slide units
 LEAF handle_point
   lea r8, [handle_x]
@@ -1870,6 +1982,34 @@ PROC pointer_down, 16
   jz .objects
   mov r15, rax
   xor r14d, r14d
+  cmp dword [r15 + O_TYPE], T_LINE
+  jb .handle
+  mov r14d, 1                     ; the head first: it matters for arrows
+.end:
+  mov rdi, r15
+  lea rsi, [LOC]
+  call line_ends
+  mov eax, r14d
+  shl eax, 3
+  mov ecx, [LOC + rax]
+  sub ecx, r12d
+  mov edx, [LOC + rax + 4]
+  sub edx, r13d
+  cmp ecx, 10
+  jg .next_end
+  cmp ecx, -10
+  jl .next_end
+  cmp edx, 10
+  jg .next_end
+  cmp edx, -10
+  jl .next_end
+  lea eax, [r14 + DRAG_END]
+  mov [drag], eax
+  jmp .start
+.next_end:
+  dec r14d
+  jns .end
+  jmp .objects
 .handle:
   mov rdi, r15
   mov esi, r14d
@@ -1899,6 +2039,16 @@ PROC pointer_down, 16
   js .nothing
   mov edi, r14d
   call object_at
+  cmp dword [rax + O_TYPE], T_LINE
+  jb .boxed
+  mov rdi, rax
+  mov esi, r12d
+  mov edx, r13d
+  call near_line
+  test eax, eax
+  jz .object
+  jmp .hit
+.boxed:
   mov ecx, r12d
   sub ecx, [rax + O_X]
   js .object
@@ -1909,6 +2059,7 @@ PROC pointer_down, 16
   js .object
   cmp ecx, [rax + O_H]
   jg .object
+.hit:
   cmp r14d, [selected]
   je .same
   call leave_text
@@ -1927,11 +2078,22 @@ PROC pointer_down, 16
   call chosen
   movups xmm0, [rax + O_X]
   movups [drag_rect], xmm0
+  mov ecx, [rax + O_COLOR]
+  mov [drag_colour], ecx
 .done:
   EPILOG
 ENDPROC pointer_down
 
 ; drag_to(edi=x, esi=y): the pointer moved with the button held
+%macro LIMIT_REG 1                ; keep a coordinate within -2000..2000
+  mov r8d, -2000
+  cmp %1, r8d
+  cmovl %1, r8d
+  mov r8d, 2000
+  cmp %1, r8d
+  cmovg %1, r8d
+%endmacro
+
 PROC drag_to, 16
   cmp dword [drag], DRAG_NONE
   je .done
@@ -1974,6 +2136,8 @@ PROC drag_to, 16
   add ecx, r13d
   jmp .store
 .resize:
+  cmp dword [drag], DRAG_END
+  jae .drag_end
   mov eax, [drag]
   sub eax, DRAG_SIZE
   lea r8, [handle_x]
@@ -2016,13 +2180,84 @@ PROC drag_to, 16
   %endmacro
   LIMIT r14d, -3900, 3900
   LIMIT ecx, -3900, 3900
+  cmp dword [rbx + O_TYPE], T_LINE
+  jb .sizes
+  LIMIT r15d, 0, 4000
+  LIMIT edx, 0, 4000
+  jmp .write
+.sizes:
   LIMIT r15d, MIN_SIZE, 4000
   LIMIT edx, MIN_SIZE, 4000
+.write:
   mov [rbx + O_X], r14d
   mov [rbx + O_Y], ecx
   mov [rbx + O_W], r15d
   mov [rbx + O_H], edx
 .done:
+  EPILOG
+
+.drag_end:                        ; one end of a line follows the pointer
+  ; where both ends were when the drag began
+  mov eax, r14d
+  mov r8d, r14d
+  add r8d, r15d
+  test dword [drag_colour], FLIP_H
+  jz .ex
+  xchg eax, r8d
+.ex:
+  mov [LOC], eax                  ; tail x
+  mov [LOC + 8], r8d              ; head x
+  mov eax, ecx
+  mov r8d, ecx
+  add r8d, edx
+  test dword [drag_colour], FLIP_V
+  jz .ey
+  xchg eax, r8d
+.ey:
+  mov [LOC + 4], eax
+  mov [LOC + 12], r8d
+  mov eax, [drag]
+  sub eax, DRAG_END
+  shl eax, 3                      ; the moving end
+  mov ecx, eax
+  xor ecx, 8                      ; the fixed one
+  add [LOC + rax], r12d
+  add [LOC + rax + 4], r13d
+  %assign i 0
+  %rep 2                          ; stay on the page; snap when nearly level
+    mov edx, [LOC + rax + i * 4]
+    LIMIT_REG edx
+    mov r8d, edx
+    sub r8d, [LOC + rcx + i * 4]
+    add r8d, 8
+    cmp r8d, 16
+    cmovbe edx, [LOC + rcx + i * 4]
+    mov [LOC + rax + i * 4], edx
+  %assign i i + 1
+  %endrep
+  mov eax, [rbx + O_COLOR]
+  and eax, ~(FLIP_H | FLIP_V)
+  mov ecx, [LOC]
+  mov edx, [LOC + 8]
+  cmp ecx, edx
+  jle .wx
+  or eax, FLIP_H
+  xchg ecx, edx
+.wx:
+  sub edx, ecx
+  mov [rbx + O_X], ecx
+  mov [rbx + O_W], edx
+  mov ecx, [LOC + 4]
+  mov edx, [LOC + 12]
+  cmp ecx, edx
+  jle .wy
+  or eax, FLIP_V
+  xchg ecx, edx
+.wy:
+  sub edx, ecx
+  mov [rbx + O_Y], ecx
+  mov [rbx + O_H], edx
+  mov [rbx + O_COLOR], eax
   EPILOG
 ENDPROC drag_to
 
@@ -2183,6 +2418,116 @@ PROC draw_text, 48
 ENDPROC draw_text
 
 ; draw_slide(rdi=slide, esi=x, edx=y, ecx=width, r8d=editor decorations)
+section .rodata
+d_barb_cos: dq -0.8910065241883679      ; the barbs lean back 27 degrees
+d_barb_sin: dq 0.45399049973954675
+d_head:     dq 28.0                     ; their length in slide units
+section .text
+
+; draw_line(rdi=object, esi=slide x, edx=slide y, ecx=slide width, r8d=colour)
+PROC draw_line, 80
+  %define DL_ENDS  LOC            ; slide units
+  %define DL_P     LOC + 16       ; pixels
+  %define DL_BARB  LOC + 32
+  %define DL_X     LOC + 48
+  %define DL_Y     LOC + 52
+  %define DL_W     LOC + 56
+  mov rbx, rdi
+  mov [DL_X], esi
+  mov [DL_Y], edx
+  mov [DL_W], ecx
+  mov r12d, r8d                   ; colour
+  mov eax, LINE_UNITS
+  call scaled
+  mov r13d, 1
+  cmp eax, r13d
+  cmovg r13d, eax                 ; width in pixels
+  mov rdi, rbx
+  lea rsi, [DL_ENDS]
+  call line_ends
+  %assign i 0
+  %rep 4
+    mov eax, [DL_ENDS + i * 4]
+    mov ecx, [DL_W]
+    call scaled
+    add eax, [DL_X + (i & 1) * 4]
+    mov [DL_P + i * 4], eax
+  %assign i i + 1
+  %endrep
+  mov rdi, [cmds]
+  lea rsi, [DL_P]
+  mov edx, r12d
+  mov ecx, r13d
+  call cmd_line
+  cmp dword [rbx + O_TYPE], T_ARROW
+  jne .done
+  mov eax, [DL_ENDS + 8]
+  sub eax, [DL_ENDS]
+  cvtsi2sd xmm0, eax
+  mov eax, [DL_ENDS + 12]
+  sub eax, [DL_ENDS + 4]
+  cvtsi2sd xmm1, eax
+  movsd xmm2, xmm0
+  mulsd xmm2, xmm0
+  movsd xmm3, xmm1
+  mulsd xmm3, xmm1
+  addsd xmm2, xmm3
+  sqrtsd xmm2, xmm2
+  xorpd xmm3, xmm3
+  comisd xmm2, xmm3
+  jbe .done
+  movsd xmm3, [d_head]
+  divsd xmm3, xmm2
+  mulsd xmm0, xmm3                ; direction, head long
+  mulsd xmm1, xmm3
+  movsd [LOC + 64], xmm0
+  movsd [LOC + 72], xmm1
+  xor r14d, r14d                  ; barb
+.barb:
+  movsd xmm2, [d_barb_sin]
+  test r14d, r14d
+  jz .signed
+  xorpd xmm3, xmm3
+  subsd xmm3, xmm2
+  movsd xmm2, xmm3
+.signed:
+  movsd xmm0, [LOC + 64]
+  movsd xmm1, [LOC + 72]
+  movsd xmm4, xmm0                ; rotate: (x c - y s, x s + y c)
+  mulsd xmm4, [d_barb_cos]
+  movsd xmm5, xmm1
+  mulsd xmm5, xmm2
+  subsd xmm4, xmm5
+  mulsd xmm0, xmm2
+  mulsd xmm1, [d_barb_cos]
+  addsd xmm0, xmm1
+  cvtsd2si eax, xmm4
+  add eax, [DL_ENDS + 8]
+  cvtsd2si r15d, xmm0
+  add r15d, [DL_ENDS + 12]
+  mov ecx, [DL_W]
+  call scaled
+  add eax, [DL_X]
+  mov [DL_BARB + 8], eax
+  mov eax, r15d
+  mov ecx, [DL_W]
+  call scaled
+  add eax, [DL_Y]
+  mov [DL_BARB + 12], eax
+  mov rax, [DL_P + 8]             ; from the head
+  mov [DL_BARB], rax
+  mov rdi, [cmds]
+  lea rsi, [DL_BARB]
+  mov edx, r12d
+  mov ecx, r13d
+  call cmd_line
+  inc r14d
+  cmp r14d, 2
+  jb .barb
+.done:
+  EPILOG
+ENDPROC draw_line
+
 PROC draw_slide, 96
   %define DS_X     LOC
   %define DS_Y     LOC + 4
@@ -2228,6 +2573,17 @@ PROC draw_slide, 96
   and eax, 7
   lea rcx, [g_palette]
   mov r15d, [rcx + rax * 4]       ; colour
+  cmp dword [r14 + O_TYPE], T_LINE
+  jb .not_line
+  mov rdi, r14
+  mov esi, [DS_X]
+  mov edx, [DS_Y]
+  mov ecx, [DS_W]
+  mov r8d, r15d
+  call draw_line
+  inc r13d
+  jmp .object
+.not_line:
   cmp dword [r14 + O_TYPE], T_RECT
   jne .not_rect
   RECT [DS_BOX], [DS_BOX + 4], [DS_BOX + 8], [DS_BOX + 12], r15d
@@ -2259,6 +2615,19 @@ PROC draw_slide, 96
   sub eax, ecx
   sub eax, ecx
   mov [DS_P + P_W], eax
+  cmp dword [r14 + O_TYPE], T_ELLIPSE
+  jne .placed
+  mov eax, [DS_BOX + 8]           ; keep the words inside the curve
+  imul eax, eax, 37
+  shr eax, 8                      ; about (1 - 1/sqrt 2) / 2
+  add [DS_P + P_X], eax
+  sub [DS_P + P_W], eax
+  sub [DS_P + P_W], eax
+  mov eax, [DS_BOX + 12]
+  imul eax, eax, 37
+  shr eax, 8
+  add [DS_P + P_Y], eax
+.placed:
   mov eax, TEXT_UNITS
   mov ecx, [DS_W]
   call scaled
@@ -2314,6 +2683,34 @@ PROC draw_slide, 96
   mov eax, [DS_Y]
   add [DS_BOX + 4], eax
   mov r15d, [g_tokens + TK_ACCENT * 4]
+  cmp dword [r14 + O_TYPE], T_LINE
+  jb .framed
+  mov rdi, r14                    ; a line has two handles, no frame
+  lea rsi, [DS_P]
+  call line_ends
+  xor r13d, r13d
+.end_handle:
+  mov eax, r13d
+  shl eax, 3
+  mov ebx, [DS_P + rax + 4]
+  mov eax, [DS_P + rax]
+  mov ecx, [DS_W]
+  call scaled
+  add eax, [DS_X]
+  sub eax, 4
+  mov [DS_BOX], eax
+  mov eax, ebx
+  mov ecx, [DS_W]
+  call scaled
+  add eax, [DS_Y]
+  sub eax, 4
+  mov [DS_BOX + 4], eax
+  RECT [DS_BOX], [DS_BOX + 4], 8, 8, r15d
+  inc r13d
+  cmp r13d, 2
+  jb .end_handle
+  EPILOG
+.framed:
   mov ebx, [DS_BOX + 4]
   add ebx, [DS_BOX + 12]          ; bottom
   RECT [DS_BOX], [DS_BOX + 4], [DS_BOX + 8], 1, r15d

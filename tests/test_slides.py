@@ -278,3 +278,76 @@ def test_t3_2_golden_slide(tmp_path):
 @pytest.mark.skip(reason="T3.1/T3.2 remainder not implemented: lines, arrows, BMP images, PDF export")
 def test_t3_remaining_objects_and_pdf():
     pass
+
+
+LINE, ARROW = 4, 5
+FLIP_H, FLIP_V = 8, 16
+
+
+def shape(o):
+    return o["x"], o["y"], o["w"], o["h"], o["colour"]
+
+
+def close(got, want, slack=12):
+    assert got[4] == want[4] and all(abs(a - b) <= slack for a, b in zip(got[:4], want[:4])), (got, want)
+
+
+def test_t3_1_lines_and_arrows_from_the_ribbon(ui, tmp_path):  # noqa: F811
+    line, arrow = ribbon_button(ui, 52), ribbon_button(ui, 53)
+    [[a, b]] = edit(tmp_path, line + "chữ bị bỏ qua" + ENTER + arrow)
+    assert (a["type"], shape(a), a["text"]) == (LINE, (330, 270, 300, 0, 4), "")
+    assert (b["type"], shape(b)) == (ARROW, (350, 290, 300, 0, 4))
+
+
+def test_t3_1_dragging_the_ends_of_a_line(tmp_path):
+    start = build([[dict(type=ARROW, x=330, y=270, w=300, h=0)]])
+    pick = click(480, 270)
+    # the head past the tail and downwards: the arrow now points left and down
+    [[o]] = edit(tmp_path, pick + press(630, 270) + move(130, 400) + RELEASE, start)
+    close(shape(o), (130, 270, 200, 130, 4 | FLIP_H))
+    # then the tail, above: it points left and up from a start on the right
+    [[p]] = edit(tmp_path, click(230, 335) + press(330, 270) + move(400, 450) + RELEASE, build([[o]]))
+    close(shape(p), (130, 400, 270, 50, 4 | FLIP_H | FLIP_V))
+    # nearly level snaps to level
+    [[q]] = edit(tmp_path, pick + press(630, 270) + move(700, 274) + RELEASE, start)
+    assert q["h"] == 0 and abs(q["w"] - 370) <= 12
+
+
+def test_t3_1_lines_move_recolour_and_hit_only_near_the_line(ui, tmp_path):  # noqa: F811
+    diagonal = dict(type=LINE, x=100, y=100, w=400, h=300, colour=4 | FLIP_V)
+    start = build([[diagonal]])
+    # the box's top left corner is far from this line: nothing to delete
+    assert edit(tmp_path, click(150, 130) + DEL, start) == parse(start)
+    assert edit(tmp_path, click(300, 250) + DEL, start) == [[]]
+    [[o]] = edit(tmp_path, press(300, 250) + move(350, 300) + RELEASE, start)
+    close(shape(o), (150, 150, 400, 300, 4 | FLIP_V))
+    [[o]] = edit(tmp_path, click(300, 250) + ribbon_button(ui, 33), start)
+    assert o["colour"] == 1 | FLIP_V
+    level = build([[dict(type=LINE, x=100, y=200, w=400, h=0)]])
+    [[o]] = edit(tmp_path, press(300, 200) + move(300, 300) + RELEASE, level)
+    assert o["h"] == 0 and abs(o["y"] - 300) <= 8
+
+
+def test_line_colour_bits_are_only_valid_for_lines(tmp_path):
+    bad = build([[dict(type=RECT, colour=4 | FLIP_H)]])
+    code, data = run(tmp_path, "x", bad)
+    assert data == bad
+
+
+def test_lines_are_drawn(tmp_path):
+    deck = tmp_path / "l.asld"
+    pictures = []
+    for kind in (LINE, ARROW):
+        deck.write_bytes(build([[dict(type=kind, x=100, y=270, w=760, h=0, colour=1)]]))
+        subprocess.run([EXE, "render", str(deck), str(tmp_path / "l.bmp")], check=True)
+        pictures.append((tmp_path / "l.bmp").read_bytes())
+    deck.write_bytes(build([[]]))
+    subprocess.run([EXE, "render", str(deck), str(tmp_path / "e.bmp")], check=True)
+    empty = (tmp_path / "e.bmp").read_bytes()
+    changed = [sum(p[i:i + 4] != empty[i:i + 4] for i in range(54, len(empty), 4)) for p in pictures]
+    assert changed[0] > 500 and changed[1] > changed[0] + 40, changed
+
+
+def test_every_button_fits_in_the_default_window(ui):  # noqa: F811
+    for command in (40, 41, 42, 43, 44, 45, 46, 52, 53, 47, 48, 49, *range(32, 40)):
+        ribbon_button(ui, command)

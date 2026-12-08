@@ -47,6 +47,8 @@
 ; spreadsheet
 %define CMD_SUM        50
 %define CMD_FILL       51
+%define CMD_ADD_LINE   52
+%define CMD_ADD_ARROW  53
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results
