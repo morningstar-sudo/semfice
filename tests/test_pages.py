@@ -132,6 +132,6 @@ def test_the_page_view_follows_the_margins(tmp_path):
         width = struct.unpack_from("<i", data, 18)[0]
         offset = struct.unpack_from("<I", data, 10)[0]
         return min(y for y in range(96, 500) for x in range(0, 300)
-                   if data[offset + (y * width + x) * 4:][:3] == b"\x1e\x1e\x1e")
+                   if data[offset + (y * width + x) * 4:offset + (y * width + x) * 4 + 3] == b"\x1e\x1e\x1e")
     normal = first_ink(0)
     assert normal - first_ink(2) == 59 and first_ink(4) - normal == 59
