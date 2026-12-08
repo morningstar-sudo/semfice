@@ -20,7 +20,8 @@
 %define EV_KEY        5           ; data=OS key code
 %define EV_MOUSEDOWN  6
 %define EV_MOUSEUP    7
-%define EV_CHAR       8           ; data=UTF-16 unit / codepoint
+%define EV_CHAR       8           ; data=codepoint
+%define EV_WHEEL      9           ; y=notches, positive away from the user
 ; Event: type, x, y, data (4 dwords)
 %define EV_SIZE       16
 %endif
@@ -38,4 +39,5 @@
 %define K_BACK    0x108
 %define K_ENTER   0x109
 %define MOD_CTRL  1
+%define MOD_SHIFT 2
 %endif

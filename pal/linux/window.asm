@@ -306,8 +306,13 @@ PROC x_key
   jmp .done
 .is_special:
   add ecx, K_LEFT
+  mov esi, r12d
+  shr esi, 2
+  and esi, MOD_CTRL
+  mov eax, r12d
+  and eax, 1
+  lea esi, [rsi + rax * 2]        ; MOD_SHIFT
   mov edi, EV_KEY
-  xor esi, esi
   xor edx, edx
   call ev_push
 .done:
@@ -371,10 +376,30 @@ PROC x_dispatch
   jmp .done
 .down:
   mov edi, EV_MOUSEDOWN
+  mov al, [pkt + 1]
+  cmp al, 4                       ; buttons 4 and 5 are the wheel
+  je .wheel_up
+  cmp al, 5
+  je .wheel_down
   jmp .pointer
 .up:
   mov edi, EV_MOUSEUP
+  mov al, [pkt + 1]
+  sub al, 4
+  cmp al, 1
+  jbe .done
   jmp .pointer
+.wheel_up:
+  mov edx, 1
+  jmp .wheel
+.wheel_down:
+  mov edx, -1
+.wheel:
+  mov edi, EV_WHEEL
+  xor esi, esi
+  xor ecx, ecx
+  call ev_push
+  jmp .done
 .move:
   mov edi, EV_MOUSEMOVE
 .pointer:

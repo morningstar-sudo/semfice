@@ -528,3 +528,62 @@ EXPORT of_pt_delete, pt_delete
 EXPORT of_pt_set_style, pt_set_style
 EXPORT of_pt_read, pt_read
 EXPORT of_pt_style_at, pt_style_at
+
+; A snapshot holds only the piece array: the buffers are never rewritten, so
+; old pieces stay valid.  {count, length, newlines, user value, pieces...}
+%define SN_COUNT  0
+%define SN_LEN    8
+%define SN_LINES  16
+%define SN_USER   24
+%define SN_HDR    32
+
+; pt_snapshot(rdi=table, rsi=user value) -> rax=snapshot or 0
+PROC pt_snapshot
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, [rbx + T_COUNT]
+  shl r13, 5
+  lea rdi, [r13 + SN_HDR]
+  call heap_alloc
+  test rax, rax
+  jz .done
+  mov rcx, [rbx + T_COUNT]
+  mov [rax + SN_COUNT], rcx
+  mov rcx, [rbx + T_LEN]
+  mov [rax + SN_LEN], rcx
+  mov rcx, [rbx + T_LINES]
+  mov [rax + SN_LINES], rcx
+  mov [rax + SN_USER], r12
+  lea rdi, [rax + SN_HDR]
+  mov rsi, [rbx + T_PIECES]
+  mov rcx, r13
+  rep movsb
+.done:
+  EPILOG
+ENDPROC pt_snapshot
+
+; pt_restore(rdi=table, rsi=snapshot) -> eax=1 ok
+PROC pt_restore
+  mov rbx, rdi
+  mov r12, rsi
+  mov rsi, [r12 + SN_COUNT]
+  sub rsi, [rbx + T_COUNT]
+  jbe .fits
+  call reserve
+  test eax, eax
+  jz .done
+.fits:
+  mov rcx, [r12 + SN_COUNT]
+  mov [rbx + T_COUNT], rcx
+  shl rcx, 5
+  mov rdi, [rbx + T_PIECES]
+  lea rsi, [r12 + SN_HDR]
+  rep movsb
+  mov rax, [r12 + SN_LEN]
+  mov [rbx + T_LEN], rax
+  mov rax, [r12 + SN_LINES]
+  mov [rbx + T_LINES], rax
+  mov eax, 1
+.done:
+  EPILOG
+ENDPROC pt_restore

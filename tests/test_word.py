@@ -93,3 +93,47 @@ def test_real_keyboard_path(tmp_path):
     p = subprocess.run([EXE, "--keytest", str(doc)], cwd=tmp_path, timeout=30)
     assert p.returncode == 0
     assert doc.read_text(encoding="utf-8") == "tiếng Việt\nx"
+
+
+def ctrl(c):
+    return "\x1b" + c
+
+
+def shift(motion):
+    return "\x1c" + motion
+
+
+def click(x, y):
+    return "\x1d" + chr(x // 4) + chr(y // 4)
+
+
+def drag(x, y):
+    return "\x1e" + chr(x // 4) + chr(y // 4)
+
+
+def test_undo_redo_by_words(tmp_path):
+    assert text(tmp_path, "one two three" + ctrl("z"), b"") == "one two "
+    assert text(tmp_path, "one two three" + ctrl("z") * 2, b"") == "one "
+    assert text(tmp_path, "one two" + ctrl("z") * 9 + ctrl("y") * 9, b"") == "one two"
+    assert text(tmp_path, "abc" + BACK + BACK + ctrl("z"), b"") == "abc"
+    assert text(tmp_path, "abc" + ctrl("z") + "d" + ctrl("y"), b"") == "d"
+    assert text(tmp_path, IME + "Vieetj Nam" + ctrl("z"), b"") == "Việt "
+
+
+def test_selection_with_shift(tmp_path):
+    assert text(tmp_path, shift(RIGHT) * 3 + "X", b"abcdef") == "Xdef"
+    assert text(tmp_path, END + shift(LEFT) * 2 + BACK, b"abcdef") == "abcd"
+    assert text(tmp_path, shift(END) + DEL, b"abc\ndef") == "\ndef"
+    assert text(tmp_path, shift(DOWN) + DEL, b"abc\ndef") == "def"
+    assert text(tmp_path, ctrl("a") + "new", b"old\ntext") == "new"
+    assert text(tmp_path, ctrl("a") + "new" + ctrl("z") * 2, b"old\ntext") == "old\ntext"
+    # a plain motion drops the selection
+    assert text(tmp_path, shift(RIGHT) + RIGHT + "X", b"abc") == "abXc"
+
+
+def test_mouse_click_and_drag(tmp_path):
+    doc = b"first line\nsecond line\nthird"
+    assert text(tmp_path, click(0, 0) + "|", doc) == "|first line\nsecond line\nthird"
+    assert text(tmp_path, click(500, 55) + "|", doc) == "first line\nsecond line|\nthird"
+    assert text(tmp_path, click(500, 400) + "!", doc) == "first line\nsecond line\nthird!"
+    assert text(tmp_path, click(0, 56) + drag(0, 80) + "X", doc) == "first line\nXthird"

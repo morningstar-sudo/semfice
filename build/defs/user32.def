@@ -13,6 +13,8 @@ GetMessageW
 LoadCursorW
 PostMessageW
 RegisterClassExW
+ReleaseCapture
+SetCapture
 ReleaseDC
 SetWindowPos
 TranslateMessage

@@ -4,6 +4,8 @@
 ;   word --keytest FILE          window test: inject keys, save
 ; Script bytes: 01 left 02 right 03 up 04 down 05 home 06 end 07 delete
 ;               08 backspace 0A enter 10 next input method, others typed.
+;               1B c      Ctrl+c          1C m    Shift + motion m
+;               1D x y    click at 4x,4y  1E x y  drag to 4x,4y
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 extern heap_alloc
@@ -18,6 +20,10 @@ extern pt_length
 extern pt_insert
 extern pt_delete
 extern pt_read
+extern hist_new
+extern hist_checkpoint
+extern hist_undo
+extern hist_redo
 extern pal_read_file
 extern pal_write_file
 extern asset_map
@@ -47,6 +53,12 @@ extern win_close
 %define PAPER       0xFFFFFFFF
 %define INK         0xFF1E1E1E
 %define ACCENT      0xFF2B579A
+%define SELECTION   0xFFB4D5FE
+
+; undo groups: consecutive edits of one kind are a single step
+%define KIND_OTHER   0
+%define KIND_TYPING  1
+%define KIND_ERASING 2
 
 section .rodata
 title:      db "semfice word", 0
@@ -91,6 +103,12 @@ syl_start:  resq 1
 syl_len:    resq 1
 keys:       resb MAX_KEYS
 composed:   resb MAX_KEYS * 4 + 8
+alignb 8
+anchor:     resq 1                ; other end of the selection, -1 if none
+history:    resq 1
+last_kind:  resd 1
+scrolled:   resd 1                ; wheel used: do not follow the cursor
+dragging:   resd 1
 
 section .text
 
@@ -331,11 +349,72 @@ PROC delete_range
   EPILOG
 ENDPROC delete_range
 
+; checkpoint(edi=kind): record an undo step unless it continues the last one
+PROC checkpoint
+  cmp edi, KIND_OTHER
+  je .record
+  cmp edi, [last_kind]
+  je .done
+.record:
+  mov [last_kind], edi
+  mov rdi, [history]
+  mov rsi, [doc]
+  mov rdx, [cursor]
+  call hist_checkpoint
+.done:
+  EPILOG
+ENDPROC checkpoint
+
+; selection() -> rax=start, rdx=end (equal when nothing is selected)
+LEAF selection
+  mov rax, [cursor]
+  mov rdx, rax
+  mov rcx, [anchor]
+  cmp rcx, -1
+  je .done
+  cmp rcx, rax
+  cmovb rax, rcx
+  cmova rdx, rcx
+.done:
+  ret
+
+; delete_selection() -> eax=1 if something was removed (as its own undo step)
+PROC delete_selection
+  call selection
+  mov qword [anchor], -1
+  cmp rax, rdx
+  je .none
+  mov r12, rax
+  mov r13, rdx
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov dword [nkeys], 0
+  mov rdi, r12
+  mov rsi, r13
+  call delete_range
+  mov eax, 1
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC delete_selection
+
 ; type_char(edi=codepoint)
 PROC type_char, 16
   mov r12d, edi
   mov dword [warned], 0
   mov qword [message], 0
+  mov dword [scrolled], 0
+  call delete_selection
+  mov edi, KIND_TYPING
+  call checkpoint
+  cmp r12d, ' '                   ; every word is its own undo step
+  je .boundary
+  cmp r12d, 10
+  jne .group_done
+.boundary:
+  mov dword [last_kind], KIND_OTHER
+.group_done:
   ; letters (and VNI digits) join the current syllable
   cmp dword [ime], 0
   je .plain
@@ -399,6 +478,35 @@ PROC type_char, 16
   EPILOG
 ENDPROC type_char
 
+; pos_in_line(rdi=line, esi=x from the margin) -> rax=nearest position
+PROC pos_in_line, 16
+  mov [LOC], esi
+  mov rcx, [lines]
+  mov r13d, [rcx + rdi * 8]       ; position
+  mov r14d, [rcx + rdi * 8 + 4]   ; end
+  xor ebx, ebx                    ; x
+.walk:
+  cmp r13, r14
+  jae .done
+  mov rdi, r13
+  call char_at
+  mov r15, rdx
+  mov rdi, r13
+  mov rsi, rdx
+  call width_of
+  mov ecx, eax
+  shr ecx, 1
+  add ecx, ebx
+  cmp ecx, [LOC]
+  jge .done
+  add ebx, eax
+  add r13, r15
+  jmp .walk
+.done:
+  mov rax, r13
+  EPILOG
+ENDPROC pos_in_line
+
 ; move_vertical(edi=-1 or 1): keep the horizontal position
 PROC move_vertical, 16
   mov r15d, edi
@@ -416,32 +524,64 @@ PROC move_vertical, 16
   js .done
   cmp r12, [line_count]
   jae .done
-  mov rcx, [lines]
-  mov r13d, [rcx + r12 * 8]       ; position
-  mov r14d, [rcx + r12 * 8 + 4]   ; end
-  xor ebx, ebx                    ; x
-.walk:
-  cmp r13, r14
-  jae .place
-  mov rdi, r13
-  call char_at
-  mov r15, rdx
-  mov rdi, r13
-  mov rsi, rdx
-  call width_of
-  mov ecx, eax
-  shr ecx, 1
-  add ecx, ebx
-  cmp ecx, [LOC]
-  jge .place
-  add ebx, eax
-  add r13, r15
-  jmp .walk
-.place:
-  mov [cursor], r13
+  mov rdi, r12
+  mov esi, [LOC]
+  call pos_in_line
+  mov [cursor], rax
 .done:
   EPILOG
 ENDPROC move_vertical
+
+; hit_test(edi=x, esi=y) -> rax=document position under the pointer
+PROC hit_test
+  mov r12d, edi
+  mov r13d, esi
+  call layout
+  mov eax, r13d
+  sub eax, MARGIN
+  cdq
+  mov ecx, LINE_H
+  idiv ecx
+  test edx, edx
+  jns .row
+  dec eax                         ; round towards the line above
+.row:
+  movsxd rax, eax
+  add rax, [top_line]
+  xor ecx, ecx
+  test rax, rax
+  cmovs rax, rcx
+  mov rcx, [line_count]
+  dec rcx
+  cmp rax, rcx
+  cmova rax, rcx
+  mov rdi, rax
+  mov esi, r12d
+  sub esi, MARGIN
+  call pos_in_line
+  EPILOG
+ENDPROC hit_test
+
+; click(edi=x, esi=y, edx=extend the selection)
+PROC click
+  mov r14d, edx
+  call hit_test
+  mov dword [nkeys], 0
+  mov dword [last_kind], KIND_OTHER
+  mov dword [scrolled], 0
+  test r14d, r14d
+  jz .fresh
+  cmp qword [anchor], -1
+  jne .move
+  mov rcx, [cursor]
+  mov [anchor], rcx
+  jmp .move
+.fresh:
+  mov [anchor], rax
+.move:
+  mov [cursor], rax
+  EPILOG
+ENDPROC click
 
 ; save(): write the document, restoring CRLF line ends if the file had them
 PROC save
@@ -517,6 +657,38 @@ PROC key
   je .save
   cmp r12d, 'E'
   je .ime
+  cmp r12d, 'Z'
+  je .undo
+  cmp r12d, 'Y'
+  je .redo
+  cmp r12d, 'A'
+  je .all
+  jmp .done
+.undo:
+  mov rdi, [history]
+  mov rsi, [doc]
+  mov rdx, [cursor]
+  call hist_undo
+  jmp .restored
+.redo:
+  mov rdi, [history]
+  mov rsi, [doc]
+  mov rdx, [cursor]
+  call hist_redo
+.restored:
+  cmp rax, -1
+  je .done
+  mov [cursor], rax
+  mov qword [anchor], -1
+  mov dword [last_kind], KIND_OTHER
+  mov dword [scrolled], 0
+  mov dword [dirty], 1
+  jmp .done
+.all:
+  mov rdi, [doc]
+  call pt_length
+  mov [cursor], rax
+  mov qword [anchor], 0
   jmp .done
 .save:
   call save
@@ -532,6 +704,32 @@ PROC key
   jmp .done
 .plain:
   mov dword [warned], 0
+  mov dword [scrolled], 0
+  cmp r12d, K_ENTER
+  je .enter
+  cmp r12d, K_BACK
+  je .erase
+  cmp r12d, K_DELETE
+  je .erase
+  ; a motion: Shift extends the selection, otherwise it is dropped
+  mov dword [last_kind], KIND_OTHER
+  test r13d, MOD_SHIFT
+  jz .drop_selection
+  cmp qword [anchor], -1
+  jne .moving
+  mov rax, [cursor]
+  mov [anchor], rax
+  jmp .moving
+.drop_selection:
+  mov qword [anchor], -1
+  jmp .moving
+.erase:
+  call delete_selection
+  test eax, eax
+  jnz .done
+  mov edi, KIND_ERASING
+  call checkpoint
+.moving:
   call sync_text
   mov rbx, [cursor]
   cmp r12d, K_LEFT
@@ -550,8 +748,6 @@ PROC key
   je .back
   cmp r12d, K_DELETE
   je .delete
-  cmp r12d, K_ENTER
-  je .enter
   jmp .done
 .left:
   mov rdi, rbx
@@ -632,6 +828,43 @@ PROC draw_string, 16
   EPILOG
 ENDPROC draw_string
 
+; highlight(rdi=line, esi=top): selection background of one line
+PROC highlight, 16
+  mov r12, rdi
+  mov [LOC], esi
+  call selection
+  mov rcx, [lines]
+  mov r8d, [rcx + r12 * 8]        ; line start
+  mov r9d, [rcx + r12 * 8 + 4]    ; line end
+  mov r13, r8                     ; line start
+  cmp rax, r8
+  cmovb rax, r8
+  cmp rdx, r9
+  cmova rdx, r9
+  cmp rax, rdx
+  jae .done
+  mov r14, rax                    ; selected part
+  mov r15, rdx
+  sub r15, rax
+  mov rdi, r13
+  mov rsi, r14
+  sub rsi, r13
+  call width_of
+  mov ebx, eax                    ; x offset
+  mov rdi, r14
+  mov rsi, r15
+  call width_of
+  mov ecx, eax
+  mov rdi, [cmds]
+  lea esi, [rbx + MARGIN]
+  mov edx, [LOC]
+  mov r8d, LINE_H
+  mov r9d, SELECTION
+  call cmd_rect
+.done:
+  EPILOG
+ENDPROC highlight
+
 ; redraw(): lay out, keep the cursor visible, paint the whole window
 PROC redraw
   call win_surface
@@ -654,6 +887,15 @@ PROC redraw
   cmp eax, ecx
   cmovb eax, ecx
   mov r13d, eax                   ; rows that fit
+  cmp dword [scrolled], 0
+  je .follow
+  mov rax, [line_count]
+  dec rax
+  cmp [top_line], rax
+  jbe .scrolled
+  mov [top_line], rax
+  jmp .scrolled
+.follow:
   cmp r12, [top_line]
   jae .below
   mov [top_line], r12
@@ -690,6 +932,9 @@ PROC redraw
   sub eax, STATUS_H
   cmp r15d, eax
   jge .cursor
+  mov rdi, r14
+  mov esi, r15d
+  call highlight
   mov rax, [lines]
   mov ecx, [rax + r14 * 8]
   mov r8d, [rax + r14 * 8 + 4]
@@ -705,6 +950,11 @@ PROC redraw
   jmp .line
 
 .cursor:
+  mov rax, r12
+  sub rax, [top_line]
+  jb .status                      ; scrolled out of view
+  cmp rax, r13
+  ja .status
   mov rax, [lines]
   mov edi, [rax + r12 * 8]
   mov rsi, [cursor]
@@ -721,6 +971,7 @@ PROC redraw
   mov r9d, ACCENT
   call cmd_rect
 
+.status:
   mov rdi, [cmds]
   xor esi, esi
   mov edx, [view_h]
@@ -820,6 +1071,11 @@ PROC open_document
   jz .fail
   mov [doc], rax
   mov qword [cursor], 0
+  mov qword [anchor], -1
+  call hist_new
+  mov [history], rax
+  test rax, rax
+  jz .fail
   mov eax, 1
   EPILOG
 .fail:
@@ -848,6 +1104,14 @@ PROC run_script
   add r12, rdx
   cmp eax, 0x10
   je .toggle
+  cmp eax, 0x1B
+  je .ctrl
+  cmp eax, 0x1C
+  je .shift
+  cmp eax, 0x1D
+  je .mouse
+  cmp eax, 0x1E
+  je .mouse
   cmp eax, 10
   je .enter
   cmp eax, 8
@@ -880,6 +1144,38 @@ PROC run_script
   mov edi, 'E'
   mov esi, MOD_CTRL
   call key
+  jmp .next
+.ctrl:
+  cmp r12, r13
+  jae .save
+  movzx edi, byte [r12]
+  inc r12
+  and edi, ~32                    ; upper case letter
+  mov esi, MOD_CTRL
+  call key
+  jmp .next
+.shift:
+  cmp r12, r13
+  jae .save
+  movzx edi, byte [r12]
+  inc r12
+  add edi, K_LEFT - 1
+  mov esi, MOD_SHIFT
+  call key
+  jmp .next
+.mouse:
+  lea rcx, [r12 + 2]
+  cmp rcx, r13
+  ja .save
+  xor edx, edx
+  cmp eax, 0x1E
+  sete dl                         ; drag extends
+  movzx edi, byte [r12]
+  movzx esi, byte [r12 + 1]
+  shl edi, 2
+  shl esi, 2
+  add r12, 2
+  call click
   jmp .next
 .save:
   call save
@@ -950,6 +1246,47 @@ PROC app_main, 48
   je .char
   cmp eax, EV_KEY
   je .key
+  cmp eax, EV_MOUSEDOWN
+  je .mouse_down
+  cmp eax, EV_MOUSEUP
+  je .mouse_up
+  cmp eax, EV_MOUSEMOVE
+  je .mouse_move
+  cmp eax, EV_WHEEL
+  je .wheel
+  jmp .loop
+.mouse_down:
+  cmp dword [LOC + 12], 1         ; left button
+  jne .loop
+  mov dword [dragging], 1
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  xor edx, edx
+  call click
+  call redraw
+  jmp .loop
+.mouse_up:
+  mov dword [dragging], 0
+  jmp .loop
+.mouse_move:
+  cmp dword [dragging], 0
+  je .loop
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  mov edx, 1
+  call click
+  call redraw
+  jmp .loop
+.wheel:
+  movsxd rax, dword [LOC + 8]
+  imul rax, rax, -3               ; three lines per notch
+  add rax, [top_line]
+  xor ecx, ecx
+  test rax, rax
+  cmovs rax, rcx
+  mov [top_line], rax
+  mov dword [scrolled], 1
+  call redraw
   jmp .loop
 .draw:
   call redraw

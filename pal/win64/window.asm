@@ -118,6 +118,8 @@ PROC wndproc
   je .down
   cmp r12d, 0x0202
   je .up
+  cmp r12d, 0x020A                ; WM_MOUSEWHEEL
+  je .wheel
   cmp r12d, 0x0100                ; WM_KEYDOWN
   je .key
   cmp r12d, 0x0102                ; WM_CHAR
@@ -141,9 +143,16 @@ PROC wndproc
   mov edi, EV_MOUSEMOVE
   jmp .mouse
 .down:
+  mov r13d, esi
+  mov rcx, rbx                    ; keep getting moves while dragging
+  WCALL SetCapture
+  mov esi, r13d
   mov edi, EV_MOUSEDOWN
   jmp .mouse
 .up:
+  mov r13d, esi
+  WCALL ReleaseCapture
+  mov esi, r13d
   mov edi, EV_MOUSEUP
 .mouse:
   mov edx, r15d
@@ -178,10 +187,36 @@ PROC wndproc
   call ev_push
   jmp .zero
 .special:
-  add ecx, K_LEFT
+  lea r15d, [rcx + K_LEFT]
+  xor r12d, r12d                  ; modifiers
+  mov ecx, 0x11
+  WCALL GetKeyState
+  test ax, 0x8000
+  jz .no_ctrl
+  or r12d, MOD_CTRL
+.no_ctrl:
+  mov ecx, 0x10                   ; VK_SHIFT
+  WCALL GetKeyState
+  test ax, 0x8000
+  jz .no_shift
+  or r12d, MOD_SHIFT
+.no_shift:
   mov edi, EV_KEY
-  xor esi, esi
+  mov esi, r12d
   xor edx, edx
+  mov ecx, r15d
+  call ev_push
+  jmp .zero
+.wheel:
+  mov eax, r13d
+  sar eax, 16                     ; +-120 per notch
+  cdq
+  mov ecx, 120
+  idiv ecx
+  mov edi, EV_WHEEL
+  xor esi, esi
+  mov edx, eax
+  xor ecx, ecx
   call ev_push
   jmp .zero
 .char:                            ; control codes arrive as EV_KEY instead
