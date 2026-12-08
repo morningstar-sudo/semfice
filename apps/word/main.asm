@@ -1,6 +1,6 @@
 ; semfice word - first slice: plain UTF-8 editing with Vietnamese input.
 ;   word [file]                  edit (Ctrl+S save, Ctrl+P export PDF,
-;                                Ctrl+E input method)
+;                                Ctrl+E input method, Ctrl+T theme)
 ; Headless (no window; result on stdout, errors on stderr, non-zero exit):
 ;   word read FILE               print the text
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
@@ -14,10 +14,16 @@
 ; Script bytes: 01 left 02 right 03 up 04 down 05 home 06 end 07 delete
 ;               08 backspace 0A enter 10 next input method, others typed.
 ;               1B c      Ctrl+c          1C m    Shift + motion m
-;               1D x y    click at 4x,4y  1E x y  drag to 4x,4y
+;               1D x y    click at 8x,4y  1E x y  drag to 8x,4y
 ;               1F        Escape
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
+%include "inc/ui.inc"
+extern g_tokens
+extern ui_ribbon
+extern ui_set_tab
+extern ui_set_theme
+extern ui_theme
 extern heap_alloc
 extern heap_free
 extern heap_realloc
@@ -70,10 +76,13 @@ extern text_find
 %define MAX_KEYS    32
 %define IME_COUNT   3             ; off, Telex, VNI
 
-%define PAPER       0xFFFFFFFF
-%define INK         0xFF1E1E1E
-%define ACCENT      0xFF2B579A
-%define SELECTION   0xFFB4D5FE
+%define DOC_TOP     (RIBBON_H + 16)
+%define PAPER       [g_tokens + TK_PAPER * 4]
+%define INK         [g_tokens + TK_INK * 4]
+%define ACCENT      [g_tokens + TK_ACCENT * 4]
+%define SELECTION   [g_tokens + TK_SELECTION * 4]
+%define STATUS      [g_tokens + TK_STATUS * 4]
+%define STATUS_INK  [g_tokens + TK_STATUS_INK * 4]
 
 ; undo groups: consecutive edits of one kind are a single step
 %define KIND_OTHER   0
@@ -109,6 +118,8 @@ n_abi:      db "sf_abi", 0
 n_export:   db "sf_pdf_export", 0
 n_free:     db "sf_free", 0
 s_exported: db "Exported to PDF", 0
+; Ctrl+letter behind each CMD_* in order
+command_keys: db "SPZYXCVFHTE"
 s_nopdf:    db "PDF export is not available (plugins/pdf is missing)", 0
 s_pdffail:  db "Could not export the PDF", 0
 e_open:     db "word: cannot read that file (missing, unreadable or not UTF-8)", 10, 0
@@ -175,6 +186,9 @@ font_len:   resq 1
 pdf_export: resq 1
 pdf_free:   resq 1
 pdf_name:   resb 4200
+mouse_x:    resd 1
+mouse_y:    resd 1
+hover:      resd 1
 
 section .text
 
@@ -1211,7 +1225,7 @@ PROC hit_test
   mov r13d, esi
   call layout
   mov eax, r13d
-  sub eax, MARGIN
+  sub eax, DOC_TOP
   cdq
   mov ecx, LINE_H
   idiv ecx
@@ -1235,9 +1249,43 @@ PROC hit_test
   EPILOG
 ENDPROC hit_test
 
+; ribbon_command(edi=hit code): the buttons do what the shortcuts do
+PROC ribbon_command
+  test edi, edi
+  jz .done
+  cmp edi, UI_TAB_BASE
+  jb .command
+  sub edi, UI_TAB_BASE
+  call ui_set_tab
+  EPILOG
+.command:
+  lea rax, [command_keys - 1]
+  movzx edi, byte [rax + rdi]
+  mov esi, MOD_CTRL
+  call key
+.done:
+  EPILOG
+ENDPROC ribbon_command
+
 ; click(edi=x, esi=y, edx=extend the selection)
 PROC click
   mov r14d, edx
+  cmp esi, RIBBON_H
+  jge .document
+  test edx, edx
+  jnz .ignore                     ; dragging over the ribbon does nothing
+  mov edx, esi
+  mov esi, edi
+  xor edi, edi                    ; hit test only
+  mov ecx, edx
+  mov edx, esi
+  mov esi, [view_w]
+  call ui_ribbon
+  mov edi, eax
+  call ribbon_command
+.ignore:
+  EPILOG
+.document:
   call hit_test
   mov dword [nkeys], 0
   mov dword [last_kind], KIND_OTHER
@@ -1354,12 +1402,20 @@ PROC key
   je .find
   cmp r12d, 'P'
   je .export
+  cmp r12d, 'T'
+  je .theme
   jmp .done
 .export:
   call export_beside
   jmp .done
 .find:
   call open_bar
+  jmp .done
+.theme:
+  call ui_theme
+  mov edi, eax
+  xor edi, 1
+  call ui_set_theme
   jmp .done
 .copy:
   call copy_selection
@@ -1592,7 +1648,7 @@ PROC draw_bar, 16
   mov esi, ebx
   mov edx, [view_h]
   sub edx, 7
-  mov ecx, PAPER
+  mov ecx, STATUS_INK
   call draw_string
   mov rdi, r15
   call cstr_len
@@ -1607,7 +1663,7 @@ PROC draw_bar, 16
   sub edx, 7
   mov rcx, r13
   mov r8d, r14d
-  mov r9d, PAPER
+  mov r9d, STATUS_INK
   call cmd_text
   mov rdi, r13
   mov esi, r14d
@@ -1623,7 +1679,7 @@ PROC draw_bar, 16
   sub edx, STATUS_H - 5
   mov ecx, 2
   mov r8d, STATUS_H - 10
-  mov r9d, PAPER
+  mov r9d, STATUS_INK
   call cmd_rect
 .next:
   cmp dword [LOC], BAR_FIND
@@ -1641,7 +1697,7 @@ PROC draw_bar, 16
   lea esi, [rbx + 28]
   mov edx, [view_h]
   sub edx, 7
-  mov ecx, PAPER
+  mov ecx, STATUS_INK
   call draw_string
 .out:
   EPILOG
@@ -1659,7 +1715,7 @@ PROC redraw
   call cursor_line
   mov r12, rax                    ; cursor line
   mov eax, [view_h]
-  sub eax, MARGIN + STATUS_H
+  sub eax, DOC_TOP + STATUS_H
   xor edx, edx
   mov ecx, LINE_H
   test eax, eax
@@ -1706,7 +1762,7 @@ PROC redraw
   call cmd_font_size
 
   mov r14, [top_line]             ; line
-  mov r15d, MARGIN                ; top of the line
+  mov r15d, DOC_TOP               ; top of the line
 .line:
   cmp r14, [line_count]
   jae .cursor
@@ -1746,7 +1802,7 @@ PROC redraw
   mov rax, r12
   sub rax, [top_line]
   imul eax, eax, LINE_H
-  lea edx, [rax + MARGIN]
+  lea edx, [rax + DOC_TOP]
   mov rdi, [cmds]
   mov ecx, 2
   mov r8d, LINE_H - 2
@@ -1754,13 +1810,18 @@ PROC redraw
   call cmd_rect
 
 .status:
+  mov rdi, [cmds]                 ; the ribbon is drawn over the document
+  mov esi, [view_w]
+  mov edx, [mouse_x]
+  mov ecx, [mouse_y]
+  call ui_ribbon
   mov rdi, [cmds]
   xor esi, esi
   mov edx, [view_h]
   sub edx, STATUS_H
   mov ecx, [view_w]
   mov r8d, STATUS_H
-  mov r9d, ACCENT
+  mov r9d, STATUS
   call cmd_rect
   mov rdi, [cmds]
   mov esi, 14
@@ -1782,7 +1843,7 @@ PROC redraw
   mov esi, 12
   mov edx, [view_h]
   sub edx, 7
-  mov ecx, PAPER
+  mov ecx, STATUS_INK
   call draw_string
   mov rdi, [message]
   test rdi, rdi
@@ -1790,7 +1851,7 @@ PROC redraw
   mov esi, 150
   mov edx, [view_h]
   sub edx, 7
-  mov ecx, PAPER
+  mov ecx, STATUS_INK
   call draw_string
 .paint:
   call win_surface
@@ -1966,7 +2027,7 @@ PROC run_script
   sete dl                         ; drag extends
   movzx edi, byte [r12]
   movzx esi, byte [r12 + 1]
-  shl edi, 2
+  shl edi, 3
   shl esi, 2
   add r12, 2
   call click
@@ -2102,6 +2163,8 @@ PROC app_main, 48
 .mouse_down:
   cmp dword [LOC + 12], 1         ; left button
   jne .loop
+  cmp dword [LOC + 8], RIBBON_H
+  jl .ribbon_down
   mov dword [dragging], 1
   mov edi, [LOC + 4]
   mov esi, [LOC + 8]
@@ -2112,9 +2175,31 @@ PROC app_main, 48
 .mouse_up:
   mov dword [dragging], 0
   jmp .loop
+.ribbon_down:
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  xor edx, edx
+  call click
+  call redraw
+  jmp .loop
 .mouse_move:
+  mov eax, [LOC + 4]
+  mov [mouse_x], eax
+  mov eax, [LOC + 8]
+  mov [mouse_y], eax
   cmp dword [dragging], 0
+  jne .drag
+  xor edi, edi
+  mov esi, [view_w]
+  mov edx, [mouse_x]
+  mov ecx, [mouse_y]
+  call ui_ribbon
+  cmp eax, [hover]
   je .loop
+  mov [hover], eax                ; repaint only when the highlight changes
+  call redraw
+  jmp .loop
+.drag:
   mov edi, [LOC + 4]
   mov esi, [LOC + 8]
   mov edx, 1

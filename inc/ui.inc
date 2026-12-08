@@ -1,0 +1,34 @@
+%ifndef UI_INC
+%define UI_INC
+%define RIBBON_H     80
+%define TAB_H        26
+
+; commands returned by ui_ribbon
+%define CMD_SAVE     1
+%define CMD_EXPORT   2
+%define CMD_UNDO     3
+%define CMD_REDO     4
+%define CMD_CUT      5
+%define CMD_COPY     6
+%define CMD_PASTE    7
+%define CMD_FIND     8
+%define CMD_REPLACE  9
+%define CMD_THEME    10
+%define CMD_IME      11
+%define UI_TAB_BASE  0x100        ; tab n was hit
+
+; theme tokens (dword colours), index into g_tokens
+%define TK_PAPER      0
+%define TK_INK        1
+%define TK_ACCENT     2
+%define TK_SELECTION  3
+%define TK_RIBBON     4
+%define TK_RIBBON_INK 5
+%define TK_HOVER      6
+%define TK_BORDER     7
+%define TK_STATUS     8
+%define TK_STATUS_INK 9
+%define TK_MUTED      10
+%define TK_TABS       11
+%define TK_COUNT      12
+%endif

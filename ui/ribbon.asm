@@ -1,0 +1,312 @@
+; Immediate-mode ribbon: one pass both draws and hit-tests, so what is seen is
+; exactly what can be clicked.
+%include "inc/abi.inc"
+%include "inc/ui.inc"
+extern cmd_rect
+extern cmd_text
+extern cmd_font_size
+extern text_measure
+extern g_tokens
+
+%define FONT_BUTTON  13
+%define FONT_GROUP   11
+%define BUTTON_Y     (TAB_H + 6)
+%define BUTTON_H     28
+%define PAD          11
+
+%define R_END     0
+%define R_BUTTON  1
+%define R_GROUP   2               ; closes a group, label underneath
+
+section .rodata
+strings:
+s_home:    db "Home", 0
+s_view:    db "View", 0
+s_paste:   db "Paste", 0
+s_cut:     db "Cut", 0
+s_copy:    db "Copy", 0
+s_undo:    db "Undo", 0
+s_redo:    db "Redo", 0
+s_find:    db "Find", 0
+s_replace: db "Replace", 0
+s_save:    db "Save", 0
+s_export:  db "Export PDF", 0
+s_theme:   db "Light / Dark", 0
+s_ime:     db "Input method", 0
+g_clip:    db "Clipboard", 0
+g_edit:    db "Edit", 0
+g_search:  db "Search", 0
+g_file:    db "File", 0
+g_look:    db "Appearance", 0
+g_typing:  db "Typing", 0
+
+%macro ITEM 3                     ; type, command, label (offset: no relocation)
+  db %1, %2
+  dw %3 - strings
+%endmacro
+
+tabs:
+  dw s_home - strings, s_view - strings
+%define TAB_COUNT 2
+tab_items:
+  dw home - items, view - items
+items:
+home:
+  ITEM R_BUTTON, CMD_PASTE, s_paste
+  ITEM R_BUTTON, CMD_CUT, s_cut
+  ITEM R_BUTTON, CMD_COPY, s_copy
+  ITEM R_GROUP, 0, g_clip
+  ITEM R_BUTTON, CMD_UNDO, s_undo
+  ITEM R_BUTTON, CMD_REDO, s_redo
+  ITEM R_GROUP, 0, g_edit
+  ITEM R_BUTTON, CMD_FIND, s_find
+  ITEM R_BUTTON, CMD_REPLACE, s_replace
+  ITEM R_GROUP, 0, g_search
+  ITEM R_BUTTON, CMD_SAVE, s_save
+  ITEM R_BUTTON, CMD_EXPORT, s_export
+  ITEM R_GROUP, 0, g_file
+  ITEM R_END, 0, s_home
+view:
+  ITEM R_BUTTON, CMD_THEME, s_theme
+  ITEM R_GROUP, 0, g_look
+  ITEM R_BUTTON, CMD_IME, s_ime
+  ITEM R_GROUP, 0, g_typing
+  ITEM R_END, 0, s_view
+
+section .bss
+active_tab: resd 1
+
+section .text
+
+; ui_set_tab(edi=tab)
+LEAF ui_set_tab
+  cmp edi, TAB_COUNT
+  jae .done
+  mov [active_tab], edi
+.done:
+  ret
+
+; measure(rdi=label, esi=size) -> eax=width, rdx=length
+PROC measure
+  mov rbx, rdi
+  mov r12d, esi
+  xor r13d, r13d
+.length:
+  cmp byte [rbx + r13], 0
+  je .known
+  inc r13
+  jmp .length
+.known:
+  mov rdi, rbx
+  mov rsi, r13
+  mov edx, r12d
+  call text_measure
+  mov rdx, r13
+  EPILOG
+ENDPROC measure
+
+; frame of ui_ribbon
+%define U_CMDS  LOC
+%define U_WIDTH LOC + 8
+%define U_MX    LOC + 12
+%define U_MY    LOC + 16
+%define U_HIT   LOC + 20
+%define U_X     LOC + 24
+%define U_GROUP LOC + 28          ; x where the current group started
+%define U_W     LOC + 32
+%define U_LABEL LOC + 40
+%define U_LEN   LOC + 48
+%define U_INDEX LOC + 56
+
+%macro RECT 5                     ; x, y, w, h, token
+  mov rdi, [U_CMDS]
+  mov esi, %1
+  mov edx, %2
+  mov ecx, %3
+  mov r8d, %4
+  mov r9d, [g_tokens + %5 * 4]
+  call cmd_rect
+%endmacro
+%macro LABEL 3                    ; x, baseline, token
+  mov rdi, [U_CMDS]
+  mov esi, %1
+  mov edx, %2
+  mov rcx, [U_LABEL]
+  mov r8, [U_LEN]
+  mov r9d, [g_tokens + %3 * 4]
+  call cmd_text
+%endmacro
+%macro SIZE 1
+  mov rdi, [U_CMDS]
+  mov esi, %1
+  call cmd_font_size
+%endmacro
+
+; inside(edi=x, esi=y, edx=w, ecx=h) -> eax=1 if the pointer is there
+; (uses r8d=pointer x, r9d=pointer y)
+LEAF inside
+  xor eax, eax
+  cmp r8d, edi
+  jl .no
+  add edi, edx
+  cmp r8d, edi
+  jge .no
+  cmp r9d, esi
+  jl .no
+  add esi, ecx
+  cmp r9d, esi
+  jge .no
+  mov eax, 1
+.no:
+  ret
+
+; ui_ribbon(rdi=command buffer or 0, esi=width, edx=pointer x, ecx=pointer y)
+;   -> eax=command or UI_TAB_BASE+n under the pointer, 0 if none
+PROC ui_ribbon, 64
+  mov [U_CMDS], rdi
+  mov [U_WIDTH], esi
+  mov [U_MX], edx
+  mov [U_MY], ecx
+  mov dword [U_HIT], 0
+  cmp qword [U_CMDS], 0
+  je .tabs
+  RECT 0, 0, [U_WIDTH], TAB_H, TK_TABS
+  RECT 0, TAB_H, [U_WIDTH], RIBBON_H - TAB_H, TK_RIBBON
+  RECT 0, RIBBON_H - 1, [U_WIDTH], 1, TK_BORDER
+  SIZE FONT_BUTTON
+
+.tabs:
+  mov dword [U_X], 8
+  xor r12d, r12d                  ; tab
+.tab:
+  lea rax, [tabs]
+  movzx eax, word [rax + r12 * 2]
+  lea rdi, [strings]
+  add rdi, rax
+  mov [U_LABEL], rdi
+  mov esi, FONT_BUTTON
+  call measure
+  mov [U_LEN], rdx
+  add eax, PAD * 2
+  mov [U_W], eax
+  mov edi, [U_X]
+  xor esi, esi
+  mov edx, eax
+  mov ecx, TAB_H
+  mov r8d, [U_MX]
+  mov r9d, [U_MY]
+  call inside
+  test eax, eax
+  jz .tab_draw
+  lea eax, [r12 + UI_TAB_BASE]
+  mov [U_HIT], eax
+.tab_draw:
+  cmp qword [U_CMDS], 0
+  je .tab_next
+  mov ebx, TK_STATUS_INK
+  cmp r12d, [active_tab]
+  jne .tab_text
+  RECT [U_X], 3, [U_W], TAB_H - 3, TK_RIBBON
+  mov ebx, TK_RIBBON_INK
+.tab_text:
+  mov rdi, [U_CMDS]
+  mov esi, [U_X]
+  add esi, PAD
+  mov edx, 18
+  mov rcx, [U_LABEL]
+  mov r8, [U_LEN]
+  lea rax, [g_tokens]
+  mov r9d, [rax + rbx * 4]
+  call cmd_text
+.tab_next:
+  mov eax, [U_W]
+  add [U_X], eax
+  inc r12d
+  cmp r12d, TAB_COUNT
+  jb .tab
+
+  mov dword [U_X], 8
+  mov dword [U_GROUP], 8
+  mov eax, [active_tab]
+  lea rcx, [tab_items]
+  movzx eax, word [rcx + rax * 2]
+  lea r13, [items]
+  add r13, rax                    ; current record
+.item:
+  cmp byte [r13], R_END
+  je .done
+  movzx eax, word [r13 + 2]
+  lea rdi, [strings]
+  add rdi, rax
+  mov [U_LABEL], rdi
+  mov esi, FONT_BUTTON
+  cmp byte [r13], R_GROUP
+  jne .measure
+  mov esi, FONT_GROUP
+.measure:
+  call measure
+  mov [U_W], eax
+  mov [U_LEN], rdx
+  cmp byte [r13], R_GROUP
+  je .group
+  add eax, PAD * 2
+  mov [U_W], eax
+  mov edi, [U_X]
+  mov esi, BUTTON_Y
+  mov edx, eax
+  mov ecx, BUTTON_H
+  mov r8d, [U_MX]
+  mov r9d, [U_MY]
+  call inside
+  mov r14d, eax                   ; hovered
+  test eax, eax
+  jz .button_draw
+  movzx eax, byte [r13 + 1]
+  mov [U_HIT], eax
+.button_draw:
+  cmp qword [U_CMDS], 0
+  je .button_next
+  test r14d, r14d
+  jz .button_text
+  RECT [U_X], BUTTON_Y, [U_W], BUTTON_H, TK_HOVER
+.button_text:
+  SIZE FONT_BUTTON
+  mov eax, [U_X]
+  add eax, PAD
+  mov r15d, eax
+  LABEL r15d, BUTTON_Y + 19, TK_RIBBON_INK
+.button_next:
+  mov eax, [U_W]
+  add eax, 2
+  add [U_X], eax
+  add r13, 4
+  jmp .item
+
+.group:
+  cmp qword [U_CMDS], 0
+  je .group_next
+  SIZE FONT_GROUP
+  mov eax, [U_X]
+  sub eax, [U_GROUP]
+  sub eax, [U_W]
+  sar eax, 1
+  add eax, [U_GROUP]
+  mov r15d, eax                   ; centred under the buttons
+  LABEL r15d, RIBBON_H - 6, TK_MUTED
+  mov eax, [U_X]
+  add eax, 6
+  mov r15d, eax
+  RECT r15d, BUTTON_Y, 1, RIBBON_H - BUTTON_Y - 6, TK_BORDER
+.group_next:
+  add dword [U_X], 14
+  mov eax, [U_X]
+  mov [U_GROUP], eax
+  add r13, 4
+  jmp .item
+.done:
+  mov eax, [U_HIT]
+  EPILOG
+ENDPROC ui_ribbon
+
+EXPORT of_ui_ribbon, ui_ribbon
+EXPORT of_ui_set_tab, ui_set_tab

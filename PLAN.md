@@ -268,7 +268,7 @@ Yêu cầu kỹ thuật:
 | Bước | Nội dung | Phụ thuộc |
 |---|---|---|
 | P1 | C ABI ổn định, `office_plugin_init`, chuyển `pdf` sang, CLI `plugin list/enable/disable` | — |
-| P2 | Hàm UI trong `HostAPI` | `ui/` ribbon và widget |
+| P2 | Hàm UI trong `HostAPI` | `ui/` ribbon (Home/View) + theme sáng/tối. Còn: combo, gallery, dialog, hộp chọn file |
 | P3 | Đối tượng nhúng + preview | Định dạng native, tile của vùng tài liệu |
 | P4 | Worker + sandbox hai OS | P1 |
 | P5 | Protected View, capability prompt | P4, hộp thoại trong `ui/` |
@@ -408,7 +408,7 @@ Yêu cầu kỹ thuật:
 | 0.1 Build + core + test | Xong |
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
-| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI, grapheme cluster (UAX #29). Còn: UAX #14, NFC, string interning, ribbon và widget |
+| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI, grapheme cluster (UAX #29). Còn: UAX #14, NFC, string interning, ribbon (Home/View) + theme sáng/tối. Còn: combo, gallery, dialog, hộp chọn file |
 | 2 Word | Đã có: soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, tìm/thay, **xuất PDF** (plugin, chưa subset font), **CLI** `read/edit/export`. Chưa có định dạng, chế độ xem trang, native `.adoc`, B-Tree |
 | 3 PPT · 4 Excel | Chưa (PPT sẽ dùng lại `doc/piece.asm`) |
 

@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "out")
 
 # directories whose .asm files form the shared library
-LIB_DIRS = ["core", "gfx", "doc"]
+LIB_DIRS = ["core", "gfx", "doc", "ui"]
 
 
 def find_nasm():

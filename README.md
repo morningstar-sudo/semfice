@@ -22,6 +22,7 @@ an input method of the OS such as Unikey.
 
 `Ctrl+F` / `Ctrl+H` find and replace.
 
+A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 `Ctrl+P` exports a PDF. Headless commands: `word read FILE`,
 `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 

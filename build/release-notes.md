@@ -8,6 +8,8 @@ Find and replace: `Ctrl+F` / `Ctrl+H`, `Enter` for the next match, `Tab` to
 switch field, `Ctrl+A` to replace all, `Esc` to close. A file that cannot be
 opened now says so instead of closing.
 
+**Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
+
 **PDF export:** `Ctrl+P` writes `<name>.pdf` (A4). The whole font is
 embedded, so files are about 600 KB.
 

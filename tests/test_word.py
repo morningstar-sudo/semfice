@@ -114,12 +114,16 @@ def shift(motion):
     return "\x1c" + motion
 
 
+RIBBON = 80
+
+
 def click(x, y):
-    return "\x1d" + chr(x // 4) + chr(y // 4)
+    """y is measured from the top of the area below the ribbon."""
+    return "\x1d" + chr(x // 8) + chr((y + RIBBON) // 4)
 
 
 def drag(x, y):
-    return "\x1e" + chr(x // 4) + chr(y // 4)
+    return "\x1e" + chr(x // 8) + chr((y + RIBBON) // 4)
 
 
 def test_undo_redo_by_words(tmp_path):
@@ -145,9 +149,9 @@ def test_selection_with_shift(tmp_path):
 def test_mouse_click_and_drag(tmp_path):
     doc = b"first line\nsecond line\nthird"
     assert text(tmp_path, click(0, 0) + "|", doc) == "|first line\nsecond line\nthird"
-    assert text(tmp_path, click(500, 55) + "|", doc) == "first line\nsecond line|\nthird"
+    assert text(tmp_path, click(500, 47) + "|", doc) == "first line\nsecond line|\nthird"
     assert text(tmp_path, click(500, 400) + "!", doc) == "first line\nsecond line\nthird!"
-    assert text(tmp_path, click(0, 56) + drag(0, 80) + "X", doc) == "first line\nXthird"
+    assert text(tmp_path, click(0, 48) + drag(0, 72) + "X", doc) == "first line\nXthird"
 
 
 ESC, TAB = "\x1f", "\t"
