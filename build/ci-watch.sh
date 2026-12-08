@@ -8,7 +8,8 @@ for _ in $(seq 1 40); do
   read -r -t 3 <> <(:)
 done
 [ -n "$id" ] || { echo "no run for $sha"; exit 1; }
-if gh run watch "$id" --exit-status >/dev/null 2>&1; then
+until [ "$(gh run view "$id" --json status -q .status 2>/dev/null)" = completed ]; do read -r -t 10 <> <(:); done
+if [ "$(gh run view "$id" --json conclusion -q .conclusion)" = success ]; then
   echo "CI PASS $id"
 else
   echo "CI FAIL $id"

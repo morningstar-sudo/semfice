@@ -100,7 +100,8 @@ def import_libs():
 
 def apps():
     base = os.path.join(ROOT, "apps")
-    return sorted(d for d in os.listdir(base) if glob.glob(os.path.join(base, d, "*.asm")))
+    return sorted(os.path.basename(os.path.dirname(f))
+                  for f in glob.glob(os.path.join(base, "*", "main.asm")))
 
 
 def build(target, release=False):
