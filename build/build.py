@@ -104,6 +104,12 @@ def apps():
                   for f in glob.glob(os.path.join(base, "*", "main.asm")))
 
 
+def copy_assets(target):
+    """Assets are loaded from next to the executables at run time."""
+    shutil.copytree(os.path.join(ROOT, "assets"), os.path.join(OUT, target, "assets"),
+                    dirs_exist_ok=True)
+
+
 def build(target, release=False):
     os.makedirs(os.path.join(OUT, target), exist_ok=True)
     pal = "pal/win64" if target == "win64" else "pal/linux"
@@ -121,15 +127,18 @@ def build(target, release=False):
             objs = assemble(target, sources(f"apps/{app}"), release)
             subsystem = "console" if app == "crashtest" else "windows"
             run(link + [f"/subsystem:{subsystem}", "/entry:start", "/machine:x64",
-                        "/nodefaultlib", f"/out:out/win64/{app}.exe"]
-                + debug + entry_objs + objs + lib_objs + libs)
+                        "/nodefaultlib", "/opt:ref", f"/out:out/win64/{app}.exe"]
+                + debug + entry_objs + objs
+                + ["/start-lib"] + lib_objs + ["/end-lib"] + libs)
     else:
         link = find_tool("ld.lld")
         run(link + ["-shared", "-z", "noexecstack", "-o", "out/linux/libcore.so"] + lib_objs)
         for app in apps():
             objs = assemble(target, sources(f"apps/{app}"), release)
             run(link + ["-static", "-z", "noexecstack", "-e", "_start",
-                        "-o", f"out/linux/{app}"] + entry_objs + objs + lib_objs)
+                        "--gc-sections", "-o", f"out/linux/{app}"] + entry_objs + objs
+                + ["--start-lib"] + lib_objs + ["--end-lib"])
+    copy_assets(target)
     print(f"built {target}")
 
 

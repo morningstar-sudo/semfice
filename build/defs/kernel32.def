@@ -21,3 +21,8 @@ VirtualAlloc
 VirtualFree
 WaitForSingleObject
 WriteFile
+CreateFileMappingW
+CreateFileW
+GetFileSizeEx
+GetModuleFileNameW
+MapViewOfFile

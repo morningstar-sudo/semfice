@@ -8,11 +8,17 @@ for _ in $(seq 1 40); do
   read -r -t 3 <> <(:)
 done
 [ -n "$id" ] || { echo "no run for $sha"; exit 1; }
-until [ "$(gh run view "$id" --json status -q .status 2>/dev/null)" = completed ]; do read -r -t 10 <> <(:); done
-if [ "$(gh run view "$id" --json conclusion -q .conclusion)" = success ]; then
+result=
+for _ in $(seq 1 60); do
+  # one request, so status and conclusion belong together; errors retry
+  result=$(gh run view "$id" --json status,conclusion -q 'select(.status=="completed" and .conclusion!="") | .conclusion' 2>/dev/null)
+  [ -n "$result" ] && break
+  read -r -t 10 <> <(:)
+done
+if [ "$result" = success ]; then
   echo "CI PASS $id"
 else
-  echo "CI FAIL $id"
+  echo "CI ${result:-TIMEOUT} $id"
   gh run view "$id" --log-failed | tail -60
   exit 1
 fi

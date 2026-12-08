@@ -16,6 +16,10 @@ extern win_test_pointer
 extern win_readback
 extern win_disable_shm
 extern win_close
+extern cmd_text
+extern cmd_font_size
+extern asset_map
+extern text_set_font
 
 %define BG     0xFF202830
 %define BOX    0xFFE0A030
@@ -23,12 +27,16 @@ extern win_close
 
 section .rodata
 title: db "semfice demo", 0
+font_path: db "assets/fonts/NotoSans-Regular.ttf", 0
+hello: db "Tiếng Việt: ắằẳẵặ đ"
+hello_len equ $ - hello
 
 section .bss
 cmds:   resq 1
 mx:     resd 1
 my:     resd 1
 damage: resd 4                    ; x, y, w, h
+has_font: resd 1
 
 section .text
 
@@ -79,6 +87,16 @@ PROC redraw
   mov r8d, HALF * 2
   mov r9d, BOX
   call cmd_rect
+  mov rdi, [cmds]
+  mov esi, 16
+  call cmd_font_size
+  mov rdi, [cmds]
+  mov esi, 12
+  mov edx, 224
+  lea rcx, [hello]
+  mov r8d, hello_len
+  mov r9d, 0xFFFFFFFF
+  call cmd_text                   ; draws nothing without a font
   mov rdi, [cmds]
   mov rsi, rbx
   lea rdx, [damage]
@@ -158,6 +176,12 @@ PROC app_main, 32
   mov dword [my], -100
   call cmd_new
   mov [cmds], rax
+  lea rdi, [font_path]            ; a missing asset must not stop the app
+  call asset_map
+  mov rdi, rax
+  mov rsi, rdx
+  call text_set_font
+  mov [has_font], eax
   mov edi, 320
   mov esi, 240
   lea rdx, [title]
@@ -209,6 +233,27 @@ PROC app_main, 32
   call move_to
   EXPECT 220, 150, BOX, 15
   EXPECT 100, 80, BG, 16
+  mov r15d, 5                     ; everything but the font worked
+  cmp dword [has_font], 0
+  je .fail
+  ; some text pixel must differ from the background
+  mov r13d, 208
+.scan_y:
+  mov r12d, 12
+.scan_x:
+  mov edi, r12d
+  mov esi, r13d
+  call win_readback
+  cmp eax, (BG & 0x00FFFFFF)
+  jne .quit
+  inc r12d
+  cmp r12d, 60
+  jb .scan_x
+  inc r13d
+  cmp r13d, 224
+  jb .scan_y
+  mov r15d, 17
+  jmp .fail
 .quit:
   call win_close
   xor eax, eax

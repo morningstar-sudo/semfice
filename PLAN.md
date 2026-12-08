@@ -20,12 +20,12 @@
 | Đa luồng | **ThreadContext** cho từng thread qua TLS tự quản lý: GS base trên Linux, TLS slot trong TEB trên Windows (mục 3.1) |
 | Unicode | Chuẩn hóa NFC, **grapheme cluster theo UAX #29**, **ngắt dòng theo UAX #14** |
 | Xử lý crash | Stack probe trong macro `proc`. Crash handler ghi log thanh ghi và backtrace (mục 3.3) |
-| Đóng gói | **3 file thực thi riêng** (`word`, `slides`, `excel`), link tĩnh chung một core lib |
+| Đóng gói | **3 file thực thi riêng**, lõi link tĩnh. Dữ liệu lớn ở `assets/`, bộ chuyển đổi và backend nặng ở `plugins/` (mục 3.4) |
 | Kiến trúc UI | **Lai**: immediate-mode cho thanh công cụ/dialog. Vùng tài liệu có cache và dirty-rect |
 | Phong cách UI | **Ribbon** kiểu Office hiện đại |
 | Theme | **Sáng + tối**, quản lý bằng design tokens |
 | Ngôn ngữ UI | **Chỉ tiếng Anh**. Nội dung tài liệu hỗ trợ đầy đủ tiếng Việt |
-| Font | **Font nhúng** (Noto Sans/Serif, OFL) **+ đọc font hệ thống** |
+| Font | **Font kèm theo** trong `assets/fonts/` (Noto, OFL, nạp bằng `mmap`) **+ đọc font hệ thống** |
 | Bộ gõ | **Nhận IME của OS + bộ gõ Telex/VNI tích hợp, bật/tắt được** |
 | Text engine | Piece table dùng chung. Chi tiết ở mục 4 |
 | Chữ viết | **Latin + tiếng Việt** trước. Shaping phức tạp, RTL và CJK để giai đoạn nâng cao |
@@ -197,6 +197,33 @@ struct ThreadContext          ; căn 64 byte, tránh false sharing
 - **Nội dung log** (`crash-<time>.log`): mã lỗi, địa chỉ lỗi, RIP, các thanh ghi GPR và một phần XMM, backtrace theo chuỗi RBP, địa chỉ nạp của module (để tra symbol offline).
 - Trong handler chỉ dùng syscall/API an toàn: không cấp phát bộ nhớ, không khóa.
 
+### 3.4 Bố cục phân phối: binary, `assets/`, `plugins/`
+
+| Thành phần | Nơi lưu | Cách nạp |
+|---|---|---|
+| Lõi (`pal`, `core`, `gfx`, `ui`, `doc`) | Link tĩnh vào từng binary | Chỉ kéo vào module được dùng (`--start-lib`, `/start-lib`, `/opt:ref`) |
+| Font, từ điển, icon, theme | `assets/` cạnh binary | `mmap` chỉ đọc |
+| OOXML, xuất PDF, GPU backend | `plugins/` cạnh binary | Nạp lười khi dùng tới |
+
+```
+Office/
+  word  slides  excel
+  assets/    fonts/  unicode/  themes/
+  plugins/   ooxml.{so,dll}  pdf.{so,dll}  gpu_vk.{so,dll}
+```
+
+- Đường dẫn tính theo vị trí file thực thi (`/proc/self/exe`, `GetModuleFileNameW`), không theo thư mục hiện hành.
+- **Thiếu plugin hoặc asset thì app vẫn chạy:** tính năng tương ứng bị tắt và có thông báo. Đã có test cho trường hợp thiếu font.
+- Plugin chỉ nạp bằng đường dẫn đầy đủ trong `plugins/` (tránh DLL hijacking). Entry của plugin trả về **số phiên bản ABI** và bảng con trỏ hàm; app truyền vào bảng hàm lõi (allocator, file...).
+
+Hai ràng buộc cần xử lý trước khi làm plugin:
+1. **Linux không có libc thì không có `dlopen`.** Cần tự viết bộ nạp ELF nhỏ: `mmap` các segment và áp relocation `R_X86_64_RELATIVE`. Cách này chỉ đủ cho plugin của ta, không import thư viện ngoài (`ooxml`, `pdf`).
+2. **GPU backend trên Linux mâu thuẫn với "không libc".** `libvulkan` và driver cần glibc cùng dynamic loader của hệ thống, bộ nạp tự viết không nạp được. Chưa chốt: (a) tiến trình phụ liên kết động, đọc Command Buffer qua shared memory, hoặc (b) cho phép binary Linux liên kết động. Trên Windows không vướng.
+
+Ghi chú:
+- Dữ liệu nhúng trong `.rodata` cũng được OS nạp theo trang, nên lợi ích chính của `assets/` là file chạy nhỏ và cập nhật riêng được, không phải tiết kiệm RAM.
+- Bảng Unicode chỉ vài chục KB và cần cho mỗi phím gõ. Đề xuất cân nhắc giữ trong binary thay vì `assets/unicode/`, để không có trường hợp thiếu file làm hỏng soạn thảo.
+
 ---
 
 ## 4. Thiết kế text engine (dùng chung cho Word và textbox PPT)
@@ -327,7 +354,7 @@ struct ThreadContext          ; căn 64 byte, tránh false sharing
 | 0.1 Build + core + test | Xong |
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
-| 1 Đồ họa, chữ, UI toolkit | Chưa |
+| 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset |
 | 2 Word · 3 PPT · 4 Excel | Mới có Flat Piece Array (`doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:

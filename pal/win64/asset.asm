@@ -1,0 +1,96 @@
+; Read-only mapping of a file located relative to the executable.
+%include "inc/abi.inc"
+%define PATH_MAX_W 1024
+
+section .bss
+wpath: resw PATH_MAX_W + 256
+
+section .text
+
+; asset_map(rdi=relative ASCII path, '/' separated)
+;   -> rax=pointer or 0, rdx=size
+PROC asset_map, 16
+  mov rbx, rdi
+  xor ecx, ecx
+  lea rdx, [wpath]
+  mov r8d, PATH_MAX_W
+  WCALL GetModuleFileNameW
+  test eax, eax
+  jz .fail
+  cmp eax, PATH_MAX_W
+  jae .fail
+  lea r12, [wpath]
+  mov ecx, eax
+.slash:                           ; keep the directory part
+  test ecx, ecx
+  jz .fail
+  cmp word [r12 + rcx * 2 - 2], '\'
+  je .append
+  dec ecx
+  jmp .slash
+.append:
+  lea rdi, [r12 + rcx * 2]
+  mov ecx, 255
+.copy:
+  movzx eax, byte [rbx]
+  cmp al, '/'
+  jne .store
+  mov al, '\'
+.store:
+  mov [rdi], ax
+  add rdi, 2
+  inc rbx
+  test al, al
+  jz .open
+  dec ecx
+  jnz .copy
+  jmp .fail
+.open:
+  lea rcx, [wpath]
+  mov edx, 0x80000000             ; GENERIC_READ
+  mov r8d, 1                      ; FILE_SHARE_READ
+  xor r9d, r9d
+  mov qword [rsp + 32], 3         ; OPEN_EXISTING
+  mov qword [rsp + 40], 0x80
+  mov qword [rsp + 48], 0
+  WCALL CreateFileW
+  cmp rax, -1
+  je .fail
+  mov rbx, rax                    ; file
+  mov rcx, rax
+  lea rdx, [LOC]
+  WCALL GetFileSizeEx
+  test eax, eax
+  jz .close_file
+  mov rcx, rbx
+  xor edx, edx
+  mov r8d, 2                      ; PAGE_READONLY
+  xor r9d, r9d
+  mov qword [rsp + 32], 0
+  mov qword [rsp + 40], 0
+  WCALL CreateFileMappingW
+  test rax, rax
+  jz .close_file
+  mov r12, rax                    ; mapping
+  mov rcx, rax
+  mov edx, 4                      ; FILE_MAP_READ
+  xor r8d, r8d
+  xor r9d, r9d
+  mov qword [rsp + 32], 0
+  WCALL MapViewOfFile
+  mov r13, rax
+  mov rcx, r12                    ; the view keeps the file alive
+  WCALL CloseHandle
+  mov rcx, rbx
+  WCALL CloseHandle
+  mov rax, r13
+  mov rdx, [LOC]
+  EPILOG
+.close_file:
+  mov rcx, rbx
+  WCALL CloseHandle
+.fail:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC asset_map

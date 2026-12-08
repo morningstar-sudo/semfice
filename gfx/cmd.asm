@@ -5,11 +5,18 @@ extern heap_alloc
 extern heap_free
 extern heap_realloc
 extern gfx_fill
+extern arena_new
+extern arena_alloc
+extern arena_reset
+extern arena_destroy
+extern text_walk
 
 %define CB_DATA   0
 %define CB_COUNT  8
 %define CB_CAP    16
-%define CB_SIZE   24
+%define CB_ARENA  24              ; copies of the strings
+%define CB_FSIZE  32
+%define CB_SIZE   40
 %define MAX_CLIP  16
 
 section .text
@@ -24,6 +31,17 @@ PROC cmd_new
   mov [rax + CB_DATA], rcx
   mov [rax + CB_COUNT], rcx
   mov [rax + CB_CAP], rcx
+  mov qword [rax + CB_FSIZE], 14
+  mov rbx, rax
+  mov edi, 16384
+  call arena_new
+  mov [rbx + CB_ARENA], rax
+  test rax, rax
+  mov rax, rbx
+  jnz .done
+  mov rdi, rbx
+  call heap_free
+  xor eax, eax
 .done:
   EPILOG
 ENDPROC cmd_new
@@ -33,14 +51,61 @@ PROC cmd_free
   mov rbx, rdi
   mov rdi, [rbx + CB_DATA]
   call heap_free
+  mov rdi, [rbx + CB_ARENA]
+  call arena_destroy
   mov rdi, rbx
   call heap_free
   EPILOG
 ENDPROC cmd_free
 
-LEAF cmd_reset
+PROC cmd_reset
   mov qword [rdi + CB_COUNT], 0
+  mov rdi, [rdi + CB_ARENA]
+  call arena_reset
+  EPILOG
+ENDPROC cmd_reset
+
+; cmd_font_size(rdi=buffer, esi=pixels): applies to following cmd_text
+LEAF cmd_font_size
+  mov [rdi + CB_FSIZE], esi
   ret
+
+; cmd_text(rdi=buffer, esi=x, edx=baseline, rcx=utf8, r8=length, r9d=colour)
+PROC cmd_text, 48
+  mov rbx, rdi
+  mov [LOC], esi
+  mov [LOC + 4], edx
+  mov r12, rcx
+  mov r13, r8
+  mov [LOC + 8], r9d
+  cmp r13, 0x100000
+  ja .done
+  mov rdi, [rbx + CB_ARENA]
+  mov rsi, r13
+  call arena_alloc
+  test rax, rax
+  jz .done
+  mov r14, rax
+  mov rdi, rax
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+  mov rdi, rbx
+  call cmd_reserve
+  test rax, rax
+  jz .done
+  mov dword [rax], CMD_TEXT
+  mov ecx, [LOC + 8]
+  mov [rax + 4], ecx
+  mov rcx, [LOC]
+  mov [rax + 8], rcx
+  mov [rax + 16], r13d
+  mov ecx, [rbx + CB_FSIZE]
+  mov [rax + 20], ecx
+  mov [rax + 24], r14
+.done:
+  EPILOG
+ENDPROC cmd_text
 
 ; cmd_reserve(rdi=buffer) -> rax=next record or 0
 PROC cmd_reserve
@@ -142,8 +207,9 @@ LEAF rect_intersect
   ret
 
 ; gfx_execute(rdi=buffer, rsi=surface, rdx=damage {x,y,w,h} or 0)
-PROC gfx_execute, (MAX_CLIP + 1) * 16 + 16
+PROC gfx_execute, (MAX_CLIP + 1) * 16 + 64
   %define CLIPS LOC
+  %define TSTATE LOC + (MAX_CLIP + 1) * 16 + 16
   mov rbx, rdi
   mov r12, rsi
   mov dword [CLIPS], 0
@@ -174,6 +240,25 @@ PROC gfx_execute, (MAX_CLIP + 1) * 16 + 16
   je .push
   cmp dword [rax], CMD_CLIP_POP
   je .pop
+  cmp dword [rax], CMD_TEXT
+  je .text
+  jmp .next
+
+.text:
+  mov [TSTATE], r12               ; surface
+  mov ecx, r13d
+  shl ecx, 4
+  movups xmm0, [CLIPS + rcx]
+  movups [TSTATE + 8], xmm0       ; clip
+  mov rcx, [rax + 8]
+  mov [TSTATE + 24], rcx          ; x, baseline
+  mov ecx, [rax + 4]
+  mov [TSTATE + 32], ecx          ; colour
+  mov rdi, [rax + 24]
+  mov esi, [rax + 16]
+  mov edx, [rax + 20]
+  lea rcx, [TSTATE]
+  call text_walk
   jmp .next
 
 .rect:
@@ -228,4 +313,6 @@ EXPORT of_cmd_reset, cmd_reset
 EXPORT of_cmd_rect, cmd_rect
 EXPORT of_cmd_clip_push, cmd_clip_push
 EXPORT of_cmd_clip_pop, cmd_clip_pop
+EXPORT of_cmd_font_size, cmd_font_size
+EXPORT of_cmd_text, cmd_text
 EXPORT of_gfx_execute, gfx_execute

@@ -10,6 +10,7 @@
 %define CMD_RECT       1          ; colour is 0xAARRGGBB
 %define CMD_CLIP_PUSH  2
 %define CMD_CLIP_POP   3
+%define CMD_TEXT       4          ; x, y=baseline, length, size, pointer
 %define CMD_SIZE       32         ; type, colour, x, y, w, h, 8 spare
 
 %define EV_CLOSE      1
