@@ -65,6 +65,59 @@ def test_a_family_without_a_regular_face(tmp_path):
     assert scan(tmp_path) == [("Noto Serif", "yes", ["only-italic.ttf"] * 4)]
 
 
+def collection(path, *names):
+    from fontTools.ttLib import TTCollection, TTFont
+    bundle = TTCollection()
+    bundle.fonts = [TTFont(os.path.join(FONTS, name)) for name in names]
+    bundle.save(path)
+
+
+def test_faces_of_a_collection(tmp_path):
+    collection(tmp_path / "bộ.ttc", "NotoSerif-Regular.ttf", "NotoSerif-Bold.ttf", "NotoSans-Italic.ttf")
+    assert scan(tmp_path) == [
+        ("Noto Sans", "yes", ["bộ.ttc|2"] * 4),
+        ("Noto Serif", "yes", ["bộ.ttc|0", "bộ.ttc|1", "bộ.ttc|0", "bộ.ttc|0"]),
+    ]
+
+
+def test_damaged_collections_are_skipped(tmp_path):
+    collection(tmp_path / "good.ttc", "NotoSerif-Regular.ttf")
+    data = (tmp_path / "good.ttc").read_bytes()
+    (tmp_path / "good.ttc").unlink()
+    for number, bad in enumerate([data[:40], data[:8] + b"\xff\xff\xff\xff" + data[12:],
+                                  data[:12] + b"\x7f\xff\xff\xff" + data[16:], b"ttcf", b""]):
+        (tmp_path / f"{number}.ttc").write_bytes(bad)
+    assert scan(tmp_path) == []
+
+
+def test_a_collection_looks_like_the_loose_files(tmp_path):
+    loose, packed = tmp_path / "loose", tmp_path / "packed"
+    loose.mkdir()
+    packed.mkdir()
+    names = ["NotoSerif-Regular.ttf", "NotoSerif-Bold.ttf"]
+    for name in names:
+        shutil.copy(os.path.join(FONTS, name), loose / name)
+    collection(packed / "serif.ttc", *names)
+    word = os.path.join(OUT, "word.exe" if os.name == "nt" else "word")
+    text = "Chữ thường và đậm"
+    path = tmp_path / "d.adoc"
+    from test_format import build
+    raw = "Noto Serif".encode()
+    path.write_bytes(build(text, [(text[:11], 0), (text[11:], 1)]) + b"FONT" + len(raw).to_bytes(4, "little") + raw)
+    results = []
+    for folder in (loose, packed):
+        env = dict(os.environ, SEMFICE_FONT_DIR=str(folder))
+        subprocess.run([word, "render", str(path), str(tmp_path / "r.bmp")], env=env, check=True)
+        subprocess.run([word, "export", str(path), str(tmp_path / "r.pdf")], env=env, check=True)
+        results.append(((tmp_path / "r.bmp").read_bytes(), (tmp_path / "r.pdf").read_bytes()))
+    assert results[0][0] == results[1][0]
+    pypdf = pytest.importorskip("pypdf")
+    page = pypdf.PdfReader(str(tmp_path / "r.pdf"), strict=True).pages[0]
+    assert page.extract_text().split() == text.split()
+    assert sorted(f.get_object()["/BaseFont"] for f in page["/Resources"]["/Font"].values()) == [
+        "/SEMFIC+NotoSerif", "/SEMFIC+NotoSerif-Bold"]
+
+
 def test_an_empty_or_missing_folder(tmp_path):
     assert scan(tmp_path) == []
     assert scan(tmp_path / "nowhere") == []
@@ -137,7 +190,12 @@ def picture(tmp_path, fonts, data):
 def test_the_screen_uses_the_family(tmp_path, fonts):
     plain = build(TEXT, [(TEXT, 0)])
     serif = picture(tmp_path, fonts, plain + tail("Noto Serif"))
-    assert serif != picture(tmp_path, fonts, plain)
+    built_in = picture(tmp_path, fonts, plain)
+    assert serif != built_in
+    ribbon_end = 54 + 800 * 4 * 80
+    assert serif[:ribbon_end] == built_in[:ribbon_end]     # the interface keeps its font
+    status = 54 + 800 * 4 * 576
+    assert serif[status:] == built_in[status:]
 
     # a family this computer does not have: the built in font, and a note
     missing = picture(tmp_path, fonts, plain + tail("Không Có"))

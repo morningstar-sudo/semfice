@@ -13,12 +13,15 @@ snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**Fixed:** choosing a document font (0.33, 0.34) also changed the font of the
+ribbon and status bar. **New:** fonts inside `.ttc` collections are read.
+
 **Add-ins:** plugins can add commands to `word` (View, Add-ins); the bundled
 `tools` plugin quotes the selection and inserts a separator line.
 
 **New in `word`:** use an installed TrueType font for the document (View,
 Font); `word fonts` lists them. A font that forbids embedding is shown on
-screen but the PDF uses Noto Sans. `.otf` (CFF) and `.ttc` files are not read.
+screen but the PDF uses Noto Sans. `.otf` (CFF) files are not read.
 Documents with their own font need this version.
 
 **New in `excel`:** double click a sheet tab to rename it; formulas that

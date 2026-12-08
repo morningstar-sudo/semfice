@@ -10,6 +10,9 @@ extern heap_free
 extern font_open
 extern font_name
 extern font_rights
+extern fmt_dec
+extern ttc_count
+extern ttc_extract
 
 %define MAX_FAMILIES 800
 %define MAX_PENDING  8000
@@ -130,7 +133,10 @@ PROC entry, 1040
   mov eax, [r12 + rdx - 4]
   or eax, 0x20202000
   cmp eax, ".ttf"
+  je .a_font
+  cmp eax, ".ttc"
   jne .done
+.a_font:
   xor esi, esi
   lea rdi, [LOC]
   call queue
@@ -138,16 +144,14 @@ PROC entry, 1040
   EPILOG
 ENDPROC entry
 
-; add_face(rdi=path): read the font and file it under its family
+; add_face(rdi=name of one face: "file" or "file|3" for a face of a collection)
 PROC add_face, 64
   mov r12, rdi
-  call pal_read_file
+  call font_read
   test rax, rax
   jz .done
   mov r13, rax                    ; data
   mov r14, rdx
-  cmp r14, 0x2000000              ; 32 MB
-  ja .free_data
   mov rdi, rax
   mov rsi, rdx
   call font_open
@@ -226,6 +230,145 @@ PROC add_face, 64
 .done:
   EPILOG
 ENDPROC add_face
+
+; font_read(rdi=face name) -> rax=a TrueType font on the heap or 0, rdx=length
+PROC font_read, 16
+  mov r12, rdi
+  mov r13d, -1                    ; face of a collection
+  xor ecx, ecx
+.end:
+  cmp byte [r12 + rcx], 0
+  je .look
+  inc ecx
+  cmp ecx, PATH_BYTES
+  jb .end
+  jmp .fail
+.look:                            ; digits after a last "|"
+  mov edx, ecx
+.digit:
+  test edx, edx
+  jz .whole
+  movzx eax, byte [r12 + rdx - 1]
+  dec edx
+  cmp eax, '|'
+  je .indexed
+  sub eax, '0'
+  cmp eax, 9
+  jbe .digit
+  jmp .whole
+.indexed:
+  lea eax, [rdx + 1]
+  cmp eax, ecx
+  jae .whole
+  xor r13d, r13d
+.number:
+  movzx esi, byte [r12 + rax]
+  sub esi, '0'
+  imul r13d, r13d, 10
+  add r13d, esi
+  inc eax
+  cmp eax, ecx
+  jb .number
+  mov byte [r12 + rdx], 0         ; the file name alone, for a moment
+  mov [LOC], rdx
+.whole:
+  mov rdi, r12
+  call pal_read_file
+  cmp r13d, -1
+  je .read
+  mov rcx, [LOC]
+  mov byte [r12 + rcx], '|'
+.read:
+  test rax, rax
+  jz .fail
+  mov r14, rax
+  mov r15, rdx
+  cmp r15, 0x4000000              ; 64 MB
+  ja .drop
+  cmp r13d, -1
+  je .plain
+  mov rdi, r14
+  mov rsi, r15
+  mov edx, r13d
+  call ttc_extract
+  mov r15, rax
+  mov rbx, rdx
+  mov rdi, r14
+  call heap_free
+  mov rax, r15
+  mov rdx, rbx
+  EPILOG
+.plain:
+  mov rax, r14
+  mov rdx, r15
+  EPILOG
+.drop:
+  mov rdi, r14
+  call heap_free
+.fail:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC font_read
+
+; add_file(rdi=path): one face, or every face of a collection
+PROC add_file, 352
+  mov r12, rdi
+  xor ecx, ecx
+.length:
+  cmp byte [r12 + rcx], 0
+  je .measured
+  inc ecx
+  jmp .length
+.measured:
+  cmp ecx, 4
+  jb .single
+  mov eax, [r12 + rcx - 4]
+  or eax, 0x20202000
+  cmp eax, ".ttc"
+  jne .single
+  mov ebx, ecx                    ; length of the path
+  mov rdi, r12
+  call pal_read_file
+  test rax, rax
+  jz .done
+  mov r14, rax
+  mov rdi, rax
+  mov rsi, rdx
+  call ttc_count
+  mov r13d, eax
+  mov rdi, r14
+  call heap_free
+  cmp ebx, PATH_BYTES - 8
+  jae .done
+  lea rdi, [LOC]
+  mov rsi, r12
+  mov ecx, ebx
+  rep movsb
+  mov byte [rdi], '|'
+  lea r15, [rdi + 1]              ; where the face number goes
+  cmp r13d, 64
+  jbe .counted
+  mov r13d, 64
+.counted:
+  xor r14d, r14d
+.face:
+  cmp r14d, r13d
+  jae .done
+  mov rdi, r15
+  mov esi, r14d
+  call fmt_dec
+  mov byte [rax], 0
+  lea rdi, [LOC]
+  call add_face
+  inc r14d
+  jmp .face
+.single:
+  mov rdi, r12
+  call add_face
+.done:
+  EPILOG
+ENDPROC add_file
 
 ; add_root(rdi=environment variable or 0, rsi=folder or the part below it)
 PROC add_root
@@ -351,7 +494,7 @@ PROC fonts_scan, 32
   jmp .drop
 .file:
   mov rdi, r13
-  call add_face
+  call add_file
 .drop:
   mov rdi, r13
   call heap_free

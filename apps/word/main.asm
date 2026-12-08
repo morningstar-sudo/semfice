@@ -65,6 +65,7 @@ extern fonts_scan
 extern fonts_name
 extern fonts_find
 extern fonts_path
+extern font_read
 extern fonts_embeddable
 extern export_text
 extern addin_command
@@ -723,9 +724,11 @@ LEAF font_param
   lea rcx, [size_px]
   movzx eax, byte [rcx + rax]
   call scale
-  mov ecx, edi
-  and ecx, ST_SERIF
-  shr ecx, 16                     ; 0x40000 -> face bit 4
+  mov ecx, 8                      ; the document's family ...
+  test edi, ST_SERIF
+  jz .family
+  mov ecx, 4                      ; ... unless it asks for serif
+.family:
   and edi, ST_BOLD | ST_ITALIC
   or edi, ecx
   shl edi, 16
@@ -1858,7 +1861,7 @@ PROC apply_font, 32
   lea rax, [face_files]
   mov [rax + rcx], rsi
   mov [rax + rcx + 8], rdx
-  mov edi, ebx
+  lea edi, [rbx + 8]              ; the interface keeps slots 0..3
   call text_set_face
   lea rax, [sys_data]
   mov rdi, [rax + rbx * 8]
@@ -1886,14 +1889,14 @@ PROC apply_font, 32
   cmp byte [rax], 0
   je .next
   mov rdi, rax
-  call pal_read_file
+  call font_read
   test rax, rax
   jz .next
   mov r14, rax
   mov r15, rdx
   lea rcx, [sys_data]
   mov [rcx + rbx * 8], rax
-  mov edi, ebx
+  lea edi, [rbx + 8]
   mov rsi, rax
   call text_set_face
   test r13d, r13d
@@ -5344,6 +5347,14 @@ PROC app_main, 48
   lea rdi, [noto_files]
   mov ecx, 8
   rep movsq
+%assign i 0
+%rep 4
+  mov rsi, [face_files + i * 16]
+  mov rdx, [face_files + i * 16 + 8]
+  mov edi, 8 + i
+  call text_set_face
+%assign i i + 1
+%endrep
 
   ; subcommands run without any window
   %macro COMMAND 1

@@ -197,3 +197,26 @@ def test_damaged_font_files(tmp_path):
         (folder / "f.ttf").write_bytes(data)
         done = subprocess.run([WORD, "fonts"], capture_output=True, env=env, timeout=30, cwd=tmp_path)
         assert done.returncode == 0 and not list(tmp_path.glob("crash-*.log")), (number, done.returncode)
+
+
+def test_damaged_font_collections(tmp_path):
+    from conftest import ROOT
+    from fontTools.ttLib import TTCollection, TTFont
+    bundle = TTCollection()
+    bundle.fonts = [TTFont(os.path.join(ROOT, "assets", "fonts", "NotoSans-Regular.ttf"))]
+    bundle.save(tmp_path / "seed.bin")
+    seed = (tmp_path / "seed.bin").read_bytes()
+    folder = tmp_path / "fonts"
+    folder.mkdir()
+    env = dict(os.environ, SEMFICE_FONT_DIR=str(folder))
+    rng = random.Random(SEED + 31)
+    for number in range(ROUNDS):
+        data = bytearray(seed)
+        for _ in range(rng.randrange(1, 8)):
+            at = rng.randrange(400 if rng.random() < 0.9 else len(data) - 4)
+            data[at:at + 4] = struct.pack(">I", rng.choice(INTERESTING + [rng.randrange(1 << 32)]))
+        if rng.random() < 0.1:
+            del data[rng.randrange(len(data)):]
+        (folder / "f.ttc").write_bytes(data)
+        done = subprocess.run([WORD, "fonts"], capture_output=True, env=env, timeout=30, cwd=tmp_path)
+        assert done.returncode == 0 and not list(tmp_path.glob("crash-*.log")), (number, done.returncode)
