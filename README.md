@@ -31,7 +31,7 @@ A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
 files.
 
-No font choice, text colour, lists or page view yet. A file that is not
+No font choice or page view yet. A file that is not
 valid UTF-8 is not opened and is never overwritten.
 
 The bundled fonts are Noto Sans, under the SIL Open Font License

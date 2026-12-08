@@ -101,7 +101,7 @@ def test_plain_text_file_stays_plain(tmp_path):
     lambda d: d[:-1], lambda d: d + b"x",
     lambda d: d[:8] + struct.pack("<Q", 1 << 40) + d[16:],
     lambda d: d[:-8] + struct.pack("<II", 999, 0),
-    lambda d: d[:-4] + struct.pack("<I", 300),
+    lambda d: d[:-4] + struct.pack("<I", 0x9000),
     lambda d: d.replace(b"abc", b"a\xffc"),
 ])
 def test_damaged_adoc_is_refused_and_untouched(tmp_path, damage):
@@ -159,7 +159,7 @@ def test_pdf_draws_underlines(tmp_path):
     content = reader.pages[0].get_contents().get_data().decode()
     rects = [line.split() for line in content.split("\n") if line.endswith("re f")]
     assert len(rects) == 1
-    x, y, w, h = map(float, rects[0][:4])
+    x, y, w, h = map(float, rects[0][-6:-2])   # after the colour
     assert 72 < x < 100 and 10 < w < 30 and h == 0.6
     reader = pdf_of(tmp_path, [("nothing underlined", BOLD)])
     assert b"re f" not in reader.pages[0].get_contents().get_data()

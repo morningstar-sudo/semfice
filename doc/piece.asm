@@ -588,7 +588,7 @@ PROC pt_restore
   EPILOG
 ENDPROC pt_restore
 
-; pt_read_styles(rdi=table, rsi=out): one style byte per text byte
+; pt_read_styles(rdi=table, rsi=out): one 16-bit style per text byte
 LEAF pt_read_styles
   mov r8, [rdi + T_PIECES]
   mov r9, [rdi + T_COUNT]
@@ -598,7 +598,7 @@ LEAF pt_read_styles
   jz .done
   mov eax, [r8 + P_STYLE]
   mov rcx, [r8 + P_LEN]
-  rep stosb
+  rep stosw
   add r8, P_SIZE
   dec r9
   jmp .next

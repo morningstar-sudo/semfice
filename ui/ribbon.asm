@@ -7,6 +7,7 @@ extern cmd_text
 extern cmd_font_size
 extern text_measure
 extern g_tokens
+extern g_palette
 
 %define FONT_BUTTON  13
 %define FONT_GROUP   11
@@ -17,6 +18,8 @@ extern g_tokens
 %define R_END     0
 %define R_BUTTON  1
 %define R_GROUP   2               ; closes a group, label underneath
+%define R_SWATCH  3               ; a colour square, command = CMD_COLOR + n
+%define SWATCH_W  17
 
 section .rodata
 strings:
@@ -34,6 +37,15 @@ s_center:  db "Center", 0
 s_right:   db "Right", 0
 s_justify: db "Justify", 0
 g_para:    db "Paragraph", 0
+s_bullets: db "Bullets", 0
+s_numbers: db "Numbers", 0
+s_spacing: db "Spacing", 0
+s_zoomin:  db "Zoom +", 0
+s_zoomout: db "Zoom -", 0
+g_list:    db "List", 0
+g_colour:  db "Colour", 0
+g_zoom:    db "Zoom", 0
+s_none:    db 0
 s_view:    db "View", 0
 s_paste:   db "Paste", 0
 s_cut:     db "Cut", 0
@@ -99,8 +111,21 @@ layout:
   ITEM R_BUTTON, CMD_RIGHT, s_right
   ITEM R_BUTTON, CMD_JUSTIFY, s_justify
   ITEM R_GROUP, 0, g_para
+  ITEM R_BUTTON, CMD_BULLETS, s_bullets
+  ITEM R_BUTTON, CMD_NUMBERS, s_numbers
+  ITEM R_BUTTON, CMD_SPACING, s_spacing
+  ITEM R_GROUP, 0, g_list
+%assign i 0
+%rep 8
+  ITEM R_SWATCH, CMD_COLOR + i, s_none
+%assign i i + 1
+%endrep
+  ITEM R_GROUP, 0, g_colour
   ITEM R_END, 0, s_layout
 view:
+  ITEM R_BUTTON, CMD_ZOOMOUT, s_zoomout
+  ITEM R_BUTTON, CMD_ZOOMIN, s_zoomin
+  ITEM R_GROUP, 0, g_zoom
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look
   ITEM R_BUTTON, CMD_IME, s_ime
@@ -283,6 +308,8 @@ PROC ui_ribbon, 64
   mov [U_LEN], rdx
   cmp byte [r13], R_GROUP
   je .group
+  cmp byte [r13], R_SWATCH
+  je .swatch
   add eax, PAD * 2
   mov [U_W], eax
   mov edi, [U_X]
@@ -313,6 +340,44 @@ PROC ui_ribbon, 64
   mov eax, [U_W]
   add eax, 2
   add [U_X], eax
+  add r13, 4
+  jmp .item
+
+.swatch:
+  mov edi, [U_X]
+  mov esi, BUTTON_Y + 5
+  mov edx, SWATCH_W
+  mov ecx, SWATCH_W
+  mov r8d, [U_MX]
+  mov r9d, [U_MY]
+  call inside
+  mov r14d, eax
+  test eax, eax
+  jz .swatch_draw
+  movzx eax, byte [r13 + 1]
+  mov [U_HIT], eax
+.swatch_draw:
+  cmp qword [U_CMDS], 0
+  je .swatch_next
+  test r14d, r14d
+  jz .swatch_fill
+  mov eax, [U_X]
+  sub eax, 2
+  mov r15d, eax
+  RECT r15d, BUTTON_Y + 3, SWATCH_W + 4, SWATCH_W + 4, TK_ACCENT
+.swatch_fill:
+  movzx eax, byte [r13 + 1]
+  sub eax, CMD_COLOR
+  lea rcx, [g_palette]
+  mov r9d, [rcx + rax * 4]
+  mov rdi, [U_CMDS]
+  mov esi, [U_X]
+  mov edx, BUTTON_Y + 5
+  mov ecx, SWATCH_W
+  mov r8d, SWATCH_W
+  call cmd_rect
+.swatch_next:
+  add dword [U_X], SWATCH_W + 3
   add r13, 4
   jmp .item
 

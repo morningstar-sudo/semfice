@@ -5,11 +5,11 @@
 ; sf_abi() -> 2
 ; sf_pdf_export(rdi=UTF-8 text, rsi=length, rdx={file, length}[4] faces
 ;               (regular, bold, italic, bold italic; only regular is required),
-;               rcx=one style byte per text byte, or 0)
+;               rcx=one 16-bit style per text byte, or 0)
 ;     -> rax=document or 0, rdx=its length
 ; sf_free(rdi)   releases the document
-; Style byte: bit 0 bold, 1 italic, 2 underline, bits 3-5 size code,
-; bits 6-7 alignment of the paragraph (left, centre, right, justified).
+; Style: bit 0 bold, 1 italic, 2 underline, 3-5 size code, 6-7 alignment,
+; 8-10 colour, 11-12 list (bullets, numbers), 13-14 line spacing.
 %include "inc/abi.inc"
 %include "inc/font.inc"
 extern heap_alloc
@@ -28,6 +28,8 @@ extern fmt_dec
 %define LINE_MAX   1024
 %define PAGE_MAX   20000
 %define ST_UNDERLINE 4
+%define ST_LIST      0x1800
+%define LIST_PT      20000        ; list indent, thousandths of a point
 
 ; growable buffer
 %define B_PTR  0
@@ -100,6 +102,18 @@ t_gt_lt:    db "> <", 0
 t_gt_nl:    db ">", 10, 0
 t_space:    db " ", 0
 t_dot:      db ".", 0
+; fill colours, in the order of the screen palette
+c0: db " 0 0 0 rg", 0
+c1: db " 0.753 0 0 rg", 0
+c2: db " 0.890 0.424 0.035 rg", 0
+c3: db " 0 0.502 0.235 rg", 0
+c4: db " 0.122 0.435 0.769 rg", 0
+c5: db " 0.439 0.188 0.627 rg", 0
+c6: db " 0.498 0.498 0.498 rg", 0
+c7: db " 0.710 0.537 0 rg", 0
+colour_at: dw c0 - c0, c1 - c0, c2 - c0, c3 - c0, c4 - c0, c5 - c0, c6 - c0, c7 - c0
+spacing_pct: dd 100, 115, 150, 200
+t_mark:     db "BT ", 0
 
 section .bss
 alignb 8
@@ -130,7 +144,13 @@ gap_end:    resd 1                ; glyphs before the trailing spaces
 line_sp:    resb LINE_MAX
 line_gid:   resw LINE_MAX
 line_adv:   resd LINE_MAX
-line_sty:   resb LINE_MAX
+line_sty:   resw LINE_MAX
+max_w:      resd 1                ; room for the text of this paragraph
+list_pad:   resd 1                ; its indent
+para_first: resd 1                ; the next line starts a paragraph
+numbering:  resd 1                ; last number used in the current list
+mark_len:   resd 1
+mark_gid:   resw 16
 
 section .text
 
@@ -296,21 +316,35 @@ LEAF name_of
 ; size and underline
 LEAF run_end
   lea r8, [line_sty]
-  mov cl, [r8 + rdi]
+  mov cx, [r8 + rdi * 2]
   mov eax, edi
 .next:
   inc eax
   cmp eax, esi
   jae .done
-  cmp [r8 + rax], cl
+  cmp [r8 + rax * 2], cx
   je .next
 .done:
   ret
 
+; put_colour(edi=style): the fill colour operator
+PROC put_colour
+  shr edi, 8
+  and edi, 7
+  lea rax, [colour_at]
+  movzx eax, word [rax + rdi * 2]
+  lea rsi, [c0]
+  add rsi, rax
+  lea rdi, [body]
+  call puts
+  EPILOG
+ENDPROC put_colour
+
 ; place_line(edi=glyphs): set indent and gap from the paragraph's alignment
 PROC place_line
   mov r12d, edi
-  mov dword [indent], 0
+  mov eax, [list_pad]
+  mov [indent], eax
   mov dword [gap_extra], 0
   mov ecx, r12d
   lea rax, [line_sp]
@@ -338,20 +372,21 @@ PROC place_line
   inc r9d
   jmp .sum
 .summed:
-  mov eax, MAX_WIDTH
+  mov eax, [max_w]
   sub eax, edx
   jle .done                       ; eax = free space
-  movzx ecx, byte [line_sty]
+  movzx ecx, word [line_sty]
   shr ecx, 6
+  and ecx, 3
   cmp ecx, 1
   jne .not_centre
   sar eax, 1
-  mov [indent], eax
+  add [indent], eax
   EPILOG
 .not_centre:
   cmp ecx, 2
   jne .not_right
-  mov [indent], eax
+  add [indent], eax
   EPILOG
 .not_right:
   cmp ecx, 3
@@ -388,7 +423,9 @@ PROC emit_line, 32
   call run_end
   mov r14d, eax
   lea rax, [line_sty]
-  movzx r15d, byte [rax + r13]
+  movzx r15d, word [rax + r13 * 2]
+  mov edi, r15d
+  call put_colour
   PUT body, t_res_f
   mov edi, r15d
   call face_of
@@ -456,8 +493,12 @@ PROC emit_line, 32
   cmp ecx, r14d
   jb .sum
   lea rax, [line_sty]
-  test byte [rax + r13], ST_UNDERLINE
+  test word [rax + r13 * 2], ST_UNDERLINE
   jz .no_line
+  lea rax, [line_sty]
+  movzx edi, word [rax + r13 * 2]
+  call put_colour
+  PUT body, t_space
   lea rdi, [body]
   mov esi, ebx
   call putm
@@ -490,7 +531,7 @@ PROC flush_line
   xor r13d, r13d
 .largest:
   lea rcx, [line_sty]
-  movzx edi, byte [rcx + r13]
+  movzx edi, word [rcx + r13 * 2]
   mov r14d, eax
   call pt_of
   cmp eax, r14d
@@ -504,6 +545,20 @@ PROC flush_line
   mov ecx, 11
   div ecx
   mov r15d, eax                   ; leading
+  mov ecx, [blank_style]
+  test r12d, r12d
+  jz .spacing
+  movzx ecx, word [line_sty]
+.spacing:
+  shr ecx, 13
+  and ecx, 3
+  mov eax, r15d
+  lea rdx, [spacing_pct]
+  imul eax, [rdx + rcx * 4]
+  xor edx, edx
+  mov ecx, 100
+  div ecx
+  mov r15d, eax
 
   cmp qword [page_count], 0
   je .new_page
@@ -529,8 +584,14 @@ PROC flush_line
   mov ecx, 15
   div ecx                         ; descent
   add eax, [ypos]
+  mov r14d, eax                   ; baseline
+  cmp dword [mark_len], 0
+  je .text
+  mov edi, r14d                   ; before the text, so it is read first
+  call emit_marker
+.text:
   mov edi, r12d
-  mov esi, eax
+  mov esi, r14d
   call emit_line
 .advance:
   ; move the remaining glyphs to the front
@@ -547,10 +608,10 @@ PROC flush_line
   mov ecx, r13d
   rep movsd
   lea rsi, [line_sty]
-  add rsi, r12
+  lea rsi, [rsi + r12 * 2]
   lea rdi, [line_sty]
   mov ecx, r13d
-  rep movsb
+  rep movsw
   lea rsi, [line_sp]
   add rsi, r12
   lea rdi, [line_sp]
@@ -575,6 +636,98 @@ PROC flush_line
   mov dword [line_len], 0
   EPILOG
 ENDPROC flush_line
+
+; mark_glyph(edi=code point): append a regular-face glyph to the marker
+PROC mark_glyph
+  mov r12d, edi
+  mov rdi, [fonts]
+  mov esi, r12d
+  call font_glyph_index
+  mov ecx, [mark_len]
+  lea rdx, [mark_gid]
+  mov [rdx + rcx * 2], ax
+  inc dword [mark_len]
+  and eax, 0xFFFF
+  jz .done
+  mov rcx, [used]
+  lea edx, [r12 + 1]
+  mov [rcx + rax * 4], edx
+.done:
+  EPILOG
+ENDPROC mark_glyph
+
+; begin_paragraph(edi=style of its first character)
+PROC begin_paragraph, 32
+  mov r12d, edi
+  mov dword [mark_len], 0
+  mov dword [list_pad], 0
+  mov dword [max_w], MAX_WIDTH
+  mov eax, r12d
+  and eax, ST_LIST
+  jnz .list
+  mov dword [numbering], 0
+  EPILOG
+.list:
+  mov dword [list_pad], LIST_PT
+  mov dword [max_w], MAX_WIDTH - LIST_PT
+  cmp eax, 2 << 11
+  je .number
+  mov dword [numbering], 0
+  mov edi, 0x2022                 ; bullet
+  call mark_glyph
+  EPILOG
+.number:
+  inc dword [numbering]
+  mov esi, [numbering]
+  lea rdi, [LOC]
+  call fmt_dec
+  mov rbx, rax                    ; end of the digits
+  lea r13, [LOC]
+.digit:
+  cmp r13, rbx
+  jae .dot
+  movzx edi, byte [r13]
+  call mark_glyph
+  inc r13
+  jmp .digit
+.dot:
+  mov edi, '.'
+  call mark_glyph
+  EPILOG
+ENDPROC begin_paragraph
+
+; emit_marker(edi=baseline): once, on the first line of a list item
+PROC emit_marker
+  mov r12d, edi
+  PUT body, t_mark
+  lea rdi, [body]
+  mov esi, MARGIN * 1000 + 4000
+  call putm
+  PUT body, t_space
+  NUM body, r12
+  PUT body, t_td
+  PUT body, c0
+  PUT body, t_res_f
+  NUM body, 0
+  PUT body, t_space
+  movzx edi, word [line_sty]
+  call pt_of
+  NUM body, rax
+  PUT body, t_tf
+  xor r13d, r13d
+.glyph:
+  lea rax, [mark_gid]
+  movzx esi, word [rax + r13 * 2]
+  lea rdi, [body]
+  call puthex
+  inc r13d
+  cmp r13d, [mark_len]
+  jb .glyph
+  PUT body, t_tj
+  PUT body, t_et
+  mov dword [mark_len], 0
+  EPILOG
+ENDPROC emit_marker
 
 ; add_char(edi=code point, esi=style): into the line, wrapping when full
 PROC add_char, 16
@@ -617,7 +770,7 @@ PROC add_char, 16
   jae .wrap
   mov eax, [line_width]
   add eax, r14d
-  cmp eax, MAX_WIDTH
+  cmp eax, [max_w]
   jle .append
 .wrap:
   mov edi, [last_space]
@@ -637,7 +790,7 @@ PROC add_char, 16
   mov [rcx + rax * 4], r14d
   lea rcx, [line_sty]
   mov edx, [LOC]
-  mov [rcx + rax], dl
+  mov [rcx + rax * 2], dx
   cmp r12d, ' '
   sete dl
   lea rcx, [line_sp]
@@ -665,12 +818,20 @@ PROC lay_out, 16
   jz .decode
   mov rcx, r12
   sub rcx, [text_base]
-  movzx ebx, byte [rax + rcx]
+  movzx ebx, word [rax + rcx * 2]
 .decode:
   mov rdi, r12
   mov rsi, r13
   call utf8_next
   add r12, rdx
+  cmp dword [para_first], 0
+  je .started
+  mov dword [para_first], 0
+  mov [LOC], eax
+  mov edi, ebx
+  call begin_paragraph
+  mov eax, [LOC]
+.started:
   cmp eax, 10
   je .newline
   cmp eax, 9
@@ -696,8 +857,18 @@ PROC lay_out, 16
   jmp .next
 .newline:
   mov [blank_style], ebx          ; height of an empty line
+  ; an empty list item still shows its marker
+  cmp dword [line_len], 0
+  jne .end_paragraph
+  cmp dword [mark_len], 0
+  je .end_paragraph
+  mov edi, ' '
+  mov esi, ebx
+  call add_char
+.end_paragraph:
   mov edi, [line_len]
   call flush_line
+  mov dword [para_first], 1
   jmp .next
 .end:
   cmp dword [line_len], 0
@@ -1128,6 +1299,11 @@ PROC pdf_export, 32
   mov [last_space], eax
   mov [blank_style], eax
   mov [wrapped], eax
+  mov [numbering], eax
+  mov [mark_len], eax
+  mov [list_pad], eax
+  mov dword [max_w], MAX_WIDTH
+  mov dword [para_first], 1
   mov [present], rax
   mov [present + 8], rax
   mov dword [present], 1          ; the regular face is always there

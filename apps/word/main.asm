@@ -9,6 +9,7 @@
 ;   word read FILE               print the text
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
 ;   word export FILE OUT.pdf     write a PDF
+;   word render FILE OUT.bmp     draw the 800x600 window into an image
 ;   word --script KEYS FILE      apply a key script without a window, save
 ;   word --keytest FILE          window test: inject keys, save
 ;   word --copy FILE             test: copy all of FILE, then keep serving
@@ -27,6 +28,7 @@
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
 extern g_tokens
+extern g_palette
 extern ui_ribbon
 extern ui_set_tab
 extern ui_set_theme
@@ -67,6 +69,7 @@ extern cmd_font_size
 extern gfx_execute
 extern win_open
 extern win_surface
+extern gfx_bmp_encode
 extern win_present
 extern win_wait_event
 extern win_test_key
@@ -126,12 +129,17 @@ extern text_find
 %define BAR_REPLACE 2
 %define FIELD_MAX   200
 
-; character style byte: bold, italic, underline, size code
+; character style, 16 bits: bold, italic, underline, size code, then the
+; paragraph's alignment, text colour, list kind and line spacing
 %define ST_BOLD      1
 %define ST_ITALIC    2
 %define ST_UNDERLINE 4
 %define ST_SIZE      0x38          ; code << 3
 %define ST_ALIGN     0xC0          ; 0 left, 1 centre, 2 right, 3 justified
+%define ST_COLOR     0x700         ; palette index << 8
+%define ST_LIST      0x1800        ; 1 bullets, 2 numbers  (<< 11)
+%define ST_SPACING   0x6000        ; 1.0, 1.15, 1.5, 2.0   (<< 13)
+%define LIST_INDENT  30
 %define SCROLL_W     8
 %define DOUBLE_MS    500
 
@@ -160,6 +168,7 @@ s_empty:    db 0
 c_read:     db "read", 0
 c_edit:     db "edit", 0
 c_export:   db "export", 0
+c_render:   db "render", 0
 plugin_pdf: db "plugins/pdf", 0
 n_abi:      db "sf_abi", 0
 n_export:   db "sf_pdf_export", 0
@@ -168,6 +177,9 @@ s_exported: db "Exported to PDF", 0
 ; Ctrl+letter behind each CMD_* in order
 command_keys: db "SPZYXCVFHTEBIUGKNOSLMRJ"
 s_words:    db " words", 0
+spacing_pct: dd 100, 115, 150, 200
+zoom_steps:  dd 75, 100, 125, 150, 200
+s_bullet:    db 0xE2, 0x80, 0xA2, 0
 s_untitled: db "Untitled", 0
 s_apptitle: db " - semfice word", 0
 ; size code -> pixels; code 0 is the default 18 so plain text needs no style
@@ -250,7 +262,11 @@ hover:      resd 1
 typing:     resd 1                ; style for new text, -1 to inherit
 pending:    resd 1                ; ACT_*
 quitting:   resd 1
+offscreen:  resd 1
+canvas:     resb 24               ; surface used instead of a window
 wrap_w:     resd 1
+zoom_index: resd 1                ; step relative to 100%
+marker:     resb 32
 bar_drag:   resd 1                ; dragging the scrollbar
 alignb 8
 click_time: resq 1
@@ -263,7 +279,7 @@ title_now:  resb 512
 title_new:  resb 512
 native:     resd 1                ; the document is an .adoc file
 alignb 8
-styles:     resq 1                ; one byte per byte of `text`
+styles:     resq 1                ; one word per byte of `text`
 
 section .text
 
@@ -309,7 +325,7 @@ PROC sync_text
   jz .oom
   mov [text], rax
   mov rdi, [styles]
-  mov rsi, r12
+  lea rsi, [r12 * 2]
   call heap_realloc
   test rax, rax
   jz .oom
@@ -330,8 +346,28 @@ PROC sync_text
   ud2
 ENDPROC sync_text
 
+; zoom() -> eax=percent
+LEAF zoom
+  mov eax, [zoom_index]
+  inc eax                         ; index 1 is 100%
+  lea rcx, [zoom_steps]
+  mov eax, [rcx + rax * 4]
+  ret
+
+; scale(eax=pixels) -> eax=pixels at the current zoom; clobbers rcx, rdx
+LEAF scale
+  mov edx, [zoom_index]
+  inc edx
+  lea rcx, [zoom_steps]
+  imul eax, [rcx + rdx * 4]
+  xor edx, edx
+  mov ecx, 100
+  div ecx
+  ret
+
 ; line_height(rdi=start, rsi=end) -> eax=pixels
 LEAF line_height
+  mov r10, rdi
   lea r8, [size_px]
   mov r9, [styles]
   mov eax, FONT_PX
@@ -339,7 +375,7 @@ LEAF line_height
   jae .scale
   xor eax, eax
 .next:                             ; at least the character at start
-  movzx ecx, byte [r9 + rdi]
+  movzx ecx, word [r9 + rdi * 2]
   shr ecx, 3
   and ecx, 7
   movzx ecx, byte [r8 + rcx]
@@ -353,7 +389,43 @@ LEAF line_height
   xor edx, edx
   mov ecx, 9
   div ecx
+  cmp r10, [text_len]
+  jae .zoomed
+  movzx edx, word [r9 + r10 * 2]
+  shr edx, 13
+  and edx, 3
+  lea rcx, [spacing_pct]
+  imul eax, [rcx + rdx * 4]
+  xor edx, edx
+  mov ecx, 100
+  div ecx
+.zoomed:
+  call scale
   ret
+
+; style_at(rdi=position) -> eax: of that byte, or of an empty last paragraph
+PROC style_at
+  cmp rdi, [text_len]
+  jae .tail
+  mov rax, [styles]
+  movzx eax, word [rax + rdi * 2]
+  EPILOG
+.tail:
+  mov rax, [cursor]
+  cmp rax, [text_len]
+  jne .last
+  call current_style
+  EPILOG
+.last:
+  xor eax, eax
+  mov rcx, [text_len]
+  test rcx, rcx
+  jz .done
+  mov rax, [styles]
+  movzx eax, word [rax + rcx * 2 - 2]
+.done:
+  EPILOG
+ENDPROC style_at
 
 ; align_line(rdi=line record): fill indent, justification and text end
 PROC align_line
@@ -373,24 +445,22 @@ PROC align_line
   jmp .trim
 .trimmed:
   mov [rbx + 28], r13d
-  ; the style of the paragraph's first character
-  xor r15d, r15d
-  cmp r12, [text_len]
-  jb .own
-  call current_style              ; an empty last paragraph
+  mov rdi, r12
+  call style_at
   mov r15d, eax
-  jmp .have_style
-.own:
-  mov rax, [styles]
-  movzx r15d, byte [rax + r12]
-.have_style:
+  test r15d, ST_LIST
+  jz .no_list
+  mov dword [rbx + 16], LIST_INDENT
+.no_list:
   shr r15d, 6
+  and r15d, 3
   jz .done
   mov rdi, r12
   mov rsi, r13
   sub rsi, r12
   call width_of
   mov ecx, [wrap_w]
+  sub ecx, [rbx + 16]
   sub ecx, eax
   jle .done                       ; ecx = free space
   cmp r15d, 2
@@ -399,7 +469,7 @@ PROC align_line
   je .justify
   sar ecx, 1
 .right:
-  mov [rbx + 16], ecx
+  add [rbx + 16], ecx
   EPILOG
 .justify:
   mov eax, [rbx + 4]              ; the last line of a paragraph stays ragged
@@ -429,6 +499,18 @@ PROC align_line
 .done:
   EPILOG
 ENDPROC align_line
+
+; para_width(rdi=paragraph start) -> eax=room for its text
+PROC para_width
+  call style_at
+  mov ecx, [wrap_w]
+  test eax, ST_LIST
+  jz .done
+  sub ecx, LIST_INDENT
+.done:
+  mov eax, ecx
+  EPILOG
+ENDPROC para_width
 
 ; add_line(rdi=start, rsi=end)
 PROC add_line
@@ -487,6 +569,7 @@ LEAF font_param
   and eax, 7
   lea rcx, [size_px]
   movzx eax, byte [rcx + rax]
+  call scale
   and edi, ST_BOLD | ST_ITALIC
   shl edi, 16
   or eax, edi
@@ -495,13 +578,13 @@ LEAF font_param
 ; run_end(rdi=pos, rsi=limit) -> rax=end of the run of equal style at pos
 LEAF run_end
   mov r8, [styles]
-  mov cl, [r8 + rdi]
+  mov cx, [r8 + rdi * 2]
   mov rax, rdi
 .next:
   inc rax
   cmp rax, rsi
   jae .done
-  cmp [r8 + rax], cl
+  cmp [r8 + rax * 2], cx
   je .next
 .done:
   ret
@@ -519,7 +602,7 @@ PROC width_of
   call run_end
   mov r15, rax
   mov rax, [styles]
-  movzx edi, byte [rax + r12]
+  movzx edi, word [rax + r12 * 2]
   call font_param
   mov edx, eax
   mov rdi, [text]
@@ -544,8 +627,10 @@ PROC layout, 16
   mov ecx, 32
   cmp eax, ecx
   cmovl eax, ecx
-  mov [LOC], eax                  ; wrap width
   mov [wrap_w], eax
+  xor edi, edi
+  call para_width
+  mov [LOC], eax                  ; wrap width of this paragraph
   xor r12d, r12d                  ; position
   xor r13d, r13d                  ; line start
   xor r14d, r14d                  ; x
@@ -564,6 +649,9 @@ PROC layout, 16
   mov r13, r12
   xor r14d, r14d
   xor r15d, r15d
+  mov rdi, r12
+  call para_width
+  mov [LOC], eax
   jmp .next
 .glyph:
   mov ebx, eax
@@ -1298,6 +1386,21 @@ PROC cli
   call str_eq
   test eax, eax
   jnz .edit
+  mov rdi, r12
+  lea rsi, [c_render]
+  call str_eq
+  test eax, eax
+  jz .export
+  cmp byte [r14], 0
+  je .usage
+  mov rdi, r14
+  call render_to
+  test eax, eax
+  jz .ok
+  lea rdi, [e_write]
+  call fail_with
+  EPILOG
+.export:
 
   cmp byte [r14], 0               ; export
   je .usage
@@ -1415,7 +1518,7 @@ PROC restyle, 32
   call run_end
   mov r14, rax
   mov rax, [styles]
-  movzx edi, byte [rax + r12]
+  movzx edi, word [rax + r12 * 2]
   mov esi, [LOC]
   mov edx, [LOC + 4]
   call new_style
@@ -1450,7 +1553,7 @@ PROC toggle
   call sync_text
   mov rax, [styles]
 .all:
-  test [rax + r12], bl
+  test [rax + r12 * 2], bx
   jz .set
   inc r12
   cmp r12, r13
@@ -1675,10 +1778,19 @@ PROC dialog_done
   EPILOG
 ENDPROC dialog_done
 
-; align_paragraphs(edi=0..3): the paragraphs touched by the selection
-PROC align_paragraphs, 16
+; align_paragraphs(edi=0..3)
+PROC align_paragraphs
   shl edi, 6
-  mov [LOC], edi
+  mov esi, edi
+  mov edi, ST_ALIGN
+  call para_attr
+  EPILOG
+ENDPROC align_paragraphs
+
+; para_attr(edi=mask, esi=bits): the paragraphs touched by the selection
+PROC para_attr, 16
+  mov [LOC], esi
+  mov [LOC + 4], edi
   mov dword [nkeys], 0
   call sync_text
   call selection
@@ -1700,7 +1812,9 @@ PROC align_paragraphs, 16
   jne .forward
 .bounded:
   call current_style              ; also for text typed next
-  and eax, ~ST_ALIGN
+  mov ecx, [LOC + 4]
+  not ecx
+  and eax, ecx
   or eax, [LOC]
   mov [typing], eax
   cmp r12, r13
@@ -1713,8 +1827,10 @@ PROC align_paragraphs, 16
   call run_end
   mov r14, rax
   mov rax, [styles]
-  movzx ecx, byte [rax + r12]
-  and ecx, ~ST_ALIGN
+  movzx ecx, word [rax + r12 * 2]
+  mov edx, [LOC + 4]
+  not edx
+  and ecx, edx
   or ecx, [LOC]
   mov rdi, [doc]
   mov rsi, r12
@@ -1728,7 +1844,86 @@ PROC align_paragraphs, 16
   mov dword [last_kind], KIND_OTHER
 .done:
   EPILOG
-ENDPROC align_paragraphs
+ENDPROC para_attr
+
+; toggle_list(edi=1 bullets, 2 numbers): pressing it again removes the list
+PROC toggle_list
+  mov ebx, edi
+  shl ebx, 11
+  call sync_text
+  call current_style
+  and eax, ST_LIST
+  cmp eax, ebx
+  jne .set
+  xor ebx, ebx
+.set:
+  mov edi, ST_LIST
+  mov esi, ebx
+  call para_attr
+  EPILOG
+ENDPROC toggle_list
+
+; cycle_spacing(): 1.0 -> 1.15 -> 1.5 -> 2.0 -> 1.0
+PROC cycle_spacing
+  call sync_text
+  call current_style
+  add eax, 1 << 13
+  and eax, ST_SPACING
+  mov esi, eax
+  mov edi, ST_SPACING
+  call para_attr
+  EPILOG
+ENDPROC cycle_spacing
+
+; extra_command(edi=CMD_*): ribbon commands without a shortcut
+PROC extra_command
+  mov ebx, edi
+  mov dword [nkeys], 0
+  mov dword [scrolled], 0
+  call dlg_active
+  test eax, eax
+  jnz .done
+  cmp ebx, CMD_BULLETS
+  jne .not_bullets
+  mov edi, 1
+  call toggle_list
+  EPILOG
+.not_bullets:
+  cmp ebx, CMD_NUMBERS
+  jne .not_numbers
+  mov edi, 2
+  call toggle_list
+  EPILOG
+.not_numbers:
+  cmp ebx, CMD_SPACING
+  jne .not_spacing
+  call cycle_spacing
+  EPILOG
+.not_spacing:
+  cmp ebx, CMD_ZOOMIN
+  jne .not_in
+  cmp dword [zoom_index], 3
+  jge .done
+  inc dword [zoom_index]
+  EPILOG
+.not_in:
+  cmp ebx, CMD_ZOOMOUT
+  jne .not_out
+  cmp dword [zoom_index], -1
+  jle .done
+  dec dword [zoom_index]
+  EPILOG
+.not_out:
+  sub ebx, CMD_COLOR
+  cmp ebx, 8
+  jae .done
+  mov esi, ebx
+  shl esi, 8
+  mov edi, ST_COLOR
+  call restyle
+.done:
+  EPILOG
+ENDPROC extra_command
 
 ; word_left(rdi=pos) / word_right(rdi=pos) -> rax (text synced)
 LEAF word_left
@@ -2187,6 +2382,11 @@ PROC ribbon_command
   call ui_set_tab
   EPILOG
 .command:
+  cmp edi, CMD_BULLETS
+  jb .shortcut
+  call extra_command
+  EPILOG
+.shortcut:
   cmp edi, CMD_SAVEAS
   jne .letter
   mov edi, 'S'
@@ -2327,7 +2527,7 @@ LEAF has_formatting
 .next:
   test rcx, rcx
   jz .no
-  cmp byte [rax + rcx - 1], 0
+  cmp word [rax + rcx * 2 - 2], 0
   jne .yes
   dec rcx
   jmp .next
@@ -2371,7 +2571,7 @@ PROC build_native
   sub rcx, r12
   mov [r14], ecx
   mov rdx, [styles]
-  movzx ecx, byte [rdx + r12]
+  movzx ecx, word [rdx + r12 * 2]
   mov [r14 + 4], ecx
   add r14, 8
   inc r15d
@@ -2816,6 +3016,27 @@ PROC key
   call delete_range
   jmp .done
 .enter:
+  call sync_text
+  mov rbx, [cursor]
+  mov rax, [text]
+  test rbx, rbx
+  jz .maybe_empty
+  cmp byte [rax + rbx - 1], 10
+  jne .newline
+.maybe_empty:
+  cmp rbx, [text_len]
+  jae .empty
+  cmp byte [rax + rbx], 10
+  jne .newline
+.empty:
+  call current_style
+  test eax, ST_LIST
+  jz .newline
+  mov edi, ST_LIST
+  xor esi, esi
+  call para_attr
+  jmp .done
+.newline:
   mov edi, 10
   call type_char
 .done:
@@ -2942,6 +3163,99 @@ PROC draw_bar, 16
   EPILOG
 ENDPROC draw_bar
 
+; colour_of(edi=style) -> eax ; changes only rax and r11, so callers may keep
+; argument registers across the call
+LEAF colour_of
+  mov eax, edi
+  shr eax, 8
+  and eax, 7
+  jz .ink
+  lea r11, [g_palette]
+  mov eax, [r11 + rax * 4]
+  ret
+.ink:
+  mov eax, INK
+  ret
+
+; list_number(rdi=paragraph start) -> eax: its place in the numbered list
+LEAF list_number
+  mov eax, 1
+  mov r8, [text]
+  mov r9, [styles]
+.previous:
+  test rdi, rdi
+  jz .done
+  dec rdi                          ; the newline before it
+.start:
+  test rdi, rdi
+  jz .check
+  cmp byte [r8 + rdi - 1], 10
+  je .check
+  dec rdi
+  jmp .start
+.check:
+  movzx ecx, word [r9 + rdi * 2]
+  and ecx, ST_LIST
+  cmp ecx, 2 << 11
+  jne .done
+  inc eax
+  jmp .previous
+.done:
+  ret
+
+; draw_marker(rdi=line, esi=baseline): bullet or number of a list item
+PROC draw_marker, 16
+  mov [LOC], esi
+  LINE_PTR rbx, rdi
+  mov r12d, [rbx]
+  test r12, r12
+  jz .first
+  mov rax, [text]
+  cmp byte [rax + r12 - 1], 10
+  jne .done                        ; a wrapped line has no marker
+.first:
+  mov rdi, r12
+  call style_at
+  mov r13d, eax
+  test r13d, ST_LIST
+  jz .done
+  mov edi, r13d
+  and edi, ~(ST_BOLD | ST_ITALIC)
+  call font_param
+  mov rdi, [cmds]
+  mov esi, eax
+  call cmd_font_size
+  lea r14, [s_bullet]
+  mov r15d, 3                      ; bytes
+  mov eax, r13d
+  and eax, ST_LIST
+  cmp eax, 2 << 11
+  jne .draw
+  mov rdi, r12
+  call list_number
+  mov esi, eax
+  lea rdi, [marker]
+  call fmt_dec
+  mov byte [rax], '.'
+  inc rax
+  lea r14, [marker]
+  mov r15, rax
+  sub r15, r14
+.draw:
+  mov edi, r13d
+  call colour_of
+  mov r9d, eax
+  mov rdi, [cmds]
+  mov esi, [rbx + 16]
+  add esi, MARGIN - LIST_INDENT + 6
+  mov edx, [LOC]
+  mov rcx, r14
+  mov r8, r15
+  call cmd_text
+.done:
+  EPILOG
+ENDPROC draw_marker
+
 ; draw_line(rdi=line, esi=top): each run in its own face and size
 PROC draw_line, 48
   mov [LOC], esi
@@ -2959,6 +3273,9 @@ PROC draw_line, 48
   div ecx
   add eax, [LOC]
   mov [LOC + 4], eax              ; baseline
+  mov rdi, [LOC + 16]
+  mov esi, eax
+  call draw_marker
 .run:
   cmp r12, r13
   jae .done
@@ -2983,7 +3300,7 @@ PROC draw_line, 48
   mov r14, rcx
 .have_end:
   mov rax, [styles]
-  movzx r15d, byte [rax + r12]
+  movzx r15d, word [rax + r12 * 2]
   mov edi, r15d
   call font_param
   mov rdi, [cmds]
@@ -2996,7 +3313,10 @@ PROC draw_line, 48
   add rcx, r12
   mov r8, r14
   sub r8, r12
-  mov r9d, INK
+  mov edi, r15d
+  call colour_of
+  mov r9d, eax
+  mov rdi, [cmds]
   call cmd_text
   mov rdi, r12
   mov rsi, r14
@@ -3011,7 +3331,10 @@ PROC draw_line, 48
   add edx, 2
   mov ecx, eax
   mov r8d, 1
-  mov r9d, INK
+  mov edi, r15d
+  call colour_of
+  mov r9d, eax
+  mov rdi, [cmds]
   call cmd_rect
 .advance:
   mov r12, r14
@@ -3081,9 +3404,58 @@ PROC update_title
   EPILOG
 ENDPROC update_title
 
+; surface_now() -> rax=the surface to draw on
+PROC surface_now
+  cmp dword [offscreen], 0
+  jne .image
+  call win_surface
+  EPILOG
+.image:
+  lea rax, [canvas]
+  EPILOG
+ENDPROC surface_now
+
+; render_to(rdi=path) -> eax=0 on success
+PROC render_to
+  mov r12, rdi
+  mov edi, 800 * 600 * 4
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov [canvas + SF_PIXELS], rax
+  mov dword [canvas + SF_W], 800
+  mov dword [canvas + SF_H], 600
+  mov dword [canvas + SF_STRIDE], 800
+  mov dword [offscreen], 1
+  mov dword [mouse_x], -1
+  mov dword [mouse_y], -1
+  call cmd_new
+  mov [cmds], rax
+  test rax, rax
+  jz .fail
+  call redraw
+  mov edi, 800 * 600 * 4 + 54
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov r13, rax
+  lea rdi, [canvas]
+  mov rsi, rax
+  call gfx_bmp_encode
+  mov rdi, r12
+  mov rsi, r13
+  mov rdx, rax
+  call pal_write_file
+  xor eax, 1
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC render_to
+
 ; redraw(): lay out, keep the cursor visible, paint the whole window
 PROC redraw
-  call win_surface
+  call surface_now
   mov ecx, [rax + SF_W]
   mov [view_w], ecx
   mov ecx, [rax + SF_H]
@@ -3228,17 +3600,20 @@ PROC redraw
   mov esi, [view_w]
   mov edx, [view_h]
   call dlg_draw
-  call update_title
-  call win_surface
+  call surface_now
   mov rsi, rax
   mov rdi, [cmds]
   xor edx, edx
   call gfx_execute
+  cmp dword [offscreen], 0
+  jne .shown
+  call update_title
   xor edi, edi
   xor esi, esi
   mov edx, [view_w]
   mov ecx, [view_h]
   call win_present
+.shown:
   EPILOG
 ENDPROC redraw
 
@@ -3320,7 +3695,7 @@ PROC open_document
   jae .runs_checked
   mov ebx, [r15 + rax * 8 + 4]
   add rdx, rbx
-  cmp dword [r15 + rax * 8 + 8], 256
+  cmp dword [r15 + rax * 8 + 8], 0x8000
   jae .fail
   inc eax
   jmp .check_run
@@ -3576,6 +3951,7 @@ PROC app_main, 48
   COMMAND c_read
   COMMAND c_edit
   COMMAND c_export
+  COMMAND c_render
 
   mov rdi, r12
   lea rsi, [arg_script]

@@ -12,6 +12,16 @@ light: dd 0xFFFFFFFF, 0xFF1E1E1E, 0xFF2B579A, 0xFFB4D5FE, 0xFFF3F2F1, 0xFF201F1E
 dark:  dd 0xFF1E1E1E, 0xFFE4E4E4, 0xFF6CA0E8, 0xFF264F78, 0xFF2B2B2B, 0xFFE4E4E4
        dd 0xFF3F4A5C, 0xFF454545, 0xFF1F3A5F, 0xFFF0F0F0, 0xFF9A9A9A, 0xFF1F3A5F
 
+section .rodata
+align 4
+global g_palette
+%ifndef WIN64
+global g_palette:data hidden
+%endif
+; text colours; index 0 means the theme's ink
+g_palette: dd 0xFF000000, 0xFFC00000, 0xFFE36C09, 0xFF00803C
+           dd 0xFF1F6FC4, 0xFF7030A0, 0xFF7F7F7F, 0xFFB58900
+
 section .data
 align 4
 global g_tokens

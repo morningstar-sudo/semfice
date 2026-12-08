@@ -10,7 +10,9 @@ opened now says so instead of closing.
 
 **Ribbon** with Home and View tabs, light and dark theme (`Ctrl+T`).
 
-**Fixed:** on Windows the window stayed on top of all other windows.
+**Colour, lists, spacing, zoom:** eight text colours, bullet and numbered
+lists and line spacing (Layout tab), zoom 75-200% (View tab), all kept in
+`.adoc` and in the PDF. `word render FILE OUT.bmp` draws the window to an image.
 
 **Paragraphs:** left, centre, right and justified (`Ctrl+L` `M` `R` `J`, or the
 Layout tab), also in the PDF.
@@ -35,7 +37,7 @@ face used is embedded whole, about 600 KB apiece.
 **Command line** (no window, for scripts and agents):
 `word read FILE`, `word edit FILE FIND REPLACE`, `word export FILE OUT.pdf`.
 
-**Not yet:** font choice, text colour, lists, page view, slides, spreadsheet.
+**Not yet:** font choice, page view, slides, spreadsheet.
 
 On Linux, copied text is lost when `word` closes unless a clipboard manager
 is running (normal X11 behaviour).
