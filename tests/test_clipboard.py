@@ -16,7 +16,8 @@ usable = os.name == "nt" or bool(os.environ.get("DISPLAY") and shutil.which("xcl
 system_clipboard = pytest.mark.skipif(not (allowed and usable), reason="would touch the clipboard")
 
 SMALL = "Sao chép: Tiếng Việt ✓\nhai dòng 🙂"
-LARGE = "".join(f"dòng {i:06} của một đoạn rất dài\n" for i in range(12000))   # > 256 KB
+LARGE = "".join(f"dòng {i:06} của một đoạn rất dài\n" for i in range(27000))   # > 1 MB
+assert len(LARGE.encode()) > 1_000_000
 
 
 def other_set(data, tmp_path):

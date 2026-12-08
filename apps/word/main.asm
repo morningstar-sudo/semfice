@@ -8,7 +8,7 @@
 ; Headless (no window; result on stdout, errors on stderr, non-zero exit):
 ;   word read FILE               print the text
 ;   word edit FILE FIND REPLACE  replace every match (ignoring case), save
-;   word export FILE OUT.pdf     write a PDF
+;   word export FILE [-o] OUT.pdf  write a PDF
 ;   word render FILE OUT.bmp     draw the 800x600 window into an image
 ;   word --script KEYS FILE      apply a key script without a window, save
 ;   word --keytest FILE          window test: inject keys, save
@@ -168,6 +168,7 @@ s_empty:    db 0
 c_read:     db "read", 0
 c_edit:     db "edit", 0
 c_export:   db "export", 0
+c_dash_o:   db "-o", 0
 c_render:   db "render", 0
 plugin_pdf: db "plugins/pdf", 0
 n_abi:      db "sf_abi", 0
@@ -1401,6 +1402,13 @@ PROC cli
   call fail_with
   EPILOG
 .export:
+  mov rdi, r14
+  lea rsi, [c_dash_o]
+  call str_eq
+  test eax, eax
+  jz .output
+  mov r14, r15
+.output:
 
   cmp byte [r14], 0               ; export
   je .usage

@@ -196,3 +196,102 @@ def test_unopenable_file_shows_a_window_and_is_untouched(tmp_path):
         app.wait()
     assert bad.read_bytes() == b"caf\xe9\n"
     assert not list(tmp_path.glob("crash-*.log"))
+
+
+# ---- MVP matrix, stage 2 (see docs/MVP_TESTS.md) ----------------------------
+
+def test_t2_1_piece_table_stress_50000_operations(lib):
+    """The flat piece table; the B-tree itself does not exist yet."""
+    import ctypes
+    import random
+
+    p, n = ctypes.c_void_p, ctypes.c_size_t
+    lib.of_pt_new.restype, lib.of_pt_new.argtypes = p, [p, n]
+    lib.of_pt_free.argtypes = [p]
+    lib.of_pt_insert.argtypes = [p, n, ctypes.c_char_p, n, ctypes.c_uint32]
+    lib.of_pt_delete.argtypes = [p, n, n]
+    for name in ("of_pt_length", "of_pt_newlines"):
+        getattr(lib, name).restype, getattr(lib, name).argtypes = n, [p]
+    lib.of_pt_read.restype, lib.of_pt_read.argtypes = n, [p, n, p, n]
+    rng = random.Random(21)
+    table, model = lib.of_pt_new(None, 0), bytearray()
+    for step in range(50_000):
+        pos = rng.randrange(len(model) + 1)
+        if model and (rng.random() < 0.45 or len(model) > 4000):
+            count = rng.randrange(0, min(12, len(model) - pos) + 1)
+            assert lib.of_pt_delete(table, pos, count)
+            del model[pos:pos + count]
+        else:
+            piece = rng.choice([b"a", b"bc", b"\n", "ệ".encode(), b"xyz\nq"])
+            assert lib.of_pt_insert(table, pos, piece, len(piece), rng.randrange(2))
+            model[pos:pos] = piece
+        assert lib.of_pt_length(table) == len(model)
+        if step % 500 == 0 or step == 49_999:
+            out = ctypes.create_string_buffer(len(model) + 1)
+            assert lib.of_pt_read(table, 0, out, len(model)) == len(model)
+            assert out.raw[:len(model)] == bytes(model)
+            assert lib.of_pt_newlines(table) == model.count(b"\n")
+    lib.of_pt_free(table)
+
+
+@pytest.mark.skip(reason="T2.1 B-tree and T2.2 copy-on-write/epoch reclamation are not implemented")
+def test_t2_2_snapshots_while_editing():
+    pass
+
+
+def test_t2_3_backspace_undo_redo_on_vietnamese(tmp_path):
+    word = "Việt"
+    assert text(tmp_path, word + BACK, b"") == "Việ"
+    assert text(tmp_path, word + BACK + "\x1bz", b"") == word
+    assert text(tmp_path, word + BACK + "\x1bz\x1by", b"") == "Việ"
+    # a decomposed letter goes as a whole
+    assert text(tmp_path, END + BACK, "Vie\u0302\u0323".encode()) == "Vi"
+
+
+def hundred_pages(path):
+    import struct
+
+    body = "".join(f"Đoạn {i}: tiếng Việt có dấu, chữ đậm và nghiêng trong một dòng dài vừa phải.\n"
+                   for i in range(4600)) + "KẾT"
+    raw = body.encode()
+    half = len(body[:len(body) // 2].encode())
+    path.write_bytes(b"SFDOC1\0\0" + struct.pack("<Q", len(raw)) + raw + struct.pack("<I", 2)
+                     + struct.pack("<IIII", half, 1, len(raw) - half, 2 | (3 << 6)))
+    return body
+
+
+def test_t2_4_hundred_pages_open_and_save_quickly(tmp_path):
+    import time
+
+    source = tmp_path / "long.adoc"
+    body = hundred_pages(source)
+    best = 10.0
+    for round_ in range(5):                    # the best of five: CI is noisy
+        old, new = ("KẾT", "HẾT") if round_ % 2 == 0 else ("HẾT", "KẾT")
+        start = time.perf_counter()
+        p = subprocess.run([EXE, "edit", str(source), old, new], cwd=tmp_path, timeout=30)
+        best = min(best, time.perf_counter() - start)
+        assert p.returncode == 0
+    assert best < 0.1, f"open + save took {best * 1000:.0f} ms"
+    out = subprocess.run([EXE, "read", str(source)], cwd=tmp_path, capture_output=True, timeout=30)
+    assert out.stdout.decode() == body.replace("KẾT", "HẾT")
+
+
+@pytest.mark.skip(reason="T2.4: `word read` prints plain text; Markdown output is not implemented")
+def test_t2_4_read_as_markdown():
+    pass
+
+
+def test_t2_5_export_with_dash_o(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    source = tmp_path / "s.txt"
+    source.write_text("Tiếng Việt có dấu: đường, nghiêng, ỹ.", encoding="utf-8")
+    p = subprocess.run([EXE, "export", str(source), "-o", str(tmp_path / "out.pdf")], cwd=tmp_path, timeout=30)
+    assert p.returncode == 0
+    reader = pypdf.PdfReader(str(tmp_path / "out.pdf"), strict=True)
+    assert reader.pages[0].extract_text().strip() == "Tiếng Việt có dấu: đường, nghiêng, ỹ."
+
+
+@pytest.mark.skip(reason="T2.5: fonts are embedded whole; subsetting is not implemented")
+def test_t2_5_font_is_subset():
+    pass

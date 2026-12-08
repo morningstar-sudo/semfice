@@ -248,6 +248,34 @@ PROC arena_alloc
   EPILOG
 ENDPROC arena_alloc
 
+; arena_alloc_aligned(rdi=arena, rsi=n, rdx=alignment, a power of two up to
+; 4096) -> rax or 0
+PROC arena_alloc_aligned
+  mov r12, rdx
+  lea rax, [rdx - 1]
+  test rdx, rax
+  jnz .fail
+  cmp rdx, 4096
+  ja .fail
+  test rdx, rdx
+  jz .fail
+  mov rax, MAX_REQUEST
+  cmp rsi, rax
+  ja .fail
+  add rsi, r12
+  call arena_alloc
+  test rax, rax
+  jz .done
+  lea rax, [rax + r12 - 1]
+  neg r12
+  and rax, r12
+.done:
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC arena_alloc_aligned
+
 ; arena_reset(rdi=arena): keep chunks, start again from the first
 LEAF arena_reset
   mov rax, [rdi + A_FIRST]
@@ -286,5 +314,6 @@ EXPORT of_heap_free, heap_free
 EXPORT of_heap_realloc, heap_realloc
 EXPORT of_arena_new, arena_new
 EXPORT of_arena_alloc, arena_alloc
+EXPORT of_arena_alloc_aligned, arena_alloc_aligned
 EXPORT of_arena_reset, arena_reset
 EXPORT of_arena_destroy, arena_destroy

@@ -1,7 +1,8 @@
 # semfice
 
 An office suite (word processor, slides, spreadsheet) written in x86-64
-assembly, with a self-drawn UI. Windows and Linux. See [PLAN.md](PLAN.md).
+assembly, with a self-drawn UI. Windows and Linux. See [PLAN.md](PLAN.md) and
+the MVP test matrix in [docs/MVP_TESTS.md](docs/MVP_TESTS.md).
 
 ## Build and test
 

@@ -39,7 +39,7 @@ jobs:
       - name: Build both targets (cross-compile check)
         run: /usr/bin/python3 build/build.py linux win64
       - name: Test
-        run: xvfb-run -a /usr/bin/python3 -m pytest -q
+        run: xvfb-run -a /usr/bin/python3 -m pytest -q -rs
       - name: Package and try the package
         run: |
           /usr/bin/python3 build/package.py linux
@@ -79,7 +79,7 @@ jobs:
           unzip -q nasm.zip -d .tools
           pip install -q --target .tools/pydeps -r build/requirements.txt
       - name: Test
-        run: python -m pytest -q
+        run: python -m pytest -q -rs
       - name: Package and try the package
         shell: bash
         run: |

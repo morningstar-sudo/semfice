@@ -1,0 +1,74 @@
+# Ma trận chức năng và test MVP
+
+Mỗi mã test là một hàm pytest, chạy trên GitHub Actions cho Windows và Linux.
+**Đạt** = có test thật và đang pass. **Một phần** = pass cho phần đã có, phần còn lại ghi rõ. **Chưa** = test bị `skip` kèm lý do (CI in lý do bằng `-rs`), không có gì giả pass.
+
+## Giai đoạn 0: nền móng
+
+| ID | Test | Trạng thái | File | Ghi chú |
+|---|---|---|---|---|
+| T0.1 | Giữ thanh ghi qua ranh giới ABI | Đạt | `test_stage0.py` | Tự đặt giá trị canh vào thanh ghi rồi gọi hàm export bằng ABI của OS |
+| T0.2 | Frame 64 KB | Đạt | `test_stage0.py` | Cả trên thread mới |
+| T0.3 | Free-list và Arena | Đạt | `test_stage0.py` | Heap căn 16 byte; arena căn tới 4096 |
+| T0.4 | TLS cô lập giữa các thread | Đạt | `test_stage0.py` | |
+| T0.5 | Crash null 3 tầng | Đạt | `test_crash.py` | |
+| T0.6 | Tràn stack thật | Đạt | `test_crash.py` | |
+| T0.7 | Framebuffer, dirty-rect, golden | Đạt | `test_window.py`, `test_render.py` | Đọc lại pixel từ màn hình; cả đường `PutImage` |
+| T0.8 | Clipboard 1 MB | Đạt | `test_clipboard.py` | Đối chiếu với `xclip` / PowerShell; chỉ chạy trên CI |
+
+Khác với danh sách chức năng đề ra:
+- X11 chưa dùng `BIG-REQUESTS` (chia dải `PutImage`) và dùng `shmget` thay vì `memfd_create` + `ShmAttachFd`.
+- Windows dùng `SetDIBitsToDevice` thay cho `StretchDIBits`.
+- Chưa có arena riêng gắn sẵn cho từng thread (`ThreadContext.scratch_arena` còn trống).
+
+## Giai đoạn 1: đồ họa, Unicode, bộ gõ, UI
+
+| ID | Test | Trạng thái | File | Ghi chú |
+|---|---|---|---|---|
+| T1.1 | SSE2 và AVX2 khớp nhau | **Chưa** | `test_stage1.py` | Chưa có đường AVX2 |
+| T1.2 | UAX #29 | Đạt | `test_grapheme.py` | Bộ test chính thức Unicode 16.0 |
+| T1.3 | UAX #14 | **Chưa** | `test_stage1.py` | Đang ngắt dòng theo khoảng trắng |
+| T1.4 | Telex và VNI | Đạt | `test_stage1.py`, `test_ime.py` | |
+| T1.5 | String Interning Pool | Đạt | `test_stage1.py` | |
+| T1.6 | Golden rasterizer + TTF | Một phần | `test_stage1.py` | Chưa có lệnh vẽ path/Bézier riêng (Bézier chỉ qua glyph) |
+| T1.7 | Ribbon hai theme, hover | Đạt | `test_stage1.py` | So pixel thay vì hash command buffer |
+
+Chức năng còn thiếu: chuẩn hoá NFC/NFD, so hash dirty-rect, hình bo góc, đường thẳng, `kern`, quét font hệ thống, split button / combo / gallery / textbox widget.
+
+## Giai đoạn 2: Word
+
+| ID | Test | Trạng thái | File | Ghi chú |
+|---|---|---|---|---|
+| T2.1 | Stress piece table 50.000 thao tác | Một phần | `test_word.py` | Bảng phẳng; **chưa có B-Tree**. Dùng `random` thay cho `hypothesis` |
+| T2.2 | CoW và epoch reclamation | **Chưa** | `test_word.py` | |
+| T2.3 | Undo/redo, xoá theo cụm ký tự | Đạt | `test_word.py` | |
+| T2.4 | 100 trang `.adoc` dưới 100 ms | Một phần | `test_word.py` | Mở + lưu đạt. `word read` ra văn bản thuần, **chưa ra Markdown** |
+| T2.5 | Xuất PDF, subset font | Một phần | `test_word.py` | PDF hợp lệ, trích đúng tiếng Việt; **chưa subset** (~600 KB mỗi kiểu chữ) |
+
+Chức năng còn thiếu: chọn font, thụt lề, phân trang trên màn hình (A4/Letter, lề), JSON/Markdown cho CLI.
+
+Hiệu năng ghi nhận: vẽ lại cửa sổ với tài liệu 100 trang mất khoảng 35 ms (bản debug), vì dàn trang toàn bộ sau mỗi phím.
+
+## Giai đoạn 3: Slides
+
+| ID | Test | Trạng thái |
+|---|---|---|
+| T3.1 | Thao tác slide và đối tượng | **Chưa** (mới có vẽ ellipse) |
+| T3.2 | `.asld`, thumbnail, PDF | **Chưa** |
+
+## Giai đoạn 4: Excel
+
+| ID | Test | Trạng thái |
+|---|---|---|
+| T4.1 | Chunk 64×64 và nâng cấp | **Chưa** |
+| T4.2 | Toạ độ 32-bit, cột quá `XFD` | **Chưa** |
+| T4.3 | `SUM` / `AVERAGE` AVX2 | **Chưa** |
+| T4.4 | Đồ thị phụ thuộc, tham chiếu vòng | **Chưa** |
+| T4.5 | Dán công thức tương đối | **Chưa** |
+| T4.6 | `excel eval` và CSV | **Chưa** |
+
+Đính chính cho T4.2: cột thứ 50.000 có tên **`BUYB`** (`BWRP` là cột 51.184).
+
+## Cập nhật ảnh golden
+
+Chỉ khi cố ý đổi giao diện: chạy `SEMFICE_UPDATE_GOLDEN=1 python -m pytest`, **mở ảnh ra xem**, rồi mới commit `tests/golden/`.
