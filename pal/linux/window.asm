@@ -31,7 +31,7 @@ extern fmt_str
 section .rodata
 align 4
 ; keysyms in the order of K_LEFT .. K_ENTER
-sym_table: dd 0xFF51, 0xFF53, 0xFF52, 0xFF54, 0xFF50, 0xFF57, 0xFFFF, 0xFF08, 0xFF0D
+sym_table: dd 0xFF51, 0xFF53, 0xFF52, 0xFF54, 0xFF50, 0xFF57, 0xFFFF, 0xFF08, 0xFF0D, 0xFF1B
 e_display:   db "DISPLAY=", 0
 e_xauth:     db "XAUTHORITY=", 0
 e_home:      db "HOME=", 0
@@ -269,7 +269,7 @@ PROC x_key
   cmp [r8 + rcx * 4], eax
   je .is_special
   inc ecx
-  cmp ecx, 9
+  cmp ecx, 10
   jb .special
   cmp eax, 0xFF8D                 ; keypad Enter
   jne .not_kp_enter

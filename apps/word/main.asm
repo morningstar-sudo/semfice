@@ -4,10 +4,13 @@
 ;   word --keytest FILE          window test: inject keys, save
 ;   word --copy FILE             test: copy all of FILE, then keep serving
 ;   word --paste FILE            test: paste into FILE, save, exit
+; Ctrl+F find / Ctrl+H replace: Enter next or replace, Tab switches field,
+; Ctrl+A replaces all, Esc closes.
 ; Script bytes: 01 left 02 right 03 up 04 down 05 home 06 end 07 delete
 ;               08 backspace 0A enter 10 next input method, others typed.
 ;               1B c      Ctrl+c          1C m    Shift + motion m
 ;               1D x y    click at 4x,4y  1E x y  drag to 4x,4y
+;               1F        Escape
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 extern heap_alloc
@@ -49,6 +52,7 @@ extern win_close
 extern clip_set
 extern clip_get
 extern pal_print
+extern text_find
 
 %define FONT_PX     18
 %define LINE_H      26
@@ -68,6 +72,12 @@ extern pal_print
 %define KIND_TYPING  1
 %define KIND_ERASING 2
 
+; the find bar
+%define BAR_CLOSED  0
+%define BAR_FIND    1
+%define BAR_REPLACE 2
+%define FIELD_MAX   200
+
 section .rodata
 title:      db "semfice word", 0
 font_path:  db "assets/fonts/NotoSans-Regular.ttf", 0
@@ -78,6 +88,11 @@ arg_copy:   db "--copy", 0
 arg_paste:  db "--paste", 0
 s_ready:    db "ready", 10
 s_noclip:   db "Clipboard has no usable text", 0
+s_cannot:   db "Cannot open that file (unreadable, or not UTF-8 text)", 0
+s_notfound: db "Not found", 0
+s_find:     db "Find:", 0
+s_replace:  db "Replace with:", 0
+s_empty:    db 0
 ; status bar texts: length byte, then text
 s_off:      db "EN  (Ctrl+E)", 0
 s_telex:    db "Telex  (Ctrl+E)", 0
@@ -126,6 +141,12 @@ has_window: resd 1
 alignb 8
 local_clip: resq 1                ; stands in for the clipboard without a window
 local_len:  resq 1
+bar:        resd 1
+alignb 4
+query_len:  resd 1
+repl_len:   resd 1
+query:      resb FIELD_MAX + MAX_KEYS * 4 + 8
+repl:       resb FIELD_MAX + MAX_KEYS * 4 + 8
 
 section .text
 
@@ -518,9 +539,268 @@ PROC paste
   EPILOG
 ENDPROC paste
 
+; field() -> rax=buffer of the active field, rdx=its length variable
+LEAF field
+  lea rax, [query]
+  lea rdx, [query_len]
+  cmp dword [bar], BAR_REPLACE
+  jne .done
+  lea rax, [repl]
+  lea rdx, [repl_len]
+.done:
+  ret
+
+; open_bar(): Ctrl+F / Ctrl+H
+LEAF open_bar
+  mov dword [bar], BAR_FIND
+  mov dword [nkeys], 0
+  mov dword [query_len], 0
+  ret
+
+; bar_char(edi=codepoint): typing into the find bar, input method included
+PROC bar_char, 16
+  mov r12d, edi
+  mov qword [message], 0
+  cmp r12d, 9
+  jne .not_tab
+  mov dword [nkeys], 0
+  mov eax, [bar]
+  xor eax, BAR_FIND ^ BAR_REPLACE
+  mov [bar], eax
+  EPILOG
+.not_tab:
+  call field
+  mov r13, rax                    ; buffer
+  mov r14, rdx                    ; length variable
+  cmp dword [r14], FIELD_MAX
+  jae .done
+  cmp dword [ime], 0
+  je .plain
+  mov eax, r12d
+  or eax, 32
+  sub eax, 'a'
+  cmp eax, 25
+  ja .digit
+  cmp r12d, 0x80
+  jb .compose
+.digit:
+  cmp dword [ime], 2
+  jne .plain
+  cmp dword [nkeys], 0
+  je .plain
+  mov eax, r12d
+  sub eax, '0'
+  cmp eax, 9
+  ja .plain
+.compose:
+  cmp dword [nkeys], MAX_KEYS
+  jae .plain
+  cmp dword [nkeys], 0
+  jne .extend
+  mov eax, [r14]
+  mov [syl_start], rax
+.extend:
+  mov eax, [nkeys]
+  lea rcx, [keys]
+  mov [rcx + rax], r12b
+  inc dword [nkeys]
+  lea rdi, [keys]
+  mov esi, [nkeys]
+  mov edx, [ime]
+  lea rcx, [composed]
+  call ime_compose
+  mov ecx, eax                    ; composed bytes
+  mov rdi, r13
+  add rdi, [syl_start]
+  lea rsi, [composed]
+  rep movsb
+  add rax, [syl_start]
+  mov [r14], eax
+  EPILOG
+.plain:
+  mov dword [nkeys], 0
+  mov eax, [r14]
+  lea rsi, [r13 + rax]
+  mov edi, r12d
+  call utf8_encode
+  add [r14], eax
+.done:
+  EPILOG
+ENDPROC bar_char
+
+; find_from(rdi=start) -> rax=match start or -1, rdx=match end (text synced)
+PROC find_from
+  mov r8, rdi
+  mov rdi, [text]
+  mov rsi, [text_len]
+  lea rdx, [query]
+  mov ecx, [query_len]
+  call text_find
+  EPILOG
+ENDPROC find_from
+
+; find_next(): select the next match after the selection, wrapping around
+PROC find_next
+  mov dword [scrolled], 0
+  mov dword [last_kind], KIND_OTHER
+  call sync_text
+  call selection
+  mov rdi, rdx
+  call find_from
+  cmp rax, -1
+  jne .select
+  xor edi, edi
+  call find_from
+  cmp rax, -1
+  jne .select
+  lea rax, [s_notfound]
+  mov [message], rax
+  EPILOG
+.select:
+  mov [anchor], rax
+  mov [cursor], rdx
+  EPILOG
+ENDPROC find_next
+
+; replace_range(rdi=from, rsi=to): put the replacement there
+PROC replace_range
+  call delete_range
+  mov [cursor], rdi
+  EPILOG
+ENDPROC replace_range
+
+; replace_one(): replace the selected match, then move to the next one
+PROC replace_one
+  call sync_text
+  call selection
+  mov r12, rax
+  mov r13, rdx
+  cmp rax, rdx
+  je .next
+  mov rdi, rax
+  call find_from
+  cmp rax, r12
+  jne .next
+  cmp rdx, r13
+  jne .next
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov qword [anchor], -1
+  mov rdi, r12
+  mov rsi, r13
+  call delete_range
+  mov [cursor], r12
+  lea rdi, [repl]
+  mov esi, [repl_len]
+  call insert_bytes
+.next:
+  call find_next
+  EPILOG
+ENDPROC replace_one
+
+; replace_all(): every match, as a single undo step
+PROC replace_all
+  xor r12d, r12d                  ; search position
+  xor r13d, r13d                  ; replaced anything?
+.next:
+  call sync_text
+  mov rdi, r12
+  call find_from
+  cmp rax, -1
+  je .done
+  mov r14, rax
+  mov r15, rdx
+  test r13d, r13d
+  jnz .edit
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov r13d, 1
+  mov qword [anchor], -1
+.edit:
+  mov rdi, r14
+  mov rsi, r15
+  call delete_range
+  mov [cursor], r14
+  lea rdi, [repl]
+  mov esi, [repl_len]
+  call insert_bytes
+  mov r12, [cursor]               ; never search inside the replacement
+  jmp .next
+.done:
+  test r13d, r13d
+  jnz .out
+  lea rax, [s_notfound]
+  mov [message], rax
+.out:
+  mov dword [last_kind], KIND_OTHER
+  mov dword [scrolled], 0
+  EPILOG
+ENDPROC replace_all
+
+; bar_key(edi=key, esi=modifiers) -> eax=1 if the bar consumed it
+PROC bar_key
+  mov r12d, edi
+  mov dword [nkeys], 0
+  mov qword [message], 0
+  test esi, MOD_CTRL
+  jz .plain
+  cmp r12d, 'A'
+  je .all
+  cmp r12d, 'F'
+  je .reopen
+  cmp r12d, 'H'
+  je .reopen
+  xor eax, eax                    ; Ctrl+S, Ctrl+Z ... still work
+  EPILOG
+.all:
+  call replace_all
+  jmp .used
+.reopen:
+  call open_bar
+  jmp .used
+.plain:
+  cmp r12d, K_ESCAPE
+  jne .not_escape
+  mov dword [bar], BAR_CLOSED
+  jmp .used
+.not_escape:
+  cmp r12d, K_ENTER
+  jne .not_enter
+  cmp dword [bar], BAR_REPLACE
+  je .replace
+  call find_next
+  jmp .used
+.replace:
+  call replace_one
+  jmp .used
+.not_enter:
+  cmp r12d, K_BACK
+  jne .used                       ; other keys are ignored in the bar
+  call field
+  mov ecx, [rdx]
+.back:
+  test ecx, ecx
+  jz .shorten
+  dec ecx
+  mov r8b, [rax + rcx]
+  and r8b, 0xC0
+  cmp r8b, 0x80
+  je .back
+.shorten:
+  mov [rdx], ecx
+.used:
+  mov eax, 1
+  EPILOG
+ENDPROC bar_key
+
 ; type_char(edi=codepoint)
 PROC type_char, 16
   mov r12d, edi
+  cmp dword [bar], BAR_CLOSED
+  je .document
+  call bar_char
+  EPILOG
+.document:
   mov dword [warned], 0
   mov qword [message], 0
   mov dword [scrolled], 0
@@ -769,6 +1049,12 @@ ENDPROC save
 PROC key
   mov r12d, edi
   mov r13d, esi
+  cmp dword [bar], BAR_CLOSED
+  je .no_bar
+  call bar_key
+  test eax, eax
+  jnz .done
+.no_bar:
   mov dword [nkeys], 0            ; any command ends the syllable
   mov qword [message], 0
   test r13d, MOD_CTRL
@@ -789,6 +1075,13 @@ PROC key
   je .cut
   cmp r12d, 'V'
   je .paste
+  cmp r12d, 'F'
+  je .find
+  cmp r12d, 'H'
+  je .find
+  jmp .done
+.find:
+  call open_bar
   jmp .done
 .copy:
   call copy_selection
@@ -847,6 +1140,8 @@ PROC key
 .plain:
   mov dword [warned], 0
   mov dword [scrolled], 0
+  cmp r12d, K_ESCAPE
+  je .done
   cmp r12d, K_ENTER
   je .enter
   cmp r12d, K_BACK
@@ -1007,6 +1302,73 @@ PROC highlight, 16
   EPILOG
 ENDPROC highlight
 
+; draw_bar(): "Find: ...  Replace with: ..." in the status bar
+PROC draw_bar, 16
+  lea r15, [s_find]
+  lea r13, [query]
+  mov r14d, [query_len]
+  mov ebx, 12                     ; x
+  mov dword [LOC], BAR_FIND
+.field:
+  mov rdi, r15
+  mov esi, ebx
+  mov edx, [view_h]
+  sub edx, 7
+  mov ecx, PAPER
+  call draw_string
+  mov rdi, r15
+  call cstr_len
+  mov rdi, r15
+  mov rsi, rax
+  mov edx, 14
+  call text_measure
+  lea ebx, [rbx + rax + 8]
+  mov rdi, [cmds]
+  mov esi, ebx
+  mov edx, [view_h]
+  sub edx, 7
+  mov rcx, r13
+  mov r8d, r14d
+  mov r9d, PAPER
+  call cmd_text
+  mov rdi, r13
+  mov esi, r14d
+  mov edx, 14
+  call text_measure
+  add ebx, eax
+  mov eax, [LOC]
+  cmp eax, [bar]
+  jne .next
+  mov rdi, [cmds]                 ; caret of the active field
+  lea esi, [rbx + 1]
+  mov edx, [view_h]
+  sub edx, STATUS_H - 5
+  mov ecx, 2
+  mov r8d, STATUS_H - 10
+  mov r9d, PAPER
+  call cmd_rect
+.next:
+  cmp dword [LOC], BAR_FIND
+  jne .done
+  mov dword [LOC], BAR_REPLACE
+  lea r15, [s_replace]
+  lea r13, [repl]
+  mov r14d, [repl_len]
+  add ebx, 28
+  jmp .field
+.done:
+  mov rdi, [message]
+  test rdi, rdi
+  jz .out
+  lea esi, [rbx + 28]
+  mov edx, [view_h]
+  sub edx, 7
+  mov ecx, PAPER
+  call draw_string
+.out:
+  EPILOG
+ENDPROC draw_bar
+
 ; redraw(): lay out, keep the cursor visible, paint the whole window
 PROC redraw
   call win_surface
@@ -1125,6 +1487,11 @@ PROC redraw
   mov rdi, [cmds]
   mov esi, 14
   call cmd_font_size
+  cmp dword [bar], BAR_CLOSED
+  je .normal_status
+  call draw_bar
+  jmp .paint
+.normal_status:
   lea rdi, [s_off]
   cmp dword [ime], 1
   jne .not_telex
@@ -1246,6 +1613,8 @@ PROC run_script
   add r12, rdx
   cmp eax, 0x10
   je .toggle
+  cmp eax, 0x1F
+  je .escape
   cmp eax, 0x1B
   je .ctrl
   cmp eax, 0x1C
@@ -1285,6 +1654,11 @@ PROC run_script
 .toggle:
   mov edi, 'E'
   mov esi, MOD_CTRL
+  call key
+  jmp .next
+.escape:
+  mov edi, K_ESCAPE
+  xor esi, esi
   call key
   jmp .next
 .ctrl:
@@ -1387,7 +1761,17 @@ PROC app_main, 48
 .window:
   call open_document
   test eax, eax
+  jnz .opened
+  test r15d, r15d
+  jnz .bad_file                   ; test modes report with the exit code
+  lea rax, [s_empty]              ; no name, so nothing can overwrite it
+  mov [filename], rax
+  call open_document
+  test eax, eax
   jz .bad_file
+  lea rax, [s_cannot]
+  mov [message], rax
+.opened:
   call cmd_new
   mov [cmds], rax
   mov edi, 800

@@ -148,3 +148,47 @@ def test_mouse_click_and_drag(tmp_path):
     assert text(tmp_path, click(500, 55) + "|", doc) == "first line\nsecond line|\nthird"
     assert text(tmp_path, click(500, 400) + "!", doc) == "first line\nsecond line\nthird!"
     assert text(tmp_path, click(0, 56) + drag(0, 80) + "X", doc) == "first line\nXthird"
+
+
+ESC, TAB = "\x1f", "\t"
+
+
+def test_find_selects_matches_in_turn(tmp_path):
+    doc = b"one two three two"
+    assert text(tmp_path, ctrl("f") + "two" + ENTER + ESC + "X", doc) == "one X three two"
+    assert text(tmp_path, ctrl("f") + "two" + ENTER * 2 + ESC + "X", doc) == "one two three X"
+    assert text(tmp_path, ctrl("f") + "two" + ENTER * 3 + ESC + "X", doc) == "one X three two"
+    assert text(tmp_path, ctrl("f") + "zzz" + ENTER + ESC + "X", doc) == "Xone two three two"
+    assert text(tmp_path, ctrl("f") + "twx" + BACK + "o" + ENTER + ESC + "X", doc) == "one X three two"
+
+
+def test_find_ignores_case_and_accepts_vietnamese_input(tmp_path):
+    doc = "chào VIỆT Nam".encode()
+    assert text(tmp_path, IME + ctrl("f") + "vieetj" + ENTER + ESC + DEL, doc) == "chào  Nam"
+
+
+def test_replace_one_and_all(tmp_path):
+    doc = b"aXaXa"
+    replace = ctrl("h") + "a" + TAB + "bb"
+    assert text(tmp_path, replace + ENTER + ENTER, doc) == "bbXaXa"
+    assert text(tmp_path, replace + ctrl("a"), doc) == "bbXbbXbb"
+    assert text(tmp_path, replace + ctrl("a") + ESC + ctrl("z"), doc) == "aXaXa"
+    # a replacement containing the search text does not loop
+    assert text(tmp_path, ctrl("h") + "a" + TAB + "aa" + ctrl("a"), doc) == "aaXaaXaa"
+    assert text(tmp_path, ctrl("h") + "X" + TAB + ctrl("a"), doc) == "aaa"
+    assert text(tmp_path, ctrl("h") + TAB + "q" + ctrl("a"), doc) == "aXaXa"
+
+
+@needs_display
+def test_unopenable_file_shows_a_window_and_is_untouched(tmp_path):
+    bad = tmp_path / "latin1.txt"
+    bad.write_bytes(b"caf\xe9\n")
+    app = subprocess.Popen([EXE, str(bad)], cwd=tmp_path)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            app.wait(timeout=1.5)
+    finally:
+        app.kill()
+        app.wait()
+    assert bad.read_bytes() == b"caf\xe9\n"
+    assert not list(tmp_path.glob("crash-*.log"))

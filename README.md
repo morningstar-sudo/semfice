@@ -19,8 +19,10 @@ First slice of the word processor: plain UTF-8 text. `Ctrl+S` saves,
 `Ctrl+E` switches the input method (off, Telex, VNI). Leave it off if you use
 an input method of the OS such as Unikey.
 
+`Ctrl+F` / `Ctrl+H` find and replace.
+
 No formatting or pages yet. A file that is not
-valid UTF-8 is not opened (the program exits without a window).
+valid UTF-8 is not opened and is never overwritten.
 
 The bundled font is Noto Sans, under the SIL Open Font License
 (`assets/fonts/OFL.txt`).

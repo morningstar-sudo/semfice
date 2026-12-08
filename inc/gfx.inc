@@ -38,6 +38,7 @@
 %define K_DELETE  0x107
 %define K_BACK    0x108
 %define K_ENTER   0x109
+%define K_ESCAPE  0x10A
 %define MOD_CTRL  1
 %define MOD_SHIFT 2
 %endif
