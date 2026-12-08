@@ -75,9 +75,9 @@ Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + s
 
 Đã có thêm: kéo đổi độ rộng cột (lưu trong `.asht`), xuất PDF A4 ngang (`excel export`, `Ctrl+P`), chèn / xoá hàng cột (công thức tự dịch tham chiếu, undo được), định dạng ô (đậm, nghiêng, căn lề, màu chữ, màu nền, `0.00` / `#,##0` / `0%`).
 
-Đã có nhiều sheet (tối đa 32; thêm/xoá undo được).
+Đã có nhiều sheet (tối đa 32; thêm/xoá undo được) và công thức tham chiếu sheet khác (`Sheet2!A1`).
 
-Chức năng còn thiếu: công thức tham chiếu sheet khác, đặt tên sheet, mở file theo kiểu lazy mmap.
+Chức năng còn thiếu: đặt tên sheet tuỳ ý, mở file theo kiểu lazy mmap.
 
 Đính chính cho T4.2: cột thứ 50.000 có tên **`BUYB`** (`BWRP` là cột 51.184).
 

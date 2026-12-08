@@ -270,6 +270,23 @@ def test_typed_text_recreates_the_cell(sheet, lib):
         assert (sheet.value("B1")[0], sheet["B1"]) == (kind, shown), text
 
 
+def test_referenced_text_is_skipped_by_range_functions(sheet):
+    sheet["A1"], sheet["A2"], sheet["A3"], sheet["A4"] = "chữ", "TRUE", "5", "=1/0"
+    for formula, want in [("=SUM(A1)", "0"), ("=SUM(A1,A2,A3,A9)", "5"), ("=SUM((A1),A3)", "5"),
+                          ("=AVERAGE(A1,A3,A9)", "5"), ("=COUNT(A1,A2,A3,A9)", "1"), ("=MIN(A1,A3)", "5"),
+                          ("=MAX(A2,A9)", "0"), ("=SUM(A4)", "#DIV/0!"), ('=SUM("chữ")', "#VALUE!"),
+                          ("=SUM(A1&A1)", "#VALUE!"), ("=SUM(A2+1)", "2"), ("=ABS(A1)", "#VALUE!"),
+                          ('=COUNT("x",1)', "1")]:
+        sheet["C1"] = formula
+        assert sheet["C1"] == want, formula
+    sheet["B1"] = "=SUM(A3)"
+    sheet["A3"] = "=A5"
+    sheet["A5"] = "42"
+    assert sheet["B1"] == "42"                         # still a dependency
+    sheet["A5"] = "=B1"
+    assert sheet["B1"] == "#CYCLE!"
+
+
 def test_copying_constants(sheet):
     sheet["A1"], sheet["A2"] = "'007", "2.5"
     lib_copy(sheet, "A1", "B1")
@@ -858,3 +875,125 @@ def test_damaged_workbooks_are_refused(tmp_path, damage):
     bad.write_bytes(damage(good))
     excel("query", bad, code=1)
     excel("eval", bad, "--sheet", 3, "--get", "A1", code=1)
+
+
+def workbook(lib, count):
+    lib.of_sheet_link.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.of_sheet_set_id.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    sheets = [Sheet(lib) for _ in range(count)]
+    for number, sheet in enumerate(sheets, 1):
+        lib.of_sheet_set_id(sheet.handle, number)
+    pointers = (ctypes.c_void_p * count)(*(s.handle for s in sheets))
+    lib.of_sheet_link(pointers, count)
+    return sheets, pointers
+
+
+def test_formulas_across_sheets(lib):
+    (one, two, three), keep = workbook(lib, 3)
+    two["A1"], two["A2"], three["A1"] = 5, 7, "chữ"
+    for formula, want in [("=Sheet2!A1", "5"), ("=sheet2!A1+SHEET2!A2", "12"), ("=SUM(Sheet2!A1:A2)", "12"),
+                          ("=SUM(Sheet2!A1:A2, A9, Sheet3!A1)", "12"), ("=SUM(Sheet3!A1)", "0"), ("=Sheet3!A1&\"!\"", "chữ!"),
+                          ("=MAX(Sheet2!$A$1:$A$2)", "7"), ("=COUNT(Sheet1!B9)", "0"), ("=Sheet9!A1", "#REF!"),
+                          ("=SUM(Sheet9!A1:A5)", "#REF!"), ("=Sheet2!#REF!", "#REF!"), ("=#REF!+1", "#REF!"),
+                          ("=Sheet2!", "#ERROR!"), ("=Sheet2!5", "#ERROR!"), ("=Sheet2+1", "1")]:
+        one["C1"] = formula
+        assert one["C1"] == want, formula
+        assert one.input("C1") == formula
+    one["B1"] = "=Sheet2!A1*10"
+    two["A1"] = 100                                    # a change elsewhere is seen
+    assert one["B1"] == "1000"
+    for sheet in (one, two, three):
+        lib.of_sheet_free(sheet.handle)
+
+
+def test_chains_and_cycles_through_several_sheets(lib):
+    (one, two, three), keep = workbook(lib, 3)
+    one["A1"] = "=Sheet2!A1+1"
+    two["A1"] = "=Sheet3!A1+1"
+    three["A1"] = "5"
+    assert (one["A1"], two["A1"]) == ("7", "6")
+    three["A1"] = "=Sheet1!A1"
+    assert [s["A1"] for s in (one, two, three)] == ["#CYCLE!"] * 3
+    three["A1"] = "1"
+    assert one["A1"] == "3"
+    one["B1"] = "=SUM(Sheet2!B1:B3)"
+    two["B2"] = "=Sheet1!B1"
+    assert one["B1"] == "#CYCLE!" and two["B2"] == "#CYCLE!"
+    for sheet in (one, two, three):
+        lib.of_sheet_free(sheet.handle)
+
+
+@pytest.mark.parametrize("formula,own,want", [
+    ("=A5+Sheet2!A5+Sheet3!A5", 0, "=A6+Sheet2!A6+Sheet3!A5"),   # on the changing sheet (2)
+    ("=A5+Sheet2!A5+Sheet3!A5", 1, "=A5+Sheet2!A6+Sheet3!A5"),   # elsewhere
+    ("=SUM(Sheet3!A5:A9)+SUM(Sheet2!A5:A9)", 1, "=SUM(Sheet3!A5:A9)+SUM(Sheet2!A6:A10)"),
+    ("=SUM(A5 : B9)", 1, "=SUM(A5 : B9)"),
+])
+def test_only_references_to_the_changed_sheet_move(lib, formula, own, want):
+    lib.of_sheet_adjust.restype = ctypes.c_size_t
+    lib.of_sheet_adjust.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_void_p]
+    out = ctypes.create_string_buffer(400)
+    lib.of_sheet_adjust_scope(own, 2)
+    try:
+        n = lib.of_sheet_adjust(formula.encode(), len(formula), 0, 0, 1, out)
+    finally:
+        lib.of_sheet_adjust_scope(0, 0)
+    assert out.raw[:n].decode() == want
+
+
+def get(path, sheet, cell):
+    return excel("eval", path, "--sheet", sheet, "--get", cell).rstrip("\n")
+
+
+def test_a_workbook_with_references_is_saved_and_reopened(tmp_path):
+    keys = "10" + ENTER + plus(1) + "=Sheet1!A1*3" + ENTER + tab(0) + "=Sheet2!A1+1" + ENTER
+    path = script(tmp_path, keys)
+    assert (get(path, 1, "A2"), get(path, 2, "A1")) == ("31", "30")
+    assert script(tmp_path, "").read_bytes() == path.read_bytes()
+    assert excel("eval", path, "--set", "A1=100", "--get", "A2") == "301\n"
+    assert table(path) == [["10"], ["31"]]
+
+
+def test_removing_a_referenced_sheet_and_numbers_stay(tmp_path):
+    keys = "=Sheet2!A1+Sheet3!A1" + ENTER + plus(1) + "2" + ENTER + plus(2) + "3" + ENTER
+    start = script(tmp_path, keys)
+    assert get(start, 1, "A1") == "5"
+    before = start.read_bytes()
+    path = script(tmp_path, tab(1) + minus(3))                    # Sheet2 goes
+    assert get(path, 1, "A1") == "#REF!" and get(path, 2, "A1") == "3"
+    # what was Sheet3 is still Sheet3, and a new sheet does not take a used number
+    path = script(tmp_path, tab(0) + DOWN + "=Sheet3!A1" + ENTER + plus(2) + "4" + ENTER)
+    assert get(path, 1, "A2") == "3"
+    path.write_bytes(before)
+    assert script(tmp_path, tab(1) + minus(3) + ctrl("z")).read_bytes() == before
+
+
+def test_inserting_rows_updates_other_sheets(ui, tmp_path):  # noqa: F811
+    keys = "7" + ENTER + plus(1) + "=Sheet1!A1+1" + ENTER + "=SUM(Sheet1!A1:A3)" + ENTER + tab(0)
+    path = script(tmp_path, keys)
+    assert (get(path, 2, "A1"), get(path, 2, "A2")) == ("8", "7")
+    before = path.read_bytes()
+    path = script(tmp_path, UP * 5 + button(ui, INSERT_ROW))
+    assert (get(path, 2, "A1"), get(path, 2, "A2")) == ("8", "7")
+    path = script(tmp_path, "100" + ENTER)                       # the new, empty row 1
+    assert (get(path, 2, "A1"), get(path, 2, "A2")) == ("8", "7")
+    path.write_bytes(before)
+    assert script(tmp_path, UP * 5 + button(ui, INSERT_ROW) + ctrl("z")).read_bytes() == before
+
+
+def test_an_old_workbook_gets_numbers_by_position(tmp_path):
+    keys = "1" + ENTER + plus(1) + "2" + ENTER
+    data = bytearray(script(tmp_path, keys).read_bytes())
+    # as written before sheets had numbers: drop the record of the second one
+    first = struct.unpack_from("<Q", data, 12)[0]
+    at = 20 + first
+    length = struct.unpack_from("<Q", data, at)[0]
+    image = bytes(data[at + 8:at + 8 + length])
+    count = struct.unpack_from("<Q", image, 8)[0]
+    number = struct.pack("<IIIII", 0, 0, 6, 4, 2)
+    assert number in image
+    image = image[:8] + struct.pack("<Q", count - 1) + image[16:].replace(number, b"")
+    old = tmp_path / "old.asht"
+    old.write_bytes(bytes(data[:at]) + struct.pack("<Q", len(image)) + image)
+    assert excel("eval", old, "--set", "B1==Sheet2!A1", "--get", "B1") == "2\n"

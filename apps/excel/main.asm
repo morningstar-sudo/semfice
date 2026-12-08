@@ -59,6 +59,9 @@ extern csv_export
 extern used_bounds
 extern cell_get
 extern put_column
+extern sheet_link
+extern sheet_peer
+extern sheet_adjust_scope
 extern sheet_style
 extern sheet_set_style
 extern sheet_value
@@ -222,6 +225,7 @@ book_count:  resd 1
 cur_sheet:   resd 1
 staged_count: resd 1
 copy_sheet:  resd 1
+next_id:     resd 1               ; for the next new sheet
 alignb 8
 face_files:  resq 16              ; {pointer, length} of the faces
 page_ends:   resd MAX_PAGES
@@ -1271,8 +1275,16 @@ PROC book_insert
   inc dword [book_count]
   mov [cur_sheet], r12d
   call take_view
+  call book_link
   EPILOG
 ENDPROC book_insert
+
+PROC book_link                    ; formulas see the sheets now in the book
+  lea rdi, [book]
+  mov esi, [book_count]
+  call sheet_link
+  EPILOG
+ENDPROC book_link
 
 ; book_remove(edi=index) -> rax=the sheet taken out (now the caller's)
 PROC book_remove
@@ -1305,6 +1317,9 @@ PROC book_remove
   cmova eax, ecx
   mov [cur_sheet], eax
   call take_view
+  call book_link
+  mov dword [r13 + SH_NPEERS], 0  ; it is on its own now
+  mov qword [r13 + SH_PEERS], 0
   mov rax, r13
   EPILOG
 ENDPROC book_remove
@@ -1321,6 +1336,9 @@ PROC sheet_command
   test rax, rax
   jz .done
   mov r12, rax
+  mov eax, [next_id]
+  mov [r12 + SH_ID], eax
+  inc dword [next_id]
   call begin_action
   mov edi, [cur_sheet]
   inc edi
@@ -1382,6 +1400,35 @@ PROC install_staged
   mov dword [cur_sheet], 0
   mov rax, [book]
   mov [sheet], rax
+  ; numbers must differ (old workbooks did not store them)
+  xor r12d, r12d                  ; the largest so far
+  xor r13d, r13d                  ; sheet
+.number:
+  cmp r13d, [book_count]
+  jae .numbered
+  lea rcx, [book]
+  mov r14, [rcx + r13 * 8]
+  mov eax, [r14 + SH_ID]
+  xor r15d, r15d
+.clash:
+  cmp r15d, r13d
+  jae .unique
+  lea rcx, [book]
+  mov rdx, [rcx + r15 * 8]
+  inc r15d
+  cmp [rdx + SH_ID], eax
+  jne .clash
+  lea eax, [r12 + 1]
+  mov [r14 + SH_ID], eax
+.unique:
+  cmp eax, r12d
+  cmova r12d, eax
+  inc r13d
+  jmp .number
+.numbered:
+  inc r12d
+  mov [next_id], r12d
+  call book_link
   EPILOG
 ENDPROC install_staged
 
@@ -1704,6 +1751,86 @@ PROC move_styles, 48
   EPILOG
 ENDPROC move_styles
 
+; adjust_other_sheets(edi=0 rows / 1 columns, esi=where, edx=lines): formulas
+; elsewhere that name this sheet, inside the current action
+PROC adjust_other_sheets, 64
+  mov [LOC], edi
+  mov [LOC + 4], esi
+  mov [LOC + 8], edx
+  mov eax, [cur_sheet]
+  mov [LOC + 12], eax             ; to come back to
+  mov rcx, [sheet]
+  mov edi, 1
+  mov esi, [rcx + SH_ID]
+  call sheet_adjust_scope
+  mov dword [LOC + 16], 0         ; sheet
+.sheet:
+  mov eax, [LOC + 16]
+  cmp eax, [book_count]
+  jae .back
+  inc dword [LOC + 16]
+  cmp eax, [LOC + 12]
+  je .sheet
+  mov [cur_sheet], eax
+  lea rcx, [book]
+  mov rax, [rcx + rax * 8]
+  mov [sheet], rax
+  mov rdi, rax
+  call sheet_keys
+  test rax, rax
+  jz .sheet
+  mov r15, rax                    ; keys
+  mov r14, rdx                    ; how many
+.cell:
+  test r14, r14
+  jz .sheet
+  dec r14
+  mov rax, [r15 + r14 * 8]
+  mov r13d, eax                   ; column
+  shr rax, 32
+  mov r12d, eax                   ; row
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [LOC + 32]
+  call cell_get
+  cmp byte [LOC + 32 + C_TYPE], T_FORMULA
+  jne .cell
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [cell_buf]
+  call typed
+  mov rbx, rax
+  lea rdi, [cell_buf]
+  mov rsi, rax
+  mov edx, [LOC]
+  mov ecx, [LOC + 4]
+  mov r8d, [LOC + 8]
+  lea r9, [out_buf]
+  call sheet_adjust
+  cmp rax, rbx
+  jne .changed
+  lea rsi, [cell_buf]
+  lea rdi, [out_buf]
+  mov rcx, rax
+  repe cmpsb
+  je .cell
+.changed:
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [out_buf]
+  mov rcx, rax
+  call set_cell
+  jmp .cell
+.back:
+  mov eax, [LOC + 12]
+  mov [cur_sheet], eax
+  lea rcx, [book]
+  mov rax, [rcx + rax * 8]
+  mov [sheet], rax
+  EPILOG
+ENDPROC adjust_other_sheets
+
 ; restructure(edi=0 rows / 1 columns, esi=where, edx=inserted (> 0) or
 ;             deleted (< 0))
 PROC restructure, 96
@@ -1718,6 +1845,10 @@ PROC restructure, 96
   mov [S_AXIS], edi
   mov [S_AT], esi
   mov [S_DELTA], edx
+  xor edi, edi                    ; formulas here: own and named references
+  mov rax, [sheet]
+  mov esi, [rax + SH_ID]
+  call sheet_adjust_scope
   mov rdi, [sheet]
   call sheet_keys
   test rax, rax
@@ -1863,6 +1994,10 @@ PROC restructure, 96
   dec r14
   jmp .place
 .widths:
+  mov edi, [S_AXIS]
+  mov esi, [S_AT]
+  mov edx, [S_DELTA]
+  call adjust_other_sheets
   mov edi, [S_AXIS]
   mov esi, [S_AT]
   mov edx, [S_DELTA]
@@ -3925,7 +4060,9 @@ PROC draw_tabs, 48
   lea rsi, [s_sheetname]
   call str_append
   mov rdi, rax
-  lea esi, [r12 + 1]
+  lea rcx, [book]
+  mov rcx, [rcx + r12 * 8]
+  mov esi, [rcx + SH_ID]
   call fmt_dec
   lea rdi, [number]
   mov rsi, rax

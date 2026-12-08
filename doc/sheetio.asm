@@ -3,7 +3,8 @@
 ;        u32 row, u32 column, u32 kind, u32 length, payload
 ;        kind 1: a double; kind 2: the text as typed;
 ;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell;
-;        kind 5: u32 height of a row (column 0)
+;        kind 5: u32 height of a row (column 0);
+;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern heap_alloc
@@ -276,7 +277,11 @@ PROC sheet_serialize, 64
   lea rdi, [magic]
   mov esi, 8
   call put
+  xor edx, edx
+  cmp dword [rbx + SH_ID], 1
+  setne dl                        ; one more record for the number
   mov eax, [rbx + SH_NWIDTHS]
+  add eax, edx
   mov ecx, [rbx + SH_NHEIGHTS]
   add rax, rcx
   add rax, [key_count]
@@ -375,6 +380,17 @@ PROC sheet_serialize, 64
   call put
   jmp .height
 .heights_done:
+  cmp dword [rbx + SH_ID], 1
+  je .id_done
+  mov qword [LOC], 0
+  mov dword [LOC + 8], 6
+  mov dword [LOC + 12], 4
+  mov eax, [rbx + SH_ID]
+  mov [LOC + 16], eax
+  lea rdi, [LOC]
+  mov esi, 20
+  call put
+.id_done:
   cmp qword [LOC + 40], 0
   je .styles_done
   mov rdi, [rbx + SH_STYLES]
@@ -469,6 +485,18 @@ PROC sheet_deserialize, 48
   jz .damaged
   jmp .next
 .words:
+  cmp dword [r12 + 8], 6
+  jne .not_id
+  cmp r14d, 4
+  jne .damaged
+  mov eax, [r12 + 16]
+  test eax, eax
+  jz .damaged
+  cmp eax, 100000
+  ja .damaged
+  mov [rbx + SH_ID], eax
+  jmp .next
+.not_id:
   cmp dword [r12 + 8], 5
   jne .not_height
   cmp r14d, 4

@@ -9,10 +9,14 @@ BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab o
 snaps to level). Text in an ellipse now stays inside it.
 
 **New in `excel`:** several sheets in one file (tabs at the bottom, `+` and
-`-`), `excel eval --sheet N`. Formulas cannot refer to other sheets yet, and
-files with more than one sheet need this version.
+`-`), `excel eval --sheet N`. Files with more than one sheet need this version.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
+
+**New in `excel`:** formulas can refer to other sheets (`Sheet2!A1`). A
+sheet keeps its number when others come and go; inserting rows updates
+references from other sheets. As in Excel, `SUM` and friends now skip text in
+referenced cells.
 
 **New in `word`:** paper A4 or Letter and three margin settings (View tab),
 kept in `.adoc` and used by the page view and the PDF. A document that

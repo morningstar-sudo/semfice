@@ -106,6 +106,7 @@ PROC sheet_new
   mov ecx, SH_SIZE / 8
   xor eax, eax
   rep stosq
+  mov dword [rbx + SH_ID], 1
   mov rdi, rbx
   call table_grow
   test eax, eax
@@ -306,6 +307,50 @@ PROC sheet_set_style, 32
   xor eax, eax
   EPILOG
 ENDPROC sheet_set_style
+
+; sheet_link(rdi=array of sheet pointers, esi=count): they are one workbook
+LEAF sheet_link
+  xor ecx, ecx
+.next:
+  cmp ecx, esi
+  jae .done
+  mov rax, [rdi + rcx * 8]
+  mov [rax + SH_PEERS], rdi
+  mov [rax + SH_NPEERS], esi
+  mov dword [rax + SH_DIRTY], 1
+  inc ecx
+  jmp .next
+.done:
+  ret
+
+; sheet_peer(rdi=a sheet, esi=id) -> rax=the sheet of that id, or 0
+LEAF sheet_peer
+  cmp [rdi + SH_ID], esi
+  je .own
+  mov rdx, [rdi + SH_PEERS]
+  mov ecx, [rdi + SH_NPEERS]
+.next:
+  sub ecx, 1
+  jc .none
+  mov rax, [rdx + rcx * 8]
+  cmp [rax + SH_ID], esi
+  jne .next
+  ret
+.own:
+  mov rax, rdi
+  ret
+.none:
+  xor eax, eax
+  ret
+
+; sheet_set_id(rdi=sheet, esi=id) / sheet_id(rdi=sheet) -> eax
+LEAF sheet_set_id
+  mov [rdi + SH_ID], esi
+  ret
+
+LEAF sheet_id
+  mov eax, [rdi + SH_ID]
+  ret
 
 ; sheet_free(rdi=sheet)
 PROC sheet_free
@@ -1013,6 +1058,9 @@ section .text
 EXPORT of_sheet_new, sheet_new
 EXPORT of_sheet_free, sheet_free
 EXPORT of_sheet_width, sheet_width
+EXPORT of_sheet_link, sheet_link
+EXPORT of_sheet_set_id, sheet_set_id
+EXPORT of_sheet_id, sheet_id
 EXPORT of_sheet_height, sheet_height
 EXPORT of_sheet_set_height, sheet_set_height
 EXPORT of_sheet_style, sheet_style

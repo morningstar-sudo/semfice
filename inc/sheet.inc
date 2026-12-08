@@ -41,7 +41,10 @@
 %define SH_STYLES   80            ; sheet whose numbers are cell styles, or 0
 %define SH_HEIGHTS  88            ; like SH_WIDTHS and SH_NWIDTHS, for rows:
 %define SH_NHEIGHTS 96            ; the same 24 bytes further on
-%define SH_SIZE     104
+%define SH_PEERS    104           ; the workbook's sheet pointers, or 0
+%define SH_NPEERS   112
+%define SH_ID       116           ; "Sheet<id>" in formulas, stable for life
+%define SH_SIZE     128
 %define ROWS_AT     (SH_HEIGHTS - SH_WIDTHS)
 %define DEFAULT_HEIGHT 22
 %define MIN_HEIGHT     16
@@ -118,6 +121,8 @@
 %define OP_PERCENT 23
 %define OP_CALL    30             ; u8 function, u8 argument count
 %define OP_ERROR   31             ; u8 code
+%define OP_SHEET   32             ; u32 id: the next reference is to that sheet
+%define OP_ARGREF  33             ; like OP_REF, a whole argument of SUM and co.
 
 %define FN_SUM     0
 %define FN_AVERAGE 1

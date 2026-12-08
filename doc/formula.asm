@@ -13,17 +13,20 @@ extern number_parse
 extern number_format
 extern scale10
 extern cell_get
+extern sheet_peer
 extern cell_put
 extern range_scan
 
 %define CODE_MAX   4096
 %define NEST_MAX   64
 %define STACK_MAX  256
-%define VAL_SIZE   32
+%define VAL_SIZE   40
 %define V_TYPE     0
+%define V_FROMREF  1              ; byte: text and TRUE/FALSE are skipped
 %define V_AUX      4              ; string id or error code
 %define V_NUM      8
 %define V_RANGE    16             ; four dwords
+%define V_SHEET    32             ; where the range is
 %define TEXT_MAX   8192
 
 ; tokens
@@ -38,6 +41,8 @@ extern range_scan
 %define TK_COMMA   8
 %define TK_COLON   9
 %define TK_BAD     10
+%define TK_SHEET   11             ; "Sheet2!": the number is in tok_row
+%define TK_LOST    12             ; "#REF!"
 
 section .rodata
 fn_names: db "SUM", 0, "AVERAGE", 0, "MIN", 0, "MAX", 0, "COUNT", 0
@@ -88,6 +93,10 @@ work:      resq 1                 ; formula indexes still to evaluate
 work_cap:  resq 1
 work_len:  resq 1
 numbuf:    resb 64
+ref_sheet: resq 1                 ; from OP_SHEET: 0 own, 1 missing, else it
+adjust_own: resd 1                ; sheet_adjust: 0 = the formula's own cells
+adjust_id:  resd 1                ;   do not move; the sheet that does
+pending_id: resd 1
 concat:    resb TEXT_MAX * 2
 
 section .text
@@ -209,6 +218,54 @@ PROC formula_token
   jmp .space
 .start:
   mov [tok_start], r12
+  ; "Sheet2!" before it can be taken for column SHEET, row 2
+  lea rax, [r12 + 5]
+  cmp rax, r13
+  ja .plain
+  mov eax, [r12]
+  or eax, 0x20202020
+  cmp eax, "shee"
+  jne .lost
+  mov al, [r12 + 4]
+  or al, 32
+  cmp al, 't'
+  jne .lost
+  lea rcx, [r12 + 5]
+  xor edx, edx                    ; the number
+.sheet_digit:
+  cmp rcx, r13
+  jae .plain
+  movzx eax, byte [rcx]
+  inc rcx
+  cmp eax, '!'
+  je .sheet_end
+  sub eax, '0'
+  cmp eax, 9
+  ja .plain
+  cmp edx, 100000
+  ja .plain
+  imul edx, edx, 10
+  add edx, eax
+  jmp .sheet_digit
+.sheet_end:
+  test edx, edx
+  jz .plain
+  mov [tok_row], edx
+  mov dword [tok_kind], TK_SHEET
+  mov [src], rcx
+  EPILOG
+.lost:
+  cmp dword [r12], "#REF"
+  jne .plain
+  cmp byte [r12 + 4], '!'
+  jne .plain
+  lea rax, [r12 + 5]
+  cmp rax, r13
+  ja .plain
+  mov dword [tok_kind], TK_LOST
+  mov [src], rax
+  EPILOG
+.plain:
   mov rdi, r12
   mov rsi, r13
   call try_ref
@@ -475,6 +532,10 @@ PROC primary, 64
   je .string
   cmp eax, TK_REF
   je .ref
+  cmp eax, TK_SHEET
+  je .sheet
+  cmp eax, TK_LOST
+  je .lost_ref
   cmp eax, TK_NAME
   je .name
   cmp eax, TK_LPAREN
@@ -516,6 +577,18 @@ PROC primary, 64
   mov esi, 5
   call emit
   jmp .advance
+.sheet:
+  mov byte [LOC], OP_SHEET
+  mov eax, [tok_row]
+  mov [LOC + 1], eax
+  lea rdi, [LOC]
+  mov esi, 5
+  call emit
+  call formula_token
+  cmp dword [tok_kind], TK_LOST
+  je .lost_ref
+  cmp dword [tok_kind], TK_REF
+  jne .syntax
 .ref:
   mov eax, [tok_row]
   mov [LOC + 1], eax
@@ -529,6 +602,13 @@ PROC primary, 64
   mov esi, 9
   call emit
   jmp .postfix
+.lost_ref:
+  mov byte [LOC], OP_ERROR
+  mov byte [LOC + 1], E_REF
+  lea rdi, [LOC]
+  mov esi, 2
+  call emit
+  jmp .advance
 .range:
   call formula_token
   cmp dword [tok_kind], TK_REF
@@ -643,12 +723,35 @@ PROC primary, 64
   cmp dword [tok_kind], TK_RPAREN
   je .called
 .argument:
+  mov rax, [code_len]
+  mov [LOC + 40], rax             ; where its code starts
   xor edi, edi
   inc dword [nesting]
   cmp dword [nesting], NEST_MAX
   ja .syntax
   call expression
   dec dword [nesting]
+  cmp r15d, FN_COUNT              ; SUM AVERAGE MIN MAX COUNT come first
+  ja .not_reference
+  mov rax, [code_len]
+  mov rcx, [LOC + 40]
+  sub rax, rcx
+  lea rdx, [code]
+  add rdx, rcx
+  cmp rax, 14
+  jne .bare
+  cmp byte [rdx], OP_SHEET
+  jne .not_reference
+  add rdx, 5
+  jmp .reference
+.bare:
+  cmp rax, 9
+  jne .not_reference
+.reference:
+  cmp byte [rdx], OP_REF
+  jne .not_reference
+  mov byte [rdx], OP_ARGREF
+.not_reference:
   inc ebx
   cmp ebx, 64
   ja .syntax
@@ -776,6 +879,8 @@ LEAF op_length
   je .nine
   cmp al, OP_REF
   je .nine
+  cmp al, OP_ARGREF
+  je .nine
   cmp al, OP_RANGE
   je .seventeen
   cmp al, OP_STRING
@@ -784,6 +889,8 @@ LEAF op_length
   je .two
   cmp al, OP_ERROR
   je .two
+  cmp al, OP_SHEET
+  je .five
   cmp al, OP_CALL
   je .three
   mov eax, 1
@@ -1084,6 +1191,7 @@ LEAF push_slot
   mov [rax + 8], rcx
   mov [rax + 16], rcx
   mov [rax + 24], rcx
+  mov [rax + 32], rcx
   ret
 .full:
   xor eax, eax
@@ -1555,7 +1663,7 @@ PROC fold_argument, 16
   mov r13d, edx
   cmp byte [rbx + V_TYPE], T_RANGE
   jne .single
-  mov rdi, r12
+  mov rdi, [rbx + V_SHEET]
   lea rsi, [rbx + V_RANGE]
   lea rdx, [acc]
   xor ecx, ecx
@@ -1569,6 +1677,13 @@ PROC fold_argument, 16
   call range_scan
   EPILOG
 .single:
+  cmp byte [rbx + V_FROMREF], 0
+  je .typed_in
+  cmp byte [rbx + V_TYPE], T_ERROR
+  je .typed_in
+  cmp byte [rbx + V_TYPE], T_NUMBER
+  jne .done                       ; text, TRUE or nothing in the cell
+.typed_in:
   cmp r13d, FN_COUNT
   jne .value
   cmp byte [rbx + V_TYPE], T_NUMBER
@@ -1725,6 +1840,8 @@ PROC call_function, 48
   movups xmm1, [rbx + 16]
   movups [r15], xmm0
   movups [r15 + 16], xmm1
+  mov rax, [rbx + V_SHEET]
+  mov [r15 + V_SHEET], rax
   call .collapse
   EPILOG
 .no_else:
@@ -1826,10 +1943,32 @@ PROC run
   mov rbx, rdi
   mov r12, rsi
   mov qword [sp_vals], 0
+  mov qword [ref_sheet], 0
 .op:
   movzx r13d, byte [r12]
   cmp r13d, OP_END
   je .done
+  cmp r13d, OP_SHEET
+  jne .other
+  mov rdi, rbx
+  mov esi, [r12 + 1]
+  call sheet_peer
+  test rax, rax
+  jnz .found
+  mov eax, 1                      ; no such sheet
+.found:
+  mov [ref_sheet], rax
+  add r12, 5
+  jmp .op
+.other:
+  cmp r13d, OP_ARGREF
+  jne .not_argument
+  call push_slot
+  test rax, rax
+  jz .overflow
+  mov r14, rax
+  jmp .ref                        ; load it, then mark it
+.not_argument:
   cmp r13d, OP_REF
   ja .not_push
   call push_slot
@@ -1863,10 +2002,26 @@ PROC run
   jmp .op
 .ref:
   mov rdi, rbx
+  mov rax, [ref_sheet]
+  mov qword [ref_sheet], 0
+  cmp rax, 1
+  je .no_sheet
+  test rax, rax
+  cmovnz rdi, rax
   mov esi, [r12 + 1]
   mov edx, [r12 + 5]
   mov rcx, r14
   call load_cell
+  cmp byte [r12], OP_ARGREF
+  jne .loaded
+  mov byte [r14 + V_FROMREF], 1
+.loaded:
+  add r12, 9
+  jmp .op
+.no_sheet:
+  mov rdi, r14
+  mov esi, E_REF
+  call set_error
   add r12, 9
   jmp .op
 .not_push:
@@ -1878,6 +2033,17 @@ PROC run
   mov byte [rax + V_TYPE], T_RANGE
   movups xmm0, [r12 + 1]
   movups [rax + V_RANGE], xmm0
+  mov rcx, [ref_sheet]
+  mov qword [ref_sheet], 0
+  test rcx, rcx
+  cmovz rcx, rbx
+  mov [rax + V_SHEET], rcx
+  cmp rcx, 1
+  jne .ranged
+  mov rdi, rax
+  mov esi, E_REF
+  call set_error
+.ranged:
   add r12, 17
   jmp .op
 .not_range:
@@ -1945,7 +2111,17 @@ PROC run
 ENDPROC run
 
 ; ------------------------------------------------------------ recalculation
-; work_push(edi=formula number)
+; A work item is (place of the sheet in the workbook) << 26 | formula number.
+%define F_BITS 26
+
+section .bss
+alignb 8
+rc_sheets: resq 1                 ; the workbook being recalculated
+rc_alone:  resq 1                 ; a sheet that is in none
+rc_count:  resd 1
+section .text
+
+; work_push(edi=item)
 PROC work_push
   mov r12d, edi
   mov rax, [work_len]
@@ -1968,6 +2144,22 @@ PROC work_push
   EPILOG
 ENDPROC work_push
 
+; place_of(rdi=sheet) -> eax=its place << F_BITS
+LEAF place_of
+  mov rdx, [rc_sheets]
+  mov ecx, [rc_count]
+.next:
+  sub ecx, 1
+  jc .first
+  cmp [rdx + rcx * 8], rdi
+  jne .next
+  mov eax, ecx
+  shl eax, F_BITS
+  ret
+.first:
+  xor eax, eax
+  ret
+
 ; depend(rdi=sheet, esi=row, edx=column) -> eax=1 if it is a formula on the
 ; current path (a cycle); pushes it if it still needs evaluating
 PROC depend, 16
@@ -1983,7 +2175,10 @@ PROC depend, 16
   je .no
   cmp byte [rax + F_STATE], 1
   je .cycle
-  mov edi, [LOC + C_AUX]
+  mov rdi, rbx
+  call place_of
+  mov edi, eax
+  or edi, [LOC + C_AUX]
   call work_push
 .no:
   xor eax, eax
@@ -1996,15 +2191,30 @@ ENDPROC depend
 ; expand(rdi=sheet, rsi=formula record) -> eax=1 if it closes a cycle
 ; Pushes every formula it refers to that is not evaluated yet.
 PROC expand, 48
-  mov rbx, rdi
+  mov [LOC], rdi                  ; the formula's own sheet
+  mov rbx, rdi                    ; the sheet of the next reference
   mov r12, [rsi + F_CODE]
   xor r13d, r13d                  ; cycle found
 .op:
   movzx eax, byte [r12]
   cmp al, OP_END
   je .done
+  cmp al, OP_SHEET
+  jne .not_sheet
+  mov rdi, [LOC]
+  mov esi, [r12 + 1]
+  call sheet_peer
+  mov rbx, rax                    ; 0: nothing to depend on
+  add r12, 5
+  jmp .op
+.not_sheet:
+  cmp al, OP_ARGREF
+  je .a_reference
   cmp al, OP_REF
   jne .not_ref
+.a_reference:
+  test rbx, rbx
+  jz .next
   mov rdi, rbx
   mov esi, [r12 + 1]
   mov edx, [r12 + 5]
@@ -2013,7 +2223,9 @@ PROC expand, 48
   jmp .next
 .not_ref:
   cmp al, OP_RANGE
-  jne .next
+  jne .keep
+  test rbx, rbx
+  jz .next
   ; every live formula inside the range
   xor r14d, r14d
 .formula:
@@ -2042,10 +2254,15 @@ PROC expand, 48
   mov r13d, 1
   jmp .formula
 .push:
+  mov rdi, rbx
+  call place_of
   lea edi, [r14 - 1]
+  or edi, eax
   call work_push
   jmp .formula
 .next:
+  mov rbx, [LOC]                  ; a prefix covers one reference only
+.keep:
   mov al, [r12]
   call op_length
   add r12, rax
@@ -2110,15 +2327,42 @@ PROC finish, 48
   EPILOG
 ENDPROC finish
 
-; sheet_recalc(rdi=sheet): evaluate all formulas, dependencies first
-PROC sheet_recalc, 16
-  mov rbx, rdi
-  cmp dword [rbx + SH_DIRTY], 0
-  je .done
+; sheet_recalc(rdi=sheet): evaluate every formula of its workbook, what it
+; depends on first
+PROC sheet_recalc, 48
+  %define RC_I LOC                ; sheet being walked
+  mov rax, [rdi + SH_PEERS]
+  mov ecx, [rdi + SH_NPEERS]
+  test rax, rax
+  jnz .book
+  mov [rc_alone], rdi
+  lea rax, [rc_alone]
+  mov ecx, 1
+.book:
+  mov [rc_sheets], rax
+  mov [rc_count], ecx
+  xor edx, edx                    ; anything changed?
+.dirty:
+  sub ecx, 1
+  jc .checked
+  mov r8, [rax + rcx * 8]
+  or edx, [r8 + SH_DIRTY]
+  jmp .dirty
+.checked:
+  test edx, edx
+  jz .done
+  mov dword [RC_I], 0
+.reset_sheet:
+  mov eax, [RC_I]
+  cmp eax, [rc_count]
+  jae .evaluate_all
+  mov rcx, [rc_sheets]
+  mov rbx, [rcx + rax * 8]
+  inc dword [RC_I]
   xor r12d, r12d
 .reset:
   cmp r12, [rbx + SH_FCOUNT]
-  jae .evaluate_all
+  jae .reset_sheet
   mov rdi, rbx
   mov esi, r12d
   call formula_at
@@ -2126,11 +2370,18 @@ PROC sheet_recalc, 16
   inc r12
   jmp .reset
 .evaluate_all:
+  mov dword [RC_I], 0
+.sheet:
+  mov eax, [RC_I]
+  cmp eax, [rc_count]
+  jae .clean
+  mov rcx, [rc_sheets]
+  mov r15, [rcx + rax * 8]
   xor r12d, r12d
 .formula:
-  cmp r12, [rbx + SH_FCOUNT]
-  jae .clean
-  mov rdi, rbx
+  cmp r12, [r15 + SH_FCOUNT]
+  jae .next_sheet
+  mov rdi, r15
   mov esi, r12d
   call formula_at
   inc r12
@@ -2139,7 +2390,10 @@ PROC sheet_recalc, 16
   cmp byte [rax + F_STATE], 2
   je .formula
   mov qword [work_len], 0
-  lea edi, [r12 - 1]
+  mov edi, [RC_I]
+  shl edi, F_BITS
+  lea eax, [r12 - 1]
+  or edi, eax
   call work_push
 .drain:                           ; depth first, without recursion
   mov rax, [work_len]
@@ -2147,6 +2401,11 @@ PROC sheet_recalc, 16
   jz .formula
   mov rcx, [work]
   mov r13d, [rcx + rax * 4 - 4]
+  mov eax, r13d
+  shr eax, F_BITS
+  mov rcx, [rc_sheets]
+  mov rbx, [rcx + rax * 8]        ; its sheet
+  and r13d, (1 << F_BITS) - 1
   mov rdi, rbx
   mov esi, r13d
   call formula_at
@@ -2174,8 +2433,18 @@ PROC sheet_recalc, 16
 .pop:
   dec qword [work_len]
   jmp .drain
+.next_sheet:
+  inc dword [RC_I]
+  jmp .sheet
 .clean:
-  mov dword [rbx + SH_DIRTY], 0
+  mov rax, [rc_sheets]
+  mov ecx, [rc_count]
+.mark:
+  sub ecx, 1
+  jc .done
+  mov rdx, [rax + rcx * 8]
+  mov dword [rdx + SH_DIRTY], 0
+  jmp .mark
 .done:
   EPILOG
 ENDPROC sheet_recalc
@@ -2361,6 +2630,13 @@ LEAF moved
   mov rax, -1
   ret
 
+; sheet_adjust_scope(edi=0 if the formula lives on the sheet whose lines
+; move, 1 if elsewhere, esi=that sheet's id)
+LEAF sheet_adjust_scope
+  mov [adjust_own], edi
+  mov [adjust_id], esi
+  ret
+
 ; sheet_adjust(rdi=formula, rsi=length, edx=0 rows / 1 columns, ecx=where,
 ;              r8d=lines inserted (> 0) or deleted (< 0), r9=out)
 ;     -> rax=length: references follow the cells after rows or columns move
@@ -2383,12 +2659,46 @@ PROC sheet_adjust, 128
   add rsi, rdi
   mov [src_end], rsi
   mov r12, rdi                    ; copied up to here
+  mov dword [pending_id], 0
 .token:
   call formula_token
   cmp dword [tok_kind], TK_END
   je .tail
+  cmp dword [tok_kind], TK_SHEET
+  jne .not_prefix
+  mov eax, [tok_row]
+  mov [pending_id], eax
+  jmp .token
+.not_prefix:
+  mov ecx, [pending_id]
+  mov dword [pending_id], 0
   cmp dword [tok_kind], TK_REF
   jne .token
+  ; does this reference point at the sheet that is changing?
+  test ecx, ecx
+  jnz .named
+  cmp dword [adjust_own], 0
+  je .affected
+  jmp .elsewhere
+.named:
+  cmp ecx, [adjust_id]
+  je .affected
+.elsewhere:                       ; leave it, with the other end of a range
+  mov rax, [src]
+.skip_space:
+  cmp rax, [src_end]
+  jae .token
+  cmp byte [rax], ' '
+  jne .skip_colon
+  inc rax
+  jmp .skip_space
+.skip_colon:
+  cmp byte [rax], ':'
+  jne .token
+  call formula_token
+  call formula_token
+  jmp .token
+.affected:
   mov rsi, r12                    ; text before the reference
   mov rcx, [tok_start]
   sub rcx, rsi
@@ -2701,6 +3011,7 @@ ENDPROC sheet_range_total
 
 EXPORT of_sheet_typed, sheet_typed
 EXPORT of_sheet_adjust, sheet_adjust
+EXPORT of_sheet_adjust_scope, sheet_adjust_scope
 EXPORT of_sheet_set, sheet_set
 EXPORT of_sheet_value, sheet_value
 EXPORT of_sheet_display, sheet_display
