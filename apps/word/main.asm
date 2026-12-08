@@ -2,6 +2,8 @@
 ;   word [file]                  edit (Ctrl+S save, Ctrl+E input method)
 ;   word --script KEYS FILE      apply a key script without a window, save
 ;   word --keytest FILE          window test: inject keys, save
+;   word --copy FILE             test: copy all of FILE, then keep serving
+;   word --paste FILE            test: paste into FILE, save, exit
 ; Script bytes: 01 left 02 right 03 up 04 down 05 home 06 end 07 delete
 ;               08 backspace 0A enter 10 next input method, others typed.
 ;               1B c      Ctrl+c          1C m    Shift + motion m
@@ -41,6 +43,9 @@ extern win_present
 extern win_wait_event
 extern win_test_key
 extern win_close
+extern clip_set
+extern clip_get
+extern pal_print
 
 %define FONT_PX     18
 %define LINE_H      26
@@ -65,6 +70,10 @@ title:      db "semfice word", 0
 font_path:  db "assets/fonts/NotoSans-Regular.ttf", 0
 arg_script: db "--script", 0
 arg_keytest: db "--keytest", 0
+arg_copy:   db "--copy", 0
+arg_paste:  db "--paste", 0
+s_ready:    db "ready", 10
+s_noclip:   db "Clipboard has no usable text", 0
 ; status bar texts: length byte, then text
 s_off:      db "EN  (Ctrl+E)", 0
 s_telex:    db "Telex  (Ctrl+E)", 0
@@ -109,6 +118,10 @@ history:    resq 1
 last_kind:  resd 1
 scrolled:   resd 1                ; wheel used: do not follow the cursor
 dragging:   resd 1
+has_window: resd 1
+alignb 8
+local_clip: resq 1                ; stands in for the clipboard without a window
+local_len:  resq 1
 
 section .text
 
@@ -399,6 +412,114 @@ PROC delete_selection
   EPILOG
 ENDPROC delete_selection
 
+; copy_selection() -> eax=1 if something was copied
+PROC copy_selection
+  call selection
+  mov r12, rax
+  mov r13, rdx
+  sub r13, rax
+  jz .none
+  mov rdi, r13
+  call heap_alloc
+  test rax, rax
+  jz .none
+  mov r14, rax
+  mov rdi, [doc]
+  mov rsi, r12
+  mov rdx, rax
+  mov rcx, r13
+  call pt_read
+  cmp dword [has_window], 0
+  je .local
+  mov rdi, r14
+  mov rsi, r13
+  call clip_set
+  mov r15d, eax
+  mov rdi, r14
+  call heap_free
+  mov eax, r15d
+  EPILOG
+.local:
+  mov rdi, [local_clip]
+  call heap_free
+  mov [local_clip], r14
+  mov [local_len], r13
+  mov eax, 1
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC copy_selection
+
+; paste(): clipboard text replaces the selection, as one undo step
+PROC paste
+  cmp dword [has_window], 0
+  je .local
+  call clip_get
+  mov r12, rax                    ; owned here
+  mov r13, rdx
+  jmp .have
+.local:
+  mov r13, [local_len]
+  test r13, r13
+  jz .empty
+  mov rdi, r13
+  call heap_alloc
+  test rax, rax
+  jz .empty
+  mov r12, rax
+  mov rdi, rax
+  mov rsi, [local_clip]
+  mov rcx, r13
+  rep movsb
+.have:
+  test r12, r12
+  jz .empty
+  mov rdi, r12
+  mov rsi, r13
+  call utf8_count
+  cmp rax, -1
+  je .bad
+  xor ecx, ecx                    ; read
+  xor edx, edx                    ; write: drop CR and NUL
+.clean:
+  cmp rcx, r13
+  jae .cleaned
+  mov al, [r12 + rcx]
+  inc rcx
+  test al, al
+  jz .clean
+  cmp al, 13
+  je .clean
+  mov [r12 + rdx], al
+  inc rdx
+  jmp .clean
+.cleaned:
+  mov r13, rdx
+  test r13, r13
+  jz .bad
+  mov edi, KIND_OTHER
+  call checkpoint                 ; selection and text in one step
+  call selection
+  mov qword [anchor], -1
+  mov rdi, rax
+  mov rsi, rdx
+  call delete_range
+  mov rdi, r12
+  mov rsi, r13
+  call insert_bytes
+  mov rdi, r12
+  call heap_free
+  EPILOG
+.bad:
+  mov rdi, r12
+  call heap_free
+.empty:
+  lea rax, [s_noclip]
+  mov [message], rax
+  EPILOG
+ENDPROC paste
+
 ; type_char(edi=codepoint)
 PROC type_char, 16
   mov r12d, edi
@@ -663,6 +784,28 @@ PROC key
   je .redo
   cmp r12d, 'A'
   je .all
+  cmp r12d, 'C'
+  je .copy
+  cmp r12d, 'X'
+  je .cut
+  cmp r12d, 'V'
+  je .paste
+  jmp .done
+.copy:
+  call copy_selection
+  jmp .done
+.cut:
+  call copy_selection
+  test eax, eax
+  jz .done                        ; never delete what was not copied
+  call delete_selection
+  mov dword [last_kind], KIND_OTHER
+  mov dword [scrolled], 0
+  jmp .done
+.paste:
+  mov dword [scrolled], 0
+  call paste
+  mov dword [last_kind], KIND_OTHER
   jmp .done
 .undo:
   mov rdi, [history]
@@ -1214,10 +1357,28 @@ PROC app_main, 48
   lea rsi, [arg_keytest]
   call str_eq
   test eax, eax
-  jz .window
+  jz .not_keytest
   mov [filename], r13
   mov dword [ime], 1              ; Telex
   mov r15d, 1
+  jmp .window
+.not_keytest:
+  mov rdi, r12
+  lea rsi, [arg_copy]
+  call str_eq
+  test eax, eax
+  jz .not_copy
+  mov [filename], r13
+  mov r15d, 3
+  jmp .window
+.not_copy:
+  mov rdi, r12
+  lea rsi, [arg_paste]
+  call str_eq
+  test eax, eax
+  jz .window
+  mov [filename], r13
+  mov r15d, 4
 .window:
   call open_document
   test eax, eax
@@ -1230,6 +1391,7 @@ PROC app_main, 48
   call win_open
   test eax, eax
   jnz .no_window
+  mov dword [has_window], 1
   xor ebx, ebx                    ; keys received in keytest
 
 .loop:
@@ -1290,6 +1452,10 @@ PROC app_main, 48
   jmp .loop
 .draw:
   call redraw
+  cmp r15d, 3
+  je .test_copy
+  cmp r15d, 4
+  je .test_paste
   cmp r15d, 1
   jne .loop
   mov r15d, 2                     ; inject once, after the first paint
@@ -1302,6 +1468,28 @@ PROC app_main, 48
   cmp r12d, TEST_COUNT
   jb .inject
   jmp .loop
+.test_copy:
+  mov r15d, 5                     ; serve until closed or killed
+  mov edi, 'A'
+  mov esi, MOD_CTRL
+  call key
+  mov edi, 'C'
+  mov esi, MOD_CTRL
+  call key
+  lea rdi, [s_ready]
+  mov esi, 6
+  call pal_print
+  jmp .loop
+.test_paste:
+  mov edi, 'V'
+  mov esi, MOD_CTRL
+  call key
+  call save
+  mov r12d, eax
+  call win_close
+  mov eax, r12d
+  xor eax, 1
+  EPILOG
 .char:
   mov edi, [LOC + 12]
   call type_char
@@ -1312,8 +1500,8 @@ PROC app_main, 48
   call key
 .after_key:
   call redraw
-  test r15d, r15d
-  jz .loop
+  cmp r15d, 2
+  jne .loop
   inc ebx
   cmp ebx, TEST_COUNT
   jb .loop

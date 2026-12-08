@@ -30,6 +30,11 @@ MapViewOfFile
 DeleteFileW
 GetCommandLineW
 GetLastError
+GlobalAlloc
+GlobalFree
+GlobalLock
+GlobalSize
+GlobalUnlock
 MoveFileExW
 MultiByteToWideChar
 ReadFile

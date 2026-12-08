@@ -4,6 +4,9 @@
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 extern os_alloc
+extern heap_alloc
+extern heap_free
+extern heap_realloc
 extern os_free
 extern ev_push
 extern ev_pop
@@ -365,6 +368,22 @@ PROC x_dispatch
   je .configure
   cmp edi, 33
   je .client
+  cmp edi, 28
+  je .property
+  cmp edi, 29
+  je .cleared
+  cmp edi, 30
+  je .requested
+  jmp .done
+.property:
+  call incr_send
+  jmp .done
+.cleared:
+  mov dword [owned], 0
+  mov dword [inc_active], 0
+  jmp .done
+.requested:
+  call selection_request
   jmp .done
 .error:
   mov dword [xerror], 1
@@ -963,7 +982,7 @@ PROC win_open
   mov dword [req + 24], 0         ; visual: copy from parent
   mov dword [req + 28], 0x800     ; CWEventMask
   ; key, button, motion, exposure, structure
-  mov dword [req + 32], 0x0002804F
+  mov dword [req + 32], 0x0042804F    ; and property changes
   lea rdi, [req]
   mov esi, 36
   call x_send
@@ -1039,6 +1058,7 @@ PROC win_open
   call x_send
 
   call load_keymap
+  call clip_atoms
   cmp dword [shm_off], 0
   jne .map
   mov edi, 98                     ; QueryExtension
@@ -1341,3 +1361,432 @@ PROC win_close
   syscall
   EPILOG
 ENDPROC win_close
+
+; ---------------------------------------------------------------- clipboard
+; CLIPBOARD selection, with the INCR protocol for large transfers.
+
+%define SYS_poll      7
+%define CHUNK         65536
+%define CLIP_LIMIT    0x10000000
+
+section .rodata
+n_clipboard: db "CLIPBOARD"
+n_utf8:      db "UTF8_STRING"
+n_targets:   db "TARGETS"
+n_incr:      db "INCR"
+n_prop:      db "SEMFICE_CLIP"
+
+section .bss
+alignb 8
+a_clipboard: resd 1
+a_utf8:      resd 1
+a_targets:   resd 1
+a_incr:      resd 1
+a_prop:      resd 1
+owned:       resd 1
+own_data:    resq 1
+own_len:     resq 1
+inc_active:  resd 1
+inc_window:  resd 1
+inc_prop:    resd 1
+alignb 8
+inc_pos:     resq 1
+in_data:     resq 1
+in_len:      resq 1
+in_cap:      resq 1
+pollfd:      resb 8
+selreq:      resb CHUNK + 64
+
+section .text
+
+PROC clip_atoms
+  %macro ATOM 3
+    mov edi, 16
+    lea rsi, [%1]
+    mov edx, %2
+    call x_named
+    mov eax, [pkt + 8]
+    mov [%3], eax
+  %endmacro
+  ATOM n_clipboard, 9, a_clipboard
+  ATOM n_utf8, 11, a_utf8
+  ATOM n_targets, 7, a_targets
+  ATOM n_incr, 4, a_incr
+  ATOM n_prop, 12, a_prop
+  EPILOG
+ENDPROC clip_atoms
+
+; set_property(edi=window, esi=property, edx=type, ecx=format, r8=data,
+;              r9=bytes <= CHUNK)
+PROC set_property
+  mov byte [selreq], 18           ; ChangeProperty, replace
+  mov byte [selreq + 1], 0
+  mov [selreq + 4], edi
+  mov [selreq + 8], esi
+  mov [selreq + 12], edx
+  mov [selreq + 16], ecx
+  mov eax, r9d
+  cmp ecx, 32
+  jne .units
+  shr eax, 2
+.units:
+  mov [selreq + 20], eax
+  lea eax, [r9 + 3]
+  shr eax, 2
+  add eax, 6
+  mov [selreq + 2], ax
+  shl eax, 2
+  mov ebx, eax
+  lea rdi, [selreq + 24]
+  mov rsi, r8
+  mov rcx, r9
+  rep movsb
+  lea rdi, [selreq]
+  mov esi, ebx
+  call x_send
+  EPILOG
+ENDPROC set_property
+
+; selection_request(): another client wants our clipboard (event in pkt)
+PROC selection_request, 64
+  mov r12d, [pkt + 12]            ; requestor
+  mov r13d, [pkt + 20]            ; target
+  mov r14d, [pkt + 24]            ; property
+  test r14d, r14d
+  jnz .have_property
+  mov r14d, r13d
+.have_property:
+  mov eax, [pkt + 4]
+  mov [LOC], eax                  ; time
+  mov eax, [pkt + 16]
+  mov [LOC + 4], eax              ; selection
+  cmp eax, [a_clipboard]
+  jne .refuse
+  cmp dword [owned], 0
+  je .refuse
+  cmp r13d, [a_targets]
+  je .targets
+  cmp r13d, [a_utf8]
+  jne .refuse
+  cmp qword [own_len], CHUNK
+  ja .incr
+  mov edi, r12d
+  mov esi, r14d
+  mov edx, r13d
+  mov ecx, 8
+  mov r8, [own_data]
+  mov r9, [own_len]
+  call set_property
+  jmp .notify
+.targets:
+  mov eax, [a_targets]
+  mov [LOC + 16], eax
+  mov eax, [a_utf8]
+  mov [LOC + 20], eax
+  mov edi, r12d
+  mov esi, r14d
+  mov edx, 4                      ; ATOM
+  mov ecx, 32
+  lea r8, [LOC + 16]
+  mov r9d, 8
+  call set_property
+  jmp .notify
+.incr:
+  ; watch the requestor: it deletes the property to ask for each chunk
+  mov dword [selreq], 2 | (4 << 16)
+  mov [selreq + 4], r12d
+  mov dword [selreq + 8], 0x800   ; event mask
+  mov dword [selreq + 12], 0x400000
+  lea rdi, [selreq]
+  mov esi, 16
+  call x_send
+  mov dword [inc_active], 1
+  mov [inc_window], r12d
+  mov [inc_prop], r14d
+  mov qword [inc_pos], 0
+  mov eax, [own_len]
+  mov [LOC + 16], eax
+  mov edi, r12d
+  mov esi, r14d
+  mov edx, [a_incr]
+  mov ecx, 32
+  lea r8, [LOC + 16]
+  mov r9d, 4
+  call set_property
+  jmp .notify
+.refuse:
+  xor r14d, r14d                  ; property None
+.notify:
+  mov dword [selreq], 25 | (11 << 16)       ; SendEvent
+  mov [selreq + 4], r12d
+  mov dword [selreq + 8], 0
+  lea rdi, [selreq + 12]
+  mov ecx, 8
+  xor eax, eax
+  rep stosd
+  mov byte [selreq + 12], 31      ; SelectionNotify
+  mov eax, [LOC]
+  mov [selreq + 16], eax
+  mov [selreq + 20], r12d
+  mov eax, [LOC + 4]
+  mov [selreq + 24], eax
+  mov [selreq + 28], r13d
+  mov [selreq + 32], r14d
+  lea rdi, [selreq]
+  mov esi, 44
+  call x_send
+  EPILOG
+ENDPROC selection_request
+
+; incr_send(): the requestor took a chunk (PropertyNotify in pkt)
+PROC incr_send
+  cmp dword [inc_active], 0
+  je .done
+  mov eax, [pkt + 4]
+  cmp eax, [inc_window]
+  jne .done
+  mov eax, [pkt + 8]
+  cmp eax, [inc_prop]
+  jne .done
+  cmp byte [pkt + 16], 1          ; deleted
+  jne .done
+  mov rbx, [own_len]
+  sub rbx, [inc_pos]
+  mov eax, CHUNK
+  cmp rbx, rax
+  cmova rbx, rax
+  mov edi, [inc_window]
+  mov esi, [inc_prop]
+  mov edx, [a_utf8]
+  mov ecx, 8
+  mov r8, [own_data]
+  add r8, [inc_pos]
+  mov r9, rbx
+  call set_property
+  add [inc_pos], rbx
+  test rbx, rbx
+  jnz .done
+  mov dword [inc_active], 0       ; the empty chunk ends the transfer
+.done:
+  EPILOG
+ENDPROC incr_send
+
+; x_wait(edi=event code) -> eax=1 when it is in pkt, 0 after 2 s of silence
+PROC x_wait
+  mov ebx, edi
+.next:
+  mov eax, [sock]
+  mov [pollfd], eax
+  mov dword [pollfd + 4], 1       ; POLLIN
+  lea rdi, [pollfd]
+  mov esi, 1
+  mov edx, 2000
+  mov eax, SYS_poll
+  syscall
+  cmp rax, -4
+  je .next
+  test rax, rax
+  jle .timeout
+  call x_packet
+  cmp eax, ebx
+  je .found
+  cmp eax, -1
+  je .timeout
+  mov edi, eax
+  call x_dispatch
+  jmp .next
+.found:
+  mov eax, 1
+  EPILOG
+.timeout:
+  xor eax, eax
+  EPILOG
+ENDPROC x_wait
+
+; take_property() -> rax=bytes appended to in_data (the property is deleted),
+; edx=property type; rax=-1 on failure
+PROC take_property
+  xor r12d, r12d                  ; offset in 4-byte units
+  xor r13d, r13d                  ; appended
+  xor r14d, r14d                  ; type
+.next:
+  mov dword [selreq], 20 | (1 << 8) | (6 << 16)   ; GetProperty, delete
+  mov eax, [win_id]
+  mov [selreq + 4], eax
+  mov eax, [a_prop]
+  mov [selreq + 8], eax
+  mov dword [selreq + 12], 0
+  mov [selreq + 16], r12d
+  mov dword [selreq + 20], EXTRA_MAX / 4
+  lea rdi, [selreq]
+  mov esi, 24
+  call x_send
+  call x_wait_reply
+  test eax, eax
+  jz .fail
+  mov r14d, [pkt + 8]             ; type
+  cmp r14d, [a_incr]
+  je .done
+  movzx eax, byte [pkt + 1]       ; format
+  shr eax, 3
+  imul eax, [pkt + 16]            ; bytes in this reply
+  cmp eax, EXTRA_MAX
+  ja .fail
+  mov r15d, eax
+  mov rax, [in_len]
+  add rax, r15
+  cmp rax, CLIP_LIMIT
+  ja .fail
+  cmp rax, [in_cap]
+  jbe .fits
+  lea rbx, [rax * 2 + EXTRA_MAX]
+  mov rdi, [in_data]
+  mov rsi, rbx
+  call heap_realloc
+  test rax, rax
+  jz .fail
+  mov [in_data], rax
+  mov [in_cap], rbx
+.fits:
+  mov rdi, [in_data]
+  add rdi, [in_len]
+  lea rsi, [extra]
+  mov ecx, r15d
+  rep movsb
+  add [in_len], r15
+  add r13, r15
+  mov eax, r15d
+  shr eax, 2
+  add r12d, eax
+  cmp dword [pkt + 12], 0         ; bytes after
+  jne .next
+.done:
+  mov rax, r13
+  mov edx, r14d
+  EPILOG
+.fail:
+  mov rax, -1
+  EPILOG
+ENDPROC take_property
+
+; copy_out(rdi=source, rsi=length) -> rax=heap copy, rdx=length (0,0 if empty)
+PROC copy_out
+  mov r12, rdi
+  mov r13, rsi
+  test r13, r13
+  jz .none
+  mov rdi, r13
+  call heap_alloc
+  test rax, rax
+  jz .none
+  mov rbx, rax
+  mov rdi, rax
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+  mov rax, rbx
+  mov rdx, r13
+  EPILOG
+.none:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC copy_out
+
+; clip_set(rdi=UTF-8 text, rsi=length) -> eax=1 ok
+PROC clip_set
+  mov r12, rdi
+  mov r13, rsi
+  cmp r13, CLIP_LIMIT
+  ja .fail
+  call copy_out
+  test r13, r13
+  jz .store
+  test rax, rax
+  jz .fail
+.store:
+  mov rbx, rax
+  mov dword [inc_active], 0
+  mov rdi, [own_data]
+  call heap_free
+  mov [own_data], rbx
+  mov [own_len], r13
+  mov dword [selreq], 22 | (4 << 16)        ; SetSelectionOwner
+  mov eax, [win_id]
+  mov [selreq + 4], eax
+  mov eax, [a_clipboard]
+  mov [selreq + 8], eax
+  mov dword [selreq + 12], 0
+  lea rdi, [selreq]
+  mov esi, 16
+  call x_send
+  mov dword [owned], 1
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC clip_set
+
+; clip_get() -> rax=heap UTF-8 or 0, rdx=length
+PROC clip_get
+  cmp dword [owned], 0
+  je .ask
+  mov rdi, [own_data]
+  mov rsi, [own_len]
+  call copy_out
+  EPILOG
+.ask:
+  mov qword [in_len], 0
+  mov dword [selreq], 24 | (6 << 16)        ; ConvertSelection
+  mov eax, [win_id]
+  mov [selreq + 4], eax
+  mov eax, [a_clipboard]
+  mov [selreq + 8], eax
+  mov eax, [a_utf8]
+  mov [selreq + 12], eax
+  mov eax, [a_prop]
+  mov [selreq + 16], eax
+  mov dword [selreq + 20], 0
+  lea rdi, [selreq]
+  mov esi, 24
+  call x_send
+  mov edi, 31                     ; SelectionNotify
+  call x_wait
+  test eax, eax
+  jz .none
+  cmp dword [pkt + 20], 0         ; nobody owns it, or no text
+  je .none
+  call take_property
+  cmp rax, -1
+  je .none
+  cmp edx, [a_incr]
+  jne .finish
+.chunk:                           ; wait for each new value of the property
+  mov edi, 28
+  call x_wait
+  test eax, eax
+  jz .none                        ; incomplete: better nothing than a part
+  mov eax, [pkt + 4]
+  cmp eax, [win_id]
+  jne .chunk
+  mov eax, [pkt + 8]
+  cmp eax, [a_prop]
+  jne .chunk
+  cmp byte [pkt + 16], 0          ; new value
+  jne .chunk
+  call take_property
+  cmp rax, -1
+  je .none
+  test rax, rax
+  jnz .chunk
+.finish:
+  mov rdi, [in_data]
+  mov rsi, [in_len]
+  call copy_out
+  EPILOG
+.none:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC clip_get

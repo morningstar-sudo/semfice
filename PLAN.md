@@ -372,11 +372,11 @@ Ghi chú:
 | 0.2 TLS + crash handler | Xong |
 | 0.3 PAL cửa sổ + Command Buffer | Xong |
 | 1 Đồ họa, chữ, UI toolkit | Đang làm: TrueType, rasterizer, glyph cache, `CMD_TEXT`, nạp asset, bộ gõ Telex/VNI |
-| 2 Word | Đã có lát cắt đầu: soạn văn bản thuần UTF-8, ngắt dòng theo từ, Telex/VNI, mở/lưu an toàn. Chưa có chuột, chọn vùng, undo, clipboard, định dạng, trang, PDF |
+| 2 Word | Đã có: soạn UTF-8, Telex/VNI, undo/redo, bôi chọn, chuột, clipboard, mở/lưu an toàn. Chưa có định dạng, trang, tìm/thay, PDF, CLI mode |
 | 3 PPT · 4 Excel | Chưa (PPT sẽ dùng lại `doc/piece.asm`) |
 
 Còn nợ từ giai đoạn 0:
-- X11: display qua TCP (SSH forwarding), visual khác BGRX 24/32-bit, `ShmAttachFd`, clipboard + INCR, chuyển keycode thành ký tự.
+- X11: display qua TCP (SSH forwarding), visual khác BGRX 24/32-bit, `ShmAttachFd`, định dạng clipboard rich-text.
 - Crash log chưa ghi thanh ghi XMM.
 - `ThreadContext` của thread bên ngoài (Python) chưa được giải phóng khi thread kết thúc.
 - AVX2 và CPUID dispatch chưa cần dùng.

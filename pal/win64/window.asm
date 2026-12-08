@@ -5,6 +5,8 @@ extern os_alloc
 extern os_free
 extern ev_push
 extern ev_pop
+extern heap_alloc
+extern heap_free
 
 section .rodata
 ; virtual keys in the order of K_LEFT .. K_ENTER
@@ -509,6 +511,176 @@ ENDPROC win_test_key
 ; win_disable_shm(): only meaningful on X11
 LEAF win_disable_shm
   ret
+
+; clip_set(rdi=UTF-8 text with LF line ends, rsi=length) -> eax=1 ok
+PROC clip_set
+  mov r12, rdi
+  mov r13, rsi
+  cmp r13, 0x10000000
+  ja .fail
+  lea rdi, [r13 * 2 + 1]          ; Windows wants CRLF
+  call heap_alloc
+  test rax, rax
+  jz .fail
+  mov r14, rax
+  mov rdi, rax
+  mov rsi, r12
+  mov rcx, r13
+.copy:
+  test rcx, rcx
+  jz .copied
+  mov al, [rsi]
+  inc rsi
+  dec rcx
+  cmp al, 10
+  jne .put
+  mov byte [rdi], 13
+  inc rdi
+.put:
+  mov [rdi], al
+  inc rdi
+  jmp .copy
+.copied:
+  sub rdi, r14
+  mov r15, rdi                    ; bytes
+  xor r13d, r13d                  ; UTF-16 units
+  test r15, r15
+  jz .alloc
+  mov ecx, 65001
+  xor edx, edx
+  mov r8, r14
+  mov r9d, r15d
+  mov qword [rsp + 32], 0
+  mov qword [rsp + 40], 0
+  WCALL MultiByteToWideChar
+  mov r13d, eax
+.alloc:
+  mov ecx, 2                      ; GMEM_MOVEABLE
+  lea rdx, [r13 * 2 + 2]
+  WCALL GlobalAlloc
+  test rax, rax
+  jz .free_fail
+  mov rbx, rax
+  mov rcx, rax
+  WCALL GlobalLock
+  test rax, rax
+  jz .release_fail
+  mov r12, rax
+  mov word [rax + r13 * 2], 0
+  test r13, r13
+  jz .filled
+  mov ecx, 65001
+  xor edx, edx
+  mov r8, r14
+  mov r9d, r15d
+  mov [rsp + 32], r12
+  mov [rsp + 40], r13
+  WCALL MultiByteToWideChar
+.filled:
+  mov rcx, rbx
+  WCALL GlobalUnlock
+  mov rcx, [hwnd]
+  WCALL OpenClipboard
+  test eax, eax
+  jz .release_fail
+  WCALL EmptyClipboard
+  mov ecx, 13                     ; CF_UNICODETEXT
+  mov rdx, rbx
+  WCALL SetClipboardData
+  mov r12, rax
+  WCALL CloseClipboard
+  test r12, r12
+  jz .release_fail                ; otherwise the system owns the memory
+  mov rdi, r14
+  call heap_free
+  mov eax, 1
+  EPILOG
+.release_fail:
+  mov rcx, rbx
+  WCALL GlobalFree
+.free_fail:
+  mov rdi, r14
+  call heap_free
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC clip_set
+
+; clip_get() -> rax=heap UTF-8 or 0, rdx=length (may contain CRLF)
+PROC clip_get
+  mov rcx, [hwnd]
+  WCALL OpenClipboard
+  test eax, eax
+  jz .none
+  xor r14d, r14d                  ; result
+  xor r15d, r15d                  ; length
+  mov ecx, 13
+  WCALL GetClipboardData
+  test rax, rax
+  jz .close
+  mov rbx, rax
+  mov rcx, rax
+  WCALL GlobalLock
+  test rax, rax
+  jz .close
+  mov r12, rax
+  mov rcx, rbx                    ; never trust a terminator to be there
+  WCALL GlobalSize
+  shr rax, 1
+  xor r13d, r13d
+.length:
+  cmp r13, rax
+  jae .measured
+  cmp word [r12 + r13 * 2], 0
+  je .measured
+  inc r13
+  jmp .length
+.measured:
+  test r13, r13
+  jz .unlock
+  cmp r13, 0x10000000
+  ja .unlock
+  mov ecx, 65001
+  xor edx, edx
+  mov r8, r12
+  mov r9d, r13d
+  mov qword [rsp + 32], 0
+  mov qword [rsp + 40], 0
+  mov qword [rsp + 48], 0
+  mov qword [rsp + 56], 0
+  WCALL WideCharToMultiByte
+  test eax, eax
+  jz .unlock
+  mov r15d, eax
+  mov edi, eax
+  call heap_alloc
+  test rax, rax
+  jz .unlock
+  mov r14, rax
+  mov ecx, 65001
+  xor edx, edx
+  mov r8, r12
+  mov r9d, r13d
+  mov [rsp + 32], r14
+  mov [rsp + 40], r15
+  mov qword [rsp + 48], 0
+  mov qword [rsp + 56], 0
+  WCALL WideCharToMultiByte
+.unlock:
+  mov rcx, rbx
+  WCALL GlobalUnlock
+.close:
+  WCALL CloseClipboard
+  mov rax, r14
+  mov rdx, r15
+  test rax, rax
+  jnz .done
+.none:
+  xor eax, eax
+  xor edx, edx
+.done:
+  EPILOG
+ENDPROC clip_get
 
 PROC win_close
   mov rcx, [hwnd]
