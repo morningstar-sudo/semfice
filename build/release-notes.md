@@ -1,6 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
-**New in `slides`:** lines and arrows (ribbon; drag either end, nearly level
+**New in `slides`:** PDF export (`Ctrl+P`, File tab or
+`slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
 **`excel`**, a first slice of the spreadsheet: a grid far larger than
@@ -14,7 +15,7 @@ sheets or PDF export yet.
 thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,
 colour, order), Vietnamese typing, undo, full screen presentation
 (`Ctrl+R`, `Esc`), `.asld` files, `slides outline` and `slides render`.
-No pictures or PDF export yet.
+No pictures yet.
 
 **Included:** `word`, a first slice of the word processor — plain UTF-8 text,
 built-in Telex/VNI (`Ctrl+E`), selection, undo/redo, mouse, clipboard

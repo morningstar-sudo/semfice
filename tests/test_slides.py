@@ -275,8 +275,8 @@ def test_t3_2_golden_slide(tmp_path):
         assert fh.read() == data
 
 
-@pytest.mark.skip(reason="T3.1/T3.2 remainder not implemented: lines, arrows, BMP images, PDF export")
-def test_t3_remaining_objects_and_pdf():
+@pytest.mark.skip(reason="T3.1 remainder not implemented: BMP images")
+def test_t3_1_pictures():
     pass
 
 
@@ -351,3 +351,50 @@ def test_lines_are_drawn(tmp_path):
 def test_every_button_fits_in_the_default_window(ui):  # noqa: F811
     for command in (40, 41, 42, 43, 44, 45, 46, 52, 53, 47, 48, 49, *range(32, 40)):
         ribbon_button(ui, command)
+
+
+def pdf_deck():
+    return build([
+        [dict(type=TEXT, x=60, y=40, w=700, h=90, colour=0, text="Đề cương quý 1"),
+         dict(type=RECT, x=80, y=200, w=220, h=130, text="Bắt đầu"),
+         dict(type=ELLIPSE, x=640, y=300, w=240, h=150, colour=2, text="Kết thúc"),
+         dict(type=ARROW, x=300, y=265, w=340, h=110)],
+        [],
+        [dict(type=LINE, x=-200, y=-100, w=3000, h=900, colour=1)],
+    ])
+
+
+def test_t3_2_export_to_pdf(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    deck, out = tmp_path / "d.asld", tmp_path / "d.pdf"
+    deck.write_bytes(pdf_deck())
+    subprocess.run([EXE, "export", str(deck), str(out)], check=True, timeout=30)
+    reader = pypdf.PdfReader(str(out), strict=True)
+    assert len(reader.pages) == 3
+    assert all([float(v) for v in page.mediabox] == [0, 0, 960, 540] for page in reader.pages)
+    assert reader.pages[0].extract_text().split("\n") == ["Đề cương quý 1", "Bắt đầu", "Kết thúc"]
+    first, second, third = (page.get_contents().get_data() for page in reader.pages)
+    assert b" c " in first.replace(b" c\n", b" c ") and b" l S" in first      # curves, strokes
+    assert b" l S" not in second and b" re f" in second
+    assert b"-200.000" in third and b"W n" in third                           # clipped to the slide
+    assert deck.read_bytes() == pdf_deck()
+    again = tmp_path / "again.pdf"
+    subprocess.run([EXE, "export", str(deck), "-o", str(again)], check=True, timeout=30)
+    assert again.read_bytes() == out.read_bytes()
+
+
+def test_t3_2_ctrl_p_writes_beside_the_file(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    edit(tmp_path, ctrl("p"), pdf_deck())
+    assert len(pypdf.PdfReader(str(tmp_path / "deck.pdf"), strict=True).pages) == 3
+
+
+def test_export_errors(tmp_path):
+    missing = subprocess.run([EXE, "export", str(tmp_path / "no.asld"), str(tmp_path / "o.pdf")],
+                             capture_output=True)
+    assert missing.returncode == 1 and not (tmp_path / "o.pdf").exists()
+    deck = tmp_path / "d.asld"
+    deck.write_bytes(build([[]]))
+    assert subprocess.run([EXE, "export", str(deck)], capture_output=True).returncode == 1
+    bad = subprocess.run([EXE, "export", str(deck), str(tmp_path / "no" / "o.pdf")], capture_output=True)
+    assert bad.returncode == 1

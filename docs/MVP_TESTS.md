@@ -54,7 +54,7 @@ Hiệu năng: dòng của từng đoạn được cache theo băm nội dung + s
 | ID | Test | Trạng thái | File | Ghi chú |
 |---|---|---|---|---|
 | T3.1 | Thao tác slide và đối tượng | Một phần | `test_slides.py` | Textbox, chữ nhật, ellipse, đường thẳng, mũi tên (kéo hai đầu), 8 handle, thứ tự lớp, đổi chỗ slide. **Chưa có** ảnh BMP. Kiểm qua script thay vì `ctypes` |
-| T3.2 | `.asld`, golden, PDF | Một phần | `test_slides.py` | Lưu/mở, `outline`, `render` + golden. **Chưa xuất PDF** |
+| T3.2 | `.asld`, golden, PDF | Đạt | `test_slides.py` | Lưu/mở, `outline`, `render` + golden, `slides export` / `Ctrl+P` (một trang 960×540 cho mỗi slide, chữ chọn được, font subset) |
 
 ## Giai đoạn 4: Excel
 

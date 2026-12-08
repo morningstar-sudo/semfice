@@ -98,7 +98,7 @@ tabs:
 tab_items:
   dw home - items, filetab - items, view - items, layout - items
 slide_tab_items:
-  dw slide_home - items, slide_file - items, view_slides - items
+  dw slide_home - items, deck_file - items, view_slides - items
 sheet_tab_items:
   dw sheet_home - items, slide_file - items, view_slides - items
 items:
@@ -169,6 +169,14 @@ slide_file:
   ITEM R_BUTTON, CMD_OPEN, s_open
   ITEM R_BUTTON, CMD_SAVE, s_save
   ITEM R_BUTTON, CMD_SAVEAS, s_saveas
+  ITEM R_GROUP, 0, g_file
+  ITEM R_END, 0, s_filetab
+deck_file:
+  ITEM R_BUTTON, CMD_NEW, s_new
+  ITEM R_BUTTON, CMD_OPEN, s_open
+  ITEM R_BUTTON, CMD_SAVE, s_save
+  ITEM R_BUTTON, CMD_SAVEAS, s_saveas
+  ITEM R_BUTTON, CMD_EXPORT, s_export
   ITEM R_GROUP, 0, g_file
   ITEM R_END, 0, s_filetab
 view_slides:

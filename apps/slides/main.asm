@@ -32,6 +32,8 @@ extern grapheme_prev
 extern linebreak
 extern linebreak_set_table
 extern asset_map
+extern plugin_load
+extern plugin_symbol
 extern text_set_font
 extern text_measure
 extern cmd_new
@@ -146,6 +148,15 @@ magic:       db "SFSLD1", 0, 0
 c_outline:   db "outline", 0
 c_render:    db "render", 0
 c_script:    db "--script", 0
+c_export:    db "export", 0
+c_dash_o:    db "-o", 0
+plugin_pdf:  db "plugins/pdf", 0
+n_free:      db "sf_free", 0
+n_draw:      db "sf_pdf_draw", 0
+s_nopdf:     db "PDF export is not available (plugins/pdf is missing)", 0
+s_pdffail:   db "Could not export the PDF", 0
+s_exported:  db "Exported the PDF next to the file", 0
+s_savefirst: db "Save the presentation first", 0
 e_open:      db "slides: cannot read that presentation", 10, 0
 e_write:     db "slides: cannot write the file", 10, 0
 e_usage:     db "usage: slides outline FILE | render FILE OUT.bmp [N]", 10, 0
@@ -173,6 +184,12 @@ drag_x:      resd 1               ; slide units where the drag started
 drag_y:      resd 1
 drag_rect:   resd 4
 drag_colour: resd 1
+alignb 8
+pdf_draw_call: resq 1
+pdf_free:    resq 1
+face_files:  resq 8               ; {pointer, length} of the faces
+page_ends:   resd MAX_SLIDES
+pdf_name:    resb 4200
 drag_saved:  resd 1               ; an undo step was recorded for it
 view_w:      resd 1
 view_h:      resd 1
@@ -1321,6 +1338,138 @@ PROC set_colour
   EPILOG
 ENDPROC set_colour
 
+; --------------------------------------------------------------------- PDF
+; load_pdf() -> eax=1 when the plugin is ready (loaded on first use)
+PROC load_pdf
+  cmp qword [pdf_draw_call], 0
+  jne .ready
+  lea rdi, [plugin_pdf]
+  call plugin_load
+  test rax, rax
+  jz .no
+  mov rbx, rax
+  mov rdi, rax
+  lea rsi, [n_free]
+  call plugin_symbol
+  test rax, rax
+  jz .no
+  mov [pdf_free], rax
+  mov rdi, rbx
+  lea rsi, [n_draw]
+  call plugin_symbol
+  test rax, rax
+  jz .no
+  mov [pdf_draw_call], rax
+.ready:
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC load_pdf
+
+; export_to(rdi=path) -> rax=0 on success, else the message to show.
+; Each slide is recorded at 960 x 540, the same commands the screen uses.
+PROC export_to
+  mov r15, rdi
+  call load_pdf
+  test eax, eax
+  jz .missing
+  mov rdi, [cmds]
+  call cmd_reset
+  mov r12d, [current]
+  xor ebx, ebx                    ; slide
+.slide:
+  mov [current], ebx
+  call cur_slide
+  mov rdi, rax
+  xor esi, esi
+  xor edx, edx
+  mov ecx, SLIDE_W
+  xor r8d, r8d
+  call draw_slide
+  mov rax, [cmds]
+  mov eax, [rax + 8]              ; records so far
+  lea rcx, [page_ends]
+  mov [rcx + rbx * 4], eax
+  inc ebx
+  cmp ebx, [deck_count]
+  jb .slide
+  mov [current], r12d
+  mov rax, [cmds]
+  mov rdi, [rax]
+  lea rsi, [page_ends]
+  mov edx, [deck_count]
+  lea rcx, [face_files]
+  mov r8d, SLIDE_W << 16 | (SLIDE_W * 9 / 16)
+  call [pdf_draw_call]
+  test rax, rax
+  jz .fail
+  mov r13, rax
+  mov rdi, r15
+  mov rsi, rax
+  call pal_write_file
+  mov r14d, eax
+  mov rdi, r13
+  call [pdf_free]
+  test r14d, r14d
+  jz .fail
+  xor eax, eax
+  EPILOG
+.missing:
+  lea rax, [s_nopdf]
+  EPILOG
+.fail:
+  lea rax, [s_pdffail]
+  EPILOG
+ENDPROC export_to
+
+; export_beside(): Ctrl+P writes <file name without extension>.pdf
+PROC export_beside
+  call leave_text
+  mov rsi, [filename]
+  cmp byte [rsi], 0
+  je .noname
+  lea rdi, [pdf_name]
+  xor ecx, ecx                    ; length
+  xor edx, edx                    ; position of the extension dot
+.copy:
+  mov al, [rsi + rcx]
+  test al, al
+  jz .copied
+  mov [rdi + rcx], al
+  cmp al, '/'
+  je .separator
+  cmp al, 0x5C
+  je .separator
+  cmp al, '.'
+  jne .next
+  mov edx, ecx
+  jmp .next
+.separator:
+  xor edx, edx
+.next:
+  inc ecx
+  cmp ecx, 4090
+  jb .copy
+.copied:
+  test edx, edx
+  cmovnz ecx, edx
+  mov dword [rdi + rcx], ".pdf"
+  mov byte [rdi + rcx + 4], 0
+  call export_to
+  test rax, rax
+  jnz .say
+  lea rax, [s_exported]
+.say:
+  mov [message], rax
+  EPILOG
+.noname:
+  lea rax, [s_savefirst]
+  mov [message], rax
+  EPILOG
+ENDPROC export_beside
+
 ; command(edi=CMD_*): ribbon buttons and shortcuts end up here
 PROC command
   mov ebx, edi
@@ -1347,6 +1496,7 @@ PROC command
   ON CMD_FRONT, .front
   ON CMD_BACKWARD, .backward
   ON CMD_PRESENT, .present
+  ON CMD_EXPORT, .export
   ON CMD_NEW, .new
   ON CMD_OPEN, .open
   ON CMD_SAVE, .save
@@ -1403,6 +1553,9 @@ PROC command
 .backward:
   mov edi, -1
   call reorder
+  EPILOG
+.export:
+  call export_beside
   EPILOG
 .present:
   mov edi, 1
@@ -1500,9 +1653,9 @@ LEAF ctrl_command
   ret
 
 section .rodata
-shortcut_letters:  db "MDBQLRNOSZYTE", 0
+shortcut_letters:  db "MDBQLRNOSZYTEP", 0
 shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
-                   db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME
+                   db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME, CMD_EXPORT
 section .text
 
 ; key(edi=K_* or letter, esi=modifiers)
@@ -3254,6 +3407,8 @@ PROC app_main, 48
   call linebreak_set_table
   lea rdi, [font_path]
   call asset_map
+  mov [face_files], rax
+  mov [face_files + 8], rdx
   mov rdi, rax
   mov rsi, rdx
   call text_set_font
@@ -3275,6 +3430,11 @@ PROC app_main, 48
   call str_eq
   test eax, eax
   jnz .script
+  mov rdi, r12
+  lea rsi, [c_export]
+  call str_eq
+  test eax, eax
+  jnz .export
 
   mov rdi, r12                    ; edit
   call load
@@ -3418,6 +3578,30 @@ PROC app_main, 48
   lea rdi, [e_write]
   call fail_with
 .ok:
+  EPILOG
+.export:                          ; slides export FILE [-o] OUT.pdf
+  mov rdi, r14
+  lea rsi, [c_dash_o]
+  call str_eq
+  test eax, eax
+  jz .have_out
+  mov r14, [LOC + 32]
+.have_out:
+  cmp byte [r14], 0
+  je .usage
+  mov rdi, r13
+  call load_existing
+  test eax, eax
+  jz .cannot
+  mov rdi, r14
+  call export_to
+  test rax, rax
+  jz .exported
+  mov rdi, rax
+  call fail_with
+  EPILOG
+.exported:
+  xor eax, eax
   EPILOG
 .script:
   mov dword [offscreen], 1

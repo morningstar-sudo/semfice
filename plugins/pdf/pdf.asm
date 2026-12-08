@@ -7,11 +7,14 @@
 ;               (regular, bold, italic, bold italic; only regular is required),
 ;               rcx=one 16-bit style per text byte, or 0)
 ;     -> rax=document or 0, rdx=its length
+; sf_pdf_draw(records, page ends, pages, faces, size): pages drawn from a
+;     render command buffer (see pdf_draw)
 ; sf_free(rdi)   releases the document
 ; Style: bit 0 bold, 1 italic, 2 underline, 3-5 size code, 6-7 alignment,
 ; 8-10 colour, 11-12 list (bullets, numbers), 13-14 line spacing.
 %include "inc/abi.inc"
 %include "inc/font.inc"
+%include "inc/gfx.inc"
 extern heap_alloc
 extern heap_free
 extern heap_realloc
@@ -82,7 +85,24 @@ t_cmap_a:   db "/CIDInit /ProcSet findresource begin 12 dict begin begincmap", 1
 t_bf_begin: db " beginbfchar", 10, 0
 t_bf_end:   db "endbfchar", 10, 0
 t_cmap_b:   db "endcmap CMapName currentdict /CMap defineresource pop end end", 10, 0
-t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font <<", 0
+t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ", 0
+t_page_res: db "] /Resources << /Font <<", 0
+t_minus:    db "-", 0
+op_rg:      db " rg", 10, 0
+op_RG:      db " RG 1 J", 0
+op_w:       db " w", 0
+op_m:       db " m", 0
+op_l:       db " l S", 10, 0
+op_c:       db " c", 0
+op_f:       db " f", 10, 0
+op_ref:     db " re f", 10, 0
+op_q:       db "q", 0
+op_Q:       db "Q", 10, 0
+op_clip:    db " re W n", 10, 0
+op_bt:      db "BT", 0
+op_tf:      db " Tf", 0
+op_td:      db " Td <", 0
+op_tj:      db "> Tj ET", 10, 0
 t_res_f:    db " /F", 0
 t_page_b:   db " >> >> /Contents ", 0
 t_bt:       db "BT ", 0
@@ -153,6 +173,8 @@ para_first: resd 1                ; the next line starts a paragraph
 numbering:  resd 1                ; last number used in the current list
 mark_len:   resd 1
 mark_gid:   resw 16
+page_w:     resd 1
+page_h:     resd 1
 
 section .text
 
@@ -1182,6 +1204,12 @@ PROC write_document, 16
   lea r13, [rax + r12 * 2]        ; page object, content is the next one
   OBJECT r13d
   PUT out, t_page_a
+  mov eax, [page_w]
+  NUM out, rax
+  PUT out, t_space
+  mov eax, [page_h]
+  NUM out, rax
+  PUT out, t_page_res
   xor ebx, ebx
 .resource:
   lea rax, [present]
@@ -1291,18 +1319,16 @@ ENDPROC release
 
 PLUGIN_EXPORT sf_abi, plugin_abi
 PLUGIN_EXPORT sf_pdf_export, pdf_export
+PLUGIN_EXPORT sf_pdf_draw, pdf_draw
 PLUGIN_EXPORT sf_free, plugin_free
 
 LEAF plugin_abi
   mov eax, 2
   ret
 
-PROC pdf_export, 32
-  mov [LOC], rdi                  ; text
-  mov [LOC + 8], rsi
-  mov [text_base], rdi
-  mov [styles], rcx
-  mov rsi, rdx                    ; keep a copy of the face table
+; prepare(rdi=face table) -> eax=1: fresh state, fonts open
+PROC prepare
+  mov rsi, rdi                    ; keep a copy of the face table
   lea rdi, [files]
   mov ecx, 8
   rep movsq
@@ -1366,9 +1392,15 @@ PROC pdf_export, 32
   jz .fail
   mov [offsets], rax
 
-  mov rdi, [LOC]
-  mov rsi, [LOC + 8]
-  call lay_out
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC prepare
+
+; finish() -> rax=document or 0, rdx=length
+PROC finish
   cmp dword [failed], 0
   jne .fail
   call write_document
@@ -1385,7 +1417,348 @@ PROC pdf_export, 32
   xor eax, eax
   xor edx, edx
   EPILOG
+ENDPROC finish
+
+PROC pdf_export, 32
+  mov [LOC], rdi                  ; text
+  mov [LOC + 8], rsi
+  mov [text_base], rdi
+  mov [styles], rcx
+  mov dword [page_w], PAGE_W
+  mov dword [page_h], PAGE_H
+  mov rdi, rdx
+  call prepare
+  test eax, eax
+  jz .fail
+  mov rdi, [LOC]
+  mov rsi, [LOC + 8]
+  call lay_out
+  call finish
+  EPILOG
+.fail:
+  call release
+  xor eax, eax
+  xor edx, edx
+  EPILOG
 ENDPROC pdf_export
+
+; ---------------------------------------------------------------- drawn pages
+; The records of a render command buffer, one point per pixel.
+
+; put_signed(esi=thousandths): " -12.345" into the page contents
+PROC put_signed
+  mov ebx, esi
+  PUT body, t_space
+  test ebx, ebx
+  jns .plain
+  PUT body, t_minus
+  neg ebx
+.plain:
+  lea rdi, [body]
+  mov esi, ebx
+  call putm
+  EPILOG
+ENDPROC put_signed
+
+%macro NUMBER 1                   ; thousandths operand
+  mov esi, %1
+  call put_signed
+%endmacro
+
+; put_rgb(edi=0xAARRGGBB, rsi=operator)
+PROC put_rgb
+  mov r12d, edi
+  mov r13, rsi
+  mov r14d, 16
+.component:
+  mov eax, r12d
+  mov ecx, r14d
+  shr eax, cl
+  and eax, 255
+  imul eax, eax, 1000
+  xor edx, edx
+  mov ecx, 255
+  div ecx
+  mov esi, eax
+  call put_signed
+  sub r14d, 8
+  jns .component
+  lea rdi, [body]
+  mov rsi, r13
+  call puts
+  EPILOG
+ENDPROC put_rgb
+
+; flip(eax=y from the top, in points) -> eax=thousandths from the bottom
+LEAF flip
+  neg eax
+  add eax, [page_h]
+  imul eax, eax, 1000
+  ret
+
+; draw_box(rdi=record): x y width height with y turned over
+PROC draw_box
+  mov rbx, rdi
+  imul eax, dword [rbx + 8], 1000
+  NUMBER eax
+  mov eax, [rbx + 12]
+  add eax, [rbx + 20]
+  call flip
+  NUMBER eax
+  imul eax, dword [rbx + 16], 1000
+  NUMBER eax
+  imul eax, dword [rbx + 20], 1000
+  NUMBER eax
+  EPILOG
+ENDPROC draw_box
+
+; draw_ellipse(rdi=record): four Bezier quarters
+PROC draw_ellipse, 32
+  mov rbx, rdi
+  mov edi, [rbx + 4]
+  lea rsi, [op_rg]
+  call put_rgb
+  imul r12d, dword [rbx + 16], 500          ; rx
+  imul r13d, dword [rbx + 20], 500          ; ry
+  imul r14d, dword [rbx + 8], 1000
+  add r14d, r12d                            ; cx
+  mov eax, [rbx + 12]
+  call flip
+  sub eax, r13d
+  mov r15d, eax                             ; cy
+  movsxd rax, r12d
+  imul rax, rax, 552
+  mov ecx, 1000
+  cqo
+  idiv rcx
+  mov [LOC], eax                            ; kx
+  movsxd rax, r13d
+  imul rax, rax, 552
+  cqo
+  idiv rcx
+  mov [LOC + 4], eax                        ; ky
+  ; points as (x = cx + a*rx + b*kx, y = cy + c*ry + d*ky)
+%macro POINT 4
+  mov eax, r14d
+  %if %1 > 0
+    add eax, r12d
+  %elif %1 < 0
+    sub eax, r12d
+  %endif
+  %if %2 > 0
+    add eax, [LOC]
+  %elif %2 < 0
+    sub eax, [LOC]
+  %endif
+  NUMBER eax
+  mov eax, r15d
+  %if %3 > 0
+    add eax, r13d
+  %elif %3 < 0
+    sub eax, r13d
+  %endif
+  %if %4 > 0
+    add eax, [LOC + 4]
+  %elif %4 < 0
+    sub eax, [LOC + 4]
+  %endif
+  NUMBER eax
+%endmacro
+  POINT 1, 0, 0, 0
+  PUT body, op_m
+  POINT 1, 0, 0, 1
+  POINT 0, 1, 1, 0
+  POINT 0, 0, 1, 0
+  PUT body, op_c
+  POINT 0, -1, 1, 0
+  POINT -1, 0, 0, 1
+  POINT -1, 0, 0, 0
+  PUT body, op_c
+  POINT -1, 0, 0, -1
+  POINT 0, -1, -1, 0
+  POINT 0, 0, -1, 0
+  PUT body, op_c
+  POINT 0, 1, -1, 0
+  POINT 1, 0, 0, -1
+  POINT 1, 0, 0, 0
+  PUT body, op_c
+  PUT body, op_f
+  EPILOG
+ENDPROC draw_ellipse
+
+PROC draw_segment
+  mov rbx, rdi
+  mov edi, [rbx + 4]
+  lea rsi, [op_RG]
+  call put_rgb
+  imul eax, dword [rbx + 24], 1000
+  NUMBER eax
+  PUT body, op_w
+  imul eax, dword [rbx + 8], 1000
+  NUMBER eax
+  mov eax, [rbx + 12]
+  call flip
+  NUMBER eax
+  PUT body, op_m
+  imul eax, dword [rbx + 16], 1000
+  NUMBER eax
+  mov eax, [rbx + 20]
+  call flip
+  NUMBER eax
+  PUT body, op_l
+  EPILOG
+ENDPROC draw_segment
+
+; draw_words(rdi=record): one run of text in the regular face
+PROC draw_words, 32
+  mov rbx, rdi
+  cmp dword [rbx + 16], 0
+  je .done
+  mov edi, [rbx + 4]
+  lea rsi, [op_rg]
+  call put_rgb
+  PUT body, op_bt
+  PUT body, t_res_f
+  NUM body, 0
+  PUT body, t_space
+  movzx eax, word [rbx + 20]      ; size in pixels
+  NUM body, rax
+  PUT body, op_tf
+  imul eax, dword [rbx + 8], 1000
+  NUMBER eax
+  mov eax, [rbx + 12]
+  call flip
+  NUMBER eax
+  PUT body, op_td
+  mov r12, [rbx + 24]             ; cursor
+  mov eax, [rbx + 16]
+  lea r13, [r12 + rax]            ; end
+.char:
+  cmp r12, r13
+  jae .shown
+  mov rdi, r12
+  mov rsi, r13
+  call utf8_next
+  add r12, rdx
+  cmp eax, 32
+  jb .char
+  mov r14d, eax                   ; code point
+  mov rdi, [fonts]
+  mov esi, eax
+  call font_glyph_index
+  movzx r15d, ax
+  test r15d, r15d
+  jz .put
+  mov rax, [used]
+  lea ecx, [r14 + 1]
+  mov [rax + r15 * 4], ecx
+.put:
+  lea rdi, [body]
+  mov esi, r15d
+  call puthex
+  jmp .char
+.shown:
+  PUT body, op_tj
+.done:
+  EPILOG
+ENDPROC draw_words
+
+; draw_record(rdi=record)
+PROC draw_record
+  mov rbx, rdi
+  mov eax, [rbx]
+  cmp eax, CMD_RECT
+  je .rect
+  cmp eax, CMD_ELLIPSE
+  je .ellipse
+  cmp eax, CMD_LINE
+  je .line
+  cmp eax, CMD_TEXT
+  je .text
+  cmp eax, CMD_CLIP_PUSH
+  je .push
+  cmp eax, CMD_CLIP_POP
+  jne .done
+  PUT body, op_Q
+  EPILOG
+.rect:
+  mov edi, [rbx + 4]
+  lea rsi, [op_rg]
+  call put_rgb
+  mov rdi, rbx
+  call draw_box
+  PUT body, op_ref
+  EPILOG
+.push:
+  PUT body, op_q
+  mov rdi, rbx
+  call draw_box
+  PUT body, op_clip
+  EPILOG
+.ellipse:
+  mov rdi, rbx
+  call draw_ellipse
+  EPILOG
+.line:
+  mov rdi, rbx
+  call draw_segment
+  EPILOG
+.text:
+  mov rdi, rbx
+  call draw_words
+.done:
+  EPILOG
+ENDPROC draw_record
+
+; pdf_draw(rdi=records, rsi=u32 end record of each page, rdx=pages,
+;          rcx={file, length}[4] faces, r8d=width << 16 | height in points)
+;     -> rax=document or 0, rdx=its length
+PROC pdf_draw, 32
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  test r14, r14
+  jz .fail_early
+  cmp r14, PAGE_MAX
+  ja .fail_early
+  mov eax, r8d
+  shr eax, 16
+  mov [page_w], eax
+  movzx eax, r8w
+  mov [page_h], eax
+  mov rdi, rcx
+  call prepare
+  test eax, eax
+  jz .fail
+  xor r15d, r15d                  ; page
+  xor ebx, ebx                    ; record
+.page:
+  mov rax, [page_start]
+  mov rcx, [body + B_LEN]
+  mov [rax + r15 * 8], rcx
+.record:
+  cmp ebx, [r13 + r15 * 4]
+  jae .page_done
+  mov eax, ebx
+  imul rdi, rax, CMD_SIZE
+  add rdi, r12
+  call draw_record
+  inc ebx
+  jmp .record
+.page_done:
+  inc r15
+  mov [page_count], r15
+  cmp r15, r14
+  jb .page
+  call finish
+  EPILOG
+.fail:
+  call release
+.fail_early:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC pdf_draw
 
 PROC plugin_free
   call heap_free

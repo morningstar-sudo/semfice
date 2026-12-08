@@ -63,7 +63,7 @@ Headless:
 `Ctrl+M` new slide, `Ctrl+B` text box, `Ctrl+Q` rectangle, `Ctrl+L` ellipse,
 `Ctrl+R` present (`Esc` ends). Lines and arrows are
 on the ribbon; drag either end. Headless: `slides outline FILE`,
-`slides render FILE OUT.bmp [N]`.
+`slides render FILE OUT.bmp [N]`, `slides export FILE OUT.pdf` (also `Ctrl+P`).
 
 ## Releases
 
