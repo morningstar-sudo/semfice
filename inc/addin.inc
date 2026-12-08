@@ -16,6 +16,9 @@
 ;                     size_t pages, const void *faces, uint32_t size,
 ;                     size_t *out_length);
 ;       void (*free)(void *document);
+;       void (*set_page)(uint32_t setup);   /* for export_text: paper + 2 *
+;                          margins; paper 0 A4, 1 Letter; margins 0 normal,
+;                          1 narrow, 2 wide */
 ;   };
 %ifndef ADDIN_INC
 %define ADDIN_INC
@@ -38,7 +41,8 @@
 %define PDF_TEXT     8
 %define PDF_DRAW     16
 %define PDF_FREE     24
-%define PDF_BYTES    32
+%define PDF_PAGE     32
+%define PDF_BYTES    40
 
 ; CCALL: call the C function in rax with up to six arguments already in
 ; rdi rsi rdx rcx r8 r9, from inside a PROC frame.

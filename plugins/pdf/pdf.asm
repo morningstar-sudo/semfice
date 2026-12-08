@@ -26,10 +26,6 @@ extern font_advance
 extern fmt_dec
 extern subset_font
 
-%define PAGE_W     595
-%define PAGE_H     842
-%define MARGIN     72
-%define MAX_WIDTH  ((PAGE_W - MARGIN * 2) * 1000)   ; thousandths of a point
 %define LINE_MAX   1024
 %define PAGE_MAX   20000
 %define IMAGE_MAX  256
@@ -97,6 +93,9 @@ t_cmap_b:   db "endcmap CMapName currentdict /CMap defineresource pop end end", 
 t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ", 0
 t_page_res: db "] /Resources << /Font <<", 0
 t_minus:    db "-", 0
+paper_w:    dd 595, 612           ; A4, Letter
+paper_h:    dd 842, 792
+margins:    dd 72, 36, 108        ; normal, narrow, wide
 t_xobject:  db " >> /XObject <<", 0
 t_im:       db " /Im", 0
 t_image_a:  db "<< /Type /XObject /Subtype /Image /Width ", 0
@@ -193,6 +192,10 @@ mark_len:   resd 1
 mark_gid:   resw 16
 page_w:     resd 1
 page_h:     resd 1
+setup:      resd 1                ; paper + 2 * margins, for export_text
+margin:     resd 1                ; in points
+margin_m:   resd 1                ; in thousandths
+width_m:    resd 1                ; room between the margins, in thousandths
 image_n:    resd 1
 alignb 8
 image_of:   resq IMAGE_MAX        ; images met so far: {pixels, w, h}
@@ -450,7 +453,7 @@ PROC emit_line, 32
   PUT body, t_bt
   lea rdi, [body]
   mov esi, [indent]
-  add esi, MARGIN * 1000
+  add esi, [margin_m]
   call putm
   PUT body, t_space
   mov eax, [LOC]
@@ -510,7 +513,7 @@ PROC emit_line, 32
 
   ; underlines, outside the text object
   mov ebx, [indent]
-  add ebx, MARGIN * 1000          ; x
+  add ebx, [margin_m]             ; x
   xor r13d, r13d
 .under:
   mov edi, r13d
@@ -605,7 +608,7 @@ PROC flush_line
   je .new_page
   mov eax, [ypos]
   sub eax, r15d
-  cmp eax, MARGIN
+  cmp eax, [margin]
   jge .placed
 .new_page:
   mov rax, [page_count]
@@ -615,7 +618,9 @@ PROC flush_line
   mov rdx, [body + B_LEN]
   mov [rcx + rax * 8], rdx
   inc qword [page_count]
-  mov dword [ypos], PAGE_H - MARGIN
+  mov eax, [page_h]
+  sub eax, [margin]
+  mov [ypos], eax
 .placed:
   sub [ypos], r15d
   test r12d, r12d
@@ -706,7 +711,7 @@ PROC begin_paragraph, 32
   and eax, 7
   imul eax, eax, INDENT_PT
   mov [list_pad], eax
-  mov ecx, MAX_WIDTH
+  mov ecx, [width_m]
   sub ecx, eax
   mov [max_w], ecx
   mov eax, r12d
@@ -749,7 +754,8 @@ PROC emit_marker
   PUT body, t_mark
   lea rdi, [body]
   mov esi, [list_pad]             ; the marker sits before the indented text
-  add esi, MARGIN * 1000 + 4000 - LIST_PT
+  add esi, [margin_m]
+  add esi, 4000 - LIST_PT
   call putm
   PUT body, t_space
   NUM body, r12
@@ -1421,6 +1427,7 @@ EXPORT addin_pdf_init, plugin_init
 EXPORT addin_pdf_text, pdf_text_call
 EXPORT addin_pdf_draw, pdf_draw_call
 EXPORT addin_pdf_free, plugin_free
+EXPORT addin_pdf_page, set_page
 
 section .rodata
 a_name:    db "pdf", 0
@@ -1451,6 +1458,8 @@ LEAF plugin_init
   mov [a_api + PDF_DRAW], rax
   lea rax, [addin_pdf_free]
   mov [a_api + PDF_FREE], rax
+  lea rax, [addin_pdf_page]
+  mov [a_api + PDF_PAGE], rax
   mov dword [a_info + PI_SIZE], PI_BYTES
   mov dword [a_info + PI_ABI], ADDIN_ABI
   lea rax, [a_name]
@@ -1478,6 +1487,37 @@ PROC pdf_draw_call
   EPILOG
 ENDPROC pdf_draw_call
 
+; page_setup(): the sizes `setup` stands for
+LEAF page_setup
+  mov eax, [setup]
+  mov ecx, eax
+  and ecx, 1                      ; paper
+  lea r8, [paper_w]
+  mov r9d, [r8 + rcx * 4]
+  mov [page_w], r9d
+  lea r8, [paper_h]
+  mov r10d, [r8 + rcx * 4]
+  mov [page_h], r10d
+  shr eax, 1
+  cmp eax, 2
+  jbe .known
+  xor eax, eax
+.known:
+  lea r8, [margins]
+  mov eax, [r8 + rax * 4]
+  mov [margin], eax
+  imul ecx, eax, 1000
+  mov [margin_m], ecx
+  sub r9d, eax
+  sub r9d, eax
+  imul r9d, r9d, 1000
+  mov [width_m], r9d
+  ret
+
+LEAF set_page                     ; edi=paper + 2 * margins
+  mov [setup], edi
+  ret
+
 ; prepare(rdi=face table) -> eax=1: fresh state, fonts open
 PROC prepare
   mov rsi, rdi                    ; keep a copy of the face table
@@ -1497,7 +1537,9 @@ PROC prepare
   mov [numbering], eax
   mov [mark_len], eax
   mov [list_pad], eax
-  mov dword [max_w], MAX_WIDTH
+  mov eax, [width_m]
+  mov [max_w], eax
+  xor eax, eax
   mov dword [para_first], 1
   mov [present], rax
   mov [present + 8], rax
@@ -1578,8 +1620,7 @@ PROC pdf_export, 32
   mov [LOC + 8], rsi
   mov [text_base], rdi
   mov [styles], rcx
-  mov dword [page_w], PAGE_W
-  mov dword [page_h], PAGE_H
+  call page_setup
   mov dword [image_n], 0
   mov rdi, rdx
   call prepare

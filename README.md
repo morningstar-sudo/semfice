@@ -33,7 +33,8 @@ A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
 files.
 
-Paragraphs can be indented (Layout tab) and the View tab shows A4 pages.
+Paragraphs can be indented (Layout tab) and the View tab shows pages and sets the
+paper (A4, Letter) and margins.
 The Serif button switches between Noto Sans and Noto Serif; system fonts
 are not read yet. A file that is not
 valid UTF-8 is not opened and is never overwritten.

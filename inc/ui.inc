@@ -60,6 +60,8 @@
 %define CMD_SERIF      63          ; Word: serif or sans
 %define CMD_FMT        59          ; 59..62: general, 0.00, #,##0, 0%
 %define CMD_CELLFILL   64          ; 64..71: background 0..7
+%define CMD_PAPER      72
+%define CMD_MARGINS    73
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

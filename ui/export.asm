@@ -123,17 +123,22 @@ PROC export_pages, 48
   EPILOG
 ENDPROC export_pages
 
-; export_text(rdi=text, rsi=length, rdx=faces, rcx=styles, r8=path)
-;     -> rax=0 on success, else a message to show
+; export_text(rdi=text, rsi=length, rdx=faces, rcx=styles, r8=path,
+;             r9d=page setup) -> rax=0 on success, else a message to show
 PROC export_text, 48
   mov rbx, rdi
   mov r12, rsi
   mov r13, rdx
   mov r14, rcx
   mov r15, r8
+  mov [LOC], r9d
   call load_addin
   test rax, rax
   jnz .done
+  mov edi, [LOC]
+  mov rax, [pdf_api]
+  mov rax, [rax + PDF_PAGE]
+  CCALL
   mov rdi, rbx
   mov rsi, r12
   mov rdx, r13

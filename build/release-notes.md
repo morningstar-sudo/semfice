@@ -14,6 +14,10 @@ files with more than one sheet need this version.
 
 **New in `excel`:** drag a border between row numbers to change a row's height.
 
+**New in `word`:** paper A4 or Letter and three margin settings (View tab),
+kept in `.adoc` and used by the page view and the PDF. A document that
+changes them needs this version.
+
 **Add-ins:** the PDF plugin now uses the add-in interface (`inc/addin.inc`);
 `word plugin list | enable | disable`.
 

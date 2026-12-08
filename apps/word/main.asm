@@ -107,10 +107,9 @@ extern text_find
 %define FONT_PX     18
 %define LINE_H      26
 %define MARGIN      24
-; an A4 page at 100%: 18 pixels stand for 11 points, as in the PDF
-%define PAGE_TEXT   738            ; 451 pt between the margins
-%define PAGE_TALL   1378           ; 842 pt
-%define PAGE_EDGE   118            ; 72 pt
+; pages at 100%: 18 pixels stand for 11 points, as in the PDF. The setup of a
+; document is paper (0 A4, 1 Letter) + 2 * margins (0 normal, 1 narrow, 2 wide)
+%define PAGE_SETUPS 6
 %define PAGE_GAP    24
 %define BASELINE    19            ; from the top of a line
 %define STATUS_H    24
@@ -192,6 +191,14 @@ md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 c_plugin:   db "plugin", 0
 c_pages:    db "--pages", 0
+paper_px:   dd 974, 1001           ; width: A4, Letter
+tall_px:    dd 1378, 1296
+edge_px:    dd 118, 59, 177        ; 72, 36 and 108 points
+s_a4:       db "Paper: A4", 0
+s_letter:   db "Paper: Letter", 0
+s_normal:   db "Margins: normal (72 pt)", 0
+s_narrow:   db "Margins: narrow (36 pt)", 0
+s_wide:     db "Margins: wide (108 pt)", 0
 s_exported: db "Exported to PDF", 0
 ; Ctrl+letter behind each CMD_* in order
 command_keys: db "SPZYXCVFHTEBIUGKNOSLMRJ"
@@ -294,6 +301,7 @@ page_view:  resd 1                 ; show the document as pages
 left_x:     resd 1                 ; where the text starts on screen
 page_h:     resd 1
 page_m:     resd 1
+page_setup: resd 1
 zoom_index: resd 1                ; step relative to 100%
 marker:     resb 32
 bar_drag:   resd 1                ; dragging the scrollbar
@@ -968,13 +976,29 @@ PROC layout, 32
   mov [wrap_w], eax
   cmp dword [page_view], 0
   je .width_set
-  mov eax, PAGE_EDGE
+  mov eax, [page_setup]
+  shr eax, 1
+  lea rcx, [edge_px]
+  mov eax, [rcx + rax * 4]
   call scale
   mov [page_m], eax
-  mov eax, PAGE_TALL
+  mov eax, [page_setup]
+  and eax, 1
+  lea rcx, [tall_px]
+  mov eax, [rcx + rax * 4]
   call scale
   mov [page_h], eax
-  mov eax, PAGE_TEXT
+  mov eax, [page_setup]
+  mov ecx, eax
+  and ecx, 1
+  lea rdx, [paper_px]
+  mov ecx, [rdx + rcx * 4]
+  shr eax, 1
+  lea rdx, [edge_px]
+  mov eax, [rdx + rax * 4]
+  add eax, eax
+  sub ecx, eax                    ; text width
+  mov eax, ecx
   call scale
   cmp eax, [wrap_w]               ; a narrow window wraps earlier
   jae .width_set
@@ -1592,6 +1616,7 @@ PROC export_to
   lea rdx, [face_files]
   mov rcx, [styles]
   mov r8, r12
+  mov r9d, [page_setup]
   call export_text
   EPILOG
 .fail:
@@ -1959,6 +1984,9 @@ PROC load, 80
   mov [LOC + 32], rax
   mov rax, [filename]             ; remember the old name text
   mov [LOC + 40], rax
+  mov eax, [page_setup]
+  mov [LOC + 48], eax
+  mov dword [page_setup], 0
   mov qword [doc_buffer], 0
   mov dword [native], 0
   mov dword [crlf], 0
@@ -1997,6 +2025,8 @@ PROC load, 80
   mov [cursor], rax
   mov rax, [LOC + 40]
   mov [filename], rax
+  mov eax, [LOC + 48]
+  mov [page_setup], eax
   lea rax, [s_cannot]
   mov [message], rax
   xor eax, eax
@@ -2295,12 +2325,47 @@ PROC extra_command
   call cycle_spacing
   EPILOG
 .not_spacing:
+  cmp ebx, CMD_PAPER
+  je .paper
+  cmp ebx, CMD_MARGINS
+  je .margins
   cmp ebx, CMD_PAGES
   jne .not_pages
   xor dword [page_view], 1
   mov dword [scrolled], 0
   jmp .done
 .not_pages:
+  jmp .zoom_check
+.paper:
+  xor dword [page_setup], 1
+  lea rax, [s_a4]
+  test dword [page_setup], 1
+  jz .said
+  lea rax, [s_letter]
+.said:
+  mov [message], rax
+  mov dword [dirty], 1
+  jmp .done
+.margins:
+  mov eax, [page_setup]
+  add eax, 2
+  cmp eax, PAGE_SETUPS
+  jb .margins_set
+  sub eax, PAGE_SETUPS
+.margins_set:
+  mov [page_setup], eax
+  shr eax, 1
+  lea rcx, [s_normal]
+  cmp eax, 1
+  jb .margins_said
+  lea rcx, [s_narrow]
+  je .margins_said
+  lea rcx, [s_wide]
+.margins_said:
+  mov [message], rcx
+  mov dword [dirty], 1
+  jmp .done
+.zoom_check:
   cmp ebx, CMD_ZOOMIN
   jne .not_in
   cmp dword [zoom_index], 3
@@ -3164,7 +3229,7 @@ LEAF has_formatting
 PROC build_native
   mov rdi, [text_len]
   imul rdi, rdi, 9                ; worst case: one run per byte
-  add rdi, 24
+  add rdi, 32
   call heap_alloc
   test rax, rax
   jz .done
@@ -3200,6 +3265,13 @@ PROC build_native
   jmp .run
 .finished:
   mov [r13], r15d
+  cmp dword [page_setup], 0
+  je .no_setup
+  mov dword [r14], "PAGE"
+  mov eax, [page_setup]
+  mov [r14 + 4], eax
+  add r14, 8
+.no_setup:
   mov rax, rbx
   mov rdx, r14
   sub rdx, rbx
@@ -4417,7 +4489,17 @@ PROC open_document
   lea rax, [rcx * 8 + 20]
   add rax, r14
   cmp rax, r13
+  je .size_ok
+  add rax, 8                      ; "PAGE", setup
+  cmp rax, r13
   jne .fail
+  cmp dword [r12 + r13 - 8], "PAGE"
+  jne .fail
+  mov eax, [r12 + r13 - 4]
+  cmp eax, PAGE_SETUPS
+  jae .fail
+  mov [page_setup], eax
+.size_ok:
   xor eax, eax
   xor edx, edx                    ; bytes covered
 .check_run:

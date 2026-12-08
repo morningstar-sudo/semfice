@@ -60,6 +60,9 @@ s_indent:   db "Indent", 0
 s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
+s_paper:    db "Paper", 0
+s_margins:  db "Margins", 0
+g_page:     db "Page", 0
 s_general:  db "General", 0
 s_fixed:    db "0.00", 0
 s_commas:   db "#,##0", 0
@@ -264,6 +267,9 @@ view:
   ITEM R_BUTTON, CMD_ZOOMIN, s_zoomin
   ITEM R_BUTTON, CMD_PAGES, s_pages
   ITEM R_GROUP, 0, g_zoom
+  ITEM R_BUTTON, CMD_PAPER, s_paper
+  ITEM R_BUTTON, CMD_MARGINS, s_margins
+  ITEM R_GROUP, 0, g_page
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look
   ITEM R_BUTTON, CMD_IME, s_ime

@@ -28,7 +28,7 @@ FREE = ctypes.CFUNCTYPE(None, P)
 
 class PdfApi(ctypes.Structure):
     _fields_ = [("struct_size", ctypes.c_uint32), ("reserved", ctypes.c_uint32), ("export_text", EXPORT_TEXT),
-                ("draw", P), ("free", FREE)]
+                ("draw", P), ("free", FREE), ("set_page", ctypes.CFUNCTYPE(None, ctypes.c_uint32))]
 
 
 def init():
