@@ -31,6 +31,7 @@ extern subset_font
 %define MAX_WIDTH  ((PAGE_W - MARGIN * 2) * 1000)   ; thousandths of a point
 %define LINE_MAX   1024
 %define PAGE_MAX   20000
+%define IMAGE_MAX  256
 %define ST_UNDERLINE 4
 %define ST_LIST      0x1800
 %define LIST_PT      20000        ; list indent, thousandths of a point
@@ -88,6 +89,15 @@ t_cmap_b:   db "endcmap CMapName currentdict /CMap defineresource pop end end", 
 t_page_a:   db "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ", 0
 t_page_res: db "] /Resources << /Font <<", 0
 t_minus:    db "-", 0
+t_xobject:  db " >> /XObject <<", 0
+t_im:       db " /Im", 0
+t_image_a:  db "<< /Type /XObject /Subtype /Image /Width ", 0
+t_image_b:  db " /Height ", 0
+t_image_c:  db " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ", 0
+op_save:    db "q", 0
+op_zero:    db " 0 0", 0
+op_cm:      db " cm", 0
+op_do:      db " Do Q", 10, 0
 op_rg:      db " rg", 10, 0
 op_RG:      db " RG 1 J", 0
 op_w:       db " w", 0
@@ -175,6 +185,9 @@ mark_len:   resd 1
 mark_gid:   resw 16
 page_w:     resd 1
 page_h:     resd 1
+image_n:    resd 1
+alignb 8
+image_of:   resq IMAGE_MAX        ; images met so far: {pixels, w, h}
 
 section .text
 
@@ -1146,6 +1159,47 @@ PROC write_face, 32
   EPILOG
 ENDPROC write_face
 
+; write_image(edi=object number, esi=image): raw RGB
+PROC write_image, 16
+  mov r12d, edi
+  lea rax, [image_of]
+  mov r13, [rax + rsi * 8]        ; {pixels, w, h}
+  OBJECT r12d
+  PUT out, t_image_a
+  mov eax, [r13 + 8]
+  NUM out, rax
+  PUT out, t_image_b
+  mov eax, [r13 + 12]
+  NUM out, rax
+  PUT out, t_image_c
+  mov eax, [r13 + 8]
+  mov ecx, [r13 + 12]
+  imul rax, rcx
+  mov r14, rax                    ; pixels
+  lea rax, [rax + rax * 2]
+  NUM out, rax
+  PUT out, t_stream
+  mov r15, [r13]
+.pixel:
+  test r14, r14
+  jz .done
+  mov eax, [r15]
+  bswap eax                       ; 0x00RRGGBB -> bytes 00 RR GG BB
+  shr eax, 8
+  mov [LOC], eax
+  lea rdi, [out]
+  lea rsi, [LOC]
+  mov edx, 3
+  call buf_put
+  add r15, 4
+  dec r14
+  jmp .pixel
+.done:
+  PUT out, t_endstm
+  END_OBJECT
+  EPILOG
+ENDPROC write_image
+
 ; write_document()
 PROC write_document, 16
   mov r15, [page_count]
@@ -1226,6 +1280,23 @@ PROC write_document, 16
   inc ebx
   cmp ebx, 4
   jb .resource
+  cmp dword [image_n], 0
+  je .no_images
+  PUT out, t_xobject
+  xor ebx, ebx
+.image_resource:
+  PUT out, t_im
+  NUM out, rbx
+  PUT out, t_space
+  mov eax, [LOC]                  ; images come after the pages
+  lea rax, [rax + r15 * 2]
+  add rax, rbx
+  NUM out, rax
+  PUT out, t_ref
+  inc ebx
+  cmp ebx, [image_n]
+  jb .image_resource
+.no_images:
   PUT out, t_page_b
   lea rax, [r13 + 1]
   NUM out, rax
@@ -1256,10 +1327,25 @@ PROC write_document, 16
   cmp r12, r15
   jb .page
 
+  xor ebx, ebx
+.image:
+  cmp ebx, [image_n]
+  jae .images_done
+  mov eax, [LOC]
+  lea rdi, [rax + r15 * 2]
+  add rdi, rbx
+  mov esi, ebx
+  call write_image
+  inc ebx
+  jmp .image
+.images_done:
+
   ; cross reference table
   mov r13, [out + B_LEN]          ; its position
   mov eax, [LOC]
-  lea r14, [rax + r15 * 2]        ; number of objects
+  lea r14, [rax + r15 * 2]
+  mov eax, [image_n]
+  add r14, rax                    ; number of objects
   PUT out, t_xref
   NUM out, r14
   PUT out, t_free
@@ -1386,7 +1472,7 @@ PROC prepare
   test rax, rax
   jz .fail
   mov [page_start], rax
-  mov edi, (PAGE_MAX * 2 + 32) * 8
+  mov edi, (PAGE_MAX * 2 + IMAGE_MAX + 32) * 8
   call heap_alloc
   test rax, rax
   jz .fail
@@ -1426,6 +1512,7 @@ PROC pdf_export, 32
   mov [styles], rcx
   mov dword [page_w], PAGE_W
   mov dword [page_h], PAGE_H
+  mov dword [image_n], 0
   mov rdi, rdx
   call prepare
   test eax, eax
@@ -1663,6 +1750,46 @@ PROC draw_words, 32
   EPILOG
 ENDPROC draw_words
 
+; draw_picture(rdi=record): "q w 0 0 h x y cm /ImN Do Q"
+PROC draw_picture
+  mov rbx, rdi
+  mov r12, [rbx + 24]
+  xor r13d, r13d
+.find:
+  cmp r13d, [image_n]
+  jae .new
+  lea rax, [image_of]
+  cmp [rax + r13 * 8], r12
+  je .found
+  inc r13d
+  jmp .find
+.new:
+  cmp r13d, IMAGE_MAX
+  jae .done
+  lea rax, [image_of]
+  mov [rax + r13 * 8], r12
+  inc dword [image_n]
+.found:
+  PUT body, op_save
+  imul eax, dword [rbx + 16], 1000
+  NUMBER eax
+  PUT body, op_zero
+  imul eax, dword [rbx + 20], 1000
+  NUMBER eax
+  imul eax, dword [rbx + 8], 1000
+  NUMBER eax
+  mov eax, [rbx + 12]
+  add eax, [rbx + 20]
+  call flip
+  NUMBER eax
+  PUT body, op_cm
+  PUT body, t_im
+  NUM body, r13
+  PUT body, op_do
+.done:
+  EPILOG
+ENDPROC draw_picture
+
 ; draw_record(rdi=record)
 PROC draw_record
   mov rbx, rdi
@@ -1673,6 +1800,8 @@ PROC draw_record
   je .ellipse
   cmp eax, CMD_LINE
   je .line
+  cmp eax, CMD_IMAGE
+  je .picture
   cmp eax, CMD_TEXT
   je .text
   cmp eax, CMD_CLIP_PUSH
@@ -1703,6 +1832,10 @@ PROC draw_record
   mov rdi, rbx
   call draw_segment
   EPILOG
+.picture:
+  mov rdi, rbx
+  call draw_picture
+  EPILOG
 .text:
   mov rdi, rbx
   call draw_words
@@ -1726,6 +1859,7 @@ PROC pdf_draw, 32
   mov [page_w], eax
   movzx eax, r8w
   mov [page_h], eax
+  mov dword [image_n], 0
   mov rdi, rcx
   call prepare
   test eax, eax

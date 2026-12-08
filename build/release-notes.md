@@ -1,10 +1,11 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
-**New in `slides`:** PDF export (`Ctrl+P`, File tab or
+**New in `slides`:** pictures (ribbon, Picture: uncompressed 24 or 32 bit
+BMP; stored inside the `.asld` and in the PDF). PDF export (`Ctrl+P`, File tab or
 `slides export FILE OUT.pdf`), one page per slide, as on screen. Lines and arrows (ribbon; drag either end, nearly level
 snaps to level). Text in an ellipse now stays inside it.
 
-**`excel`**, a first slice of the spreadsheet: a grid far larger than
+**`excel`** (a column of a million numbers now sums in about 2 ms), a first slice of the spreadsheet: a grid far larger than
 Excel's, formulas (`SUM AVERAGE MIN MAX COUNT IF ROUND ABS` and the usual
 operators), cycle detection, copy / paste with relative references, fill down,
 undo, `.asht` / `.csv` / `.tsv` files, and `excel eval`, `query`, `convert`,
@@ -15,7 +16,7 @@ sheets or PDF export yet.
 thumbnails, text boxes, rectangles and ellipses (move, 8 resize handles,
 colour, order), Vietnamese typing, undo, full screen presentation
 (`Ctrl+R`, `Esc`), `.asld` files, `slides outline` and `slides render`.
-No pictures yet.
+Pictures are BMP only.
 
 **Included:** `word`, a first slice of the word processor — plain UTF-8 text,
 built-in Telex/VNI (`Ctrl+E`), selection, undo/redo, mouse, clipboard

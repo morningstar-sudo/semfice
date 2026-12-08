@@ -86,6 +86,11 @@ PROC dlg_native
   mov rax, [extension]
   test rax, rax
   jz .kind_known
+  cmp word [rax + 1], "bm"        ; ".bmp" pictures
+  jne .office
+  mov edx, 3
+  jmp .kind_known
+.office:
   cmp word [rax + 1], "as"        ; ".asld" slides, ".asht" spreadsheet
   jne .kind_known
   mov edx, 1

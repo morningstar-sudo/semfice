@@ -12,6 +12,7 @@ extern arena_destroy
 extern text_walk
 extern gfx_ellipse
 extern gfx_line
+extern gfx_image
 
 %define CB_DATA   0
 %define CB_COUNT  8
@@ -196,6 +197,27 @@ PROC cmd_line, 32
   EPILOG
 ENDPROC cmd_line
 
+; cmd_image(rdi=buffer, rsi={x, y, w, h}, rdx=image), which must stay alive
+PROC cmd_image, 32
+  mov rax, [rsi]
+  mov [LOC], rax
+  mov rax, [rsi + 8]
+  mov [LOC + 8], rax
+  mov r12, rdx
+  call cmd_reserve
+  test rax, rax
+  jz .done
+  mov dword [rax], CMD_IMAGE
+  mov dword [rax + 4], 0
+  mov rcx, [LOC]
+  mov [rax + 8], rcx
+  mov rcx, [LOC + 8]
+  mov [rax + 16], rcx
+  mov [rax + 24], r12
+.done:
+  EPILOG
+ENDPROC cmd_image
+
 ; cmd_clip_push(rdi=buffer, esi=x, edx=y, ecx=w, r8d=h)
 PROC cmd_clip_push, 32
   mov [LOC], esi
@@ -287,6 +309,18 @@ PROC gfx_execute, (MAX_CLIP + 1) * 16 + 64
   je .ellipse
   cmp dword [rax], CMD_LINE
   je .line
+  cmp dword [rax], CMD_IMAGE
+  je .image
+  jmp .next
+
+.image:
+  mov rdi, r12
+  lea rsi, [rax + 8]
+  mov rdx, [rax + 24]
+  mov eax, r13d
+  shl eax, 4
+  lea rcx, [CLIPS + rax]
+  call gfx_image
   jmp .next
 
 .line:

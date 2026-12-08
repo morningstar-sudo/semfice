@@ -275,9 +275,133 @@ def test_t3_2_golden_slide(tmp_path):
         assert fh.read() == data
 
 
-@pytest.mark.skip(reason="T3.1 remainder not implemented: BMP images")
-def test_t3_1_pictures():
-    pass
+PICTURE = 0
+
+
+def bmp(width, height, bits=24, top_down=False, masks=False):
+    """A test picture: red grows to the right, green downwards."""
+    colour = lambda x, y: (x * 255 // max(width - 1, 1), y * 255 // max(height - 1, 1), 128)
+    rows = []
+    for y in range(height):
+        row = b"".join(bytes(colour(x, y)[::-1]) + (b"\xff" if bits == 32 else b"") for x in range(width))
+        rows.append(row + b"\0" * (-len(row) % 4))
+    pixels = b"".join(rows if top_down else rows[::-1])
+    extra = struct.pack("<III", 0xFF0000, 0xFF00, 0xFF) if masks else b""
+    offset = 54 + len(extra)
+    head = struct.pack("<IiiHHIIiiII", 40, width, -height if top_down else height, 1, bits,
+                       3 if masks else 0, len(pixels), 2835, 2835, 0, 0)
+    return b"BM" + struct.pack("<IHHI", offset + len(pixels), 0, 0, offset) + head + extra + pixels
+
+
+def with_picture(data, x=100, y=100, w=200, h=100):
+    return (b"SFSLD1\0\0" + struct.pack("<II", 1, 1)
+            + struct.pack("<IiiiiII", PICTURE, x, y, w, h, 0, len(data)) + data)
+
+
+def pictures_in(data):
+    found, at = [], 12
+    for _ in range(struct.unpack_from("<I", data, 8)[0]):
+        count = struct.unpack_from("<I", data, at)[0]
+        at += 4
+        for _ in range(count):
+            kind, x, y, w, h, colour, length = struct.unpack_from("<IiiiiII", data, at)
+            at += 28
+            found.append((kind, (x, y, w, h), data[at:at + length]))
+            at += length
+    assert at == len(data)
+    return found
+
+
+@pytest.mark.parametrize("size,box", [((40, 30), (460, 255, 40, 30)), ((1200, 300), (180, 195, 600, 150)),
+                                      ((200, 800), (430, 70, 100, 400))])
+def test_t3_1_insert_a_picture(ui, tmp_path, size, box):  # noqa: F811
+    source = bmp(*size)
+    (tmp_path / "ảnh.bmp").write_bytes(source)
+    keys = ribbon_button(ui, 54) + "ảnh.bmp" + ENTER + "chữ bị bỏ qua"
+    code, data = run(tmp_path, keys)
+    assert code == 0
+    assert pictures_in(data) == [(PICTURE, box, source)]
+
+
+def test_pictures_move_resize_undo_and_delete(tmp_path):
+    source = bmp(20, 10, 32)
+    start = with_picture(source, 100, 100, 300, 200)
+    code, data = run(tmp_path, press(250, 200) + move(350, 260) + RELEASE, start)
+    [(_, (x, y, w, h), kept)] = pictures_in(data)
+    assert abs(x - 200) <= 12 and (w, h, kept) == (300, 200, source)
+    pick = click(250, 200)
+    code, data = run(tmp_path, pick + DEL, start)
+    assert pictures_in(data) == []
+    code, data = run(tmp_path, pick + DEL + ctrl("z"), start)
+    assert data == start
+    code, data = run(tmp_path, pick + DEL + ctrl("z") + ctrl("y") + ctrl("z"), start)
+    assert data == start
+    code, data = run(tmp_path, pick + press(400, 300) + move(500, 400) + RELEASE, start)
+    assert abs(pictures_in(data)[0][1][2] - 400) <= 12
+
+
+def test_a_cancelled_or_wrong_picture_changes_nothing(ui, tmp_path):  # noqa: F811
+    (tmp_path / "bad.bmp").write_bytes(b"BM not really")
+    (tmp_path / "rle.bmp").write_bytes(bmp(4, 4)[:30] + struct.pack("<I", 1) + bmp(4, 4)[34:])
+    add = ribbon_button(ui, 54)
+    for keys in (add + ESC, add + "bad.bmp" + ENTER, add + "rle.bmp" + ENTER):
+        code, data = run(tmp_path, keys + ESC + ctrl("s"), build([[]]))
+        assert data == build([[]]), keys
+
+
+@pytest.mark.parametrize("damage", [
+    lambda d: d[:-10], lambda d: d[:20] + struct.pack("<i", 100000) + d[24:],
+    lambda d: d[:10] + struct.pack("<I", 10 ** 9) + d[14:], lambda d: b"XX" + d[2:],
+])
+def test_damaged_pictures_are_refused(tmp_path, damage):
+    bad = with_picture(damage(bmp(8, 8)))
+    code, data = run(tmp_path, ctrl("m"), bad)
+    assert code != 0 or data == bad
+
+
+def rendered(tmp_path, data):
+    deck = tmp_path / "r.asld"
+    deck.write_bytes(data)
+    subprocess.run([EXE, "render", str(deck), str(tmp_path / "r.bmp")], check=True)
+    out = (tmp_path / "r.bmp").read_bytes()
+    offset = struct.unpack_from("<I", out, 10)[0]
+    width, height = struct.unpack_from("<ii", out, 18)
+
+    def pixel(x, y):
+        row = y if height < 0 else height - 1 - y
+        b, g, r = out[offset + (row * width + x) * 4:][:3]
+        return r, g, b
+
+    return width, abs(height), pixel
+
+
+@pytest.mark.parametrize("bits,top_down,masks", [(24, False, False), (24, True, False),
+                                                 (32, False, False), (32, True, True)])
+def test_every_bmp_layout_is_drawn_the_right_way_up(tmp_path, bits, top_down, masks):
+    width, height, pixel = rendered(tmp_path, with_picture(bmp(31, 17, bits, top_down, masks),
+                                                           0, 0, 960, 540))
+    close_to = lambda got, want: all(abs(a - b) <= 20 for a, b in zip(got, want))
+    assert close_to(pixel(2, 2), (0, 0, 128))
+    assert close_to(pixel(width - 3, 2), (255, 0, 128))
+    assert close_to(pixel(2, height - 3), (0, 255, 128))
+
+
+def test_pictures_are_exported_to_pdf(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    source = bmp(13, 7)
+    one = struct.pack("<IiiiiII", PICTURE, 10, 20, 130, 70, 0, len(source)) + source
+    deck, out = tmp_path / "d.asld", tmp_path / "d.pdf"
+    deck.write_bytes(b"SFSLD1\0\0" + struct.pack("<II", 2, 2) + one + one + struct.pack("<I", 0))
+    subprocess.run([EXE, "export", str(deck), str(out)], check=True, timeout=30)
+    reader = pypdf.PdfReader(str(out), strict=True)
+    images = reader.pages[0]["/Resources"]["/XObject"]
+    assert len(images) == 2
+    picture = images["/Im0"]
+    assert (picture["/Width"], picture["/Height"]) == (13, 7)
+    rgb = picture.get_data()
+    assert len(rgb) == 13 * 7 * 3
+    assert rgb[:3] == bytes((0, 0, 128)) and rgb[-3:] == bytes((255, 255, 128))
+    assert b"/Im0 Do" in reader.pages[0].get_contents().get_data()
 
 
 LINE, ARROW = 4, 5
@@ -349,7 +473,7 @@ def test_lines_are_drawn(tmp_path):
 
 
 def test_every_button_fits_in_the_default_window(ui):  # noqa: F811
-    for command in (40, 41, 42, 43, 44, 45, 46, 52, 53, 47, 48, 49, *range(32, 40)):
+    for command in (40, 41, 42, 43, 44, 45, 46, 52, 53, 54, 47, 48, 49, *range(32, 40)):
         ribbon_button(ui, command)
 
 

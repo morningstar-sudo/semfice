@@ -18,6 +18,10 @@ filter_sheet:
   dw __utf16__("Spreadsheets (*.asht, *.csv)"), 0, __utf16__("*.asht;*.csv"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
 ext_sheet: dw __utf16__("asht"), 0
+filter_picture:
+  dw __utf16__("Pictures (*.bmp)"), 0, __utf16__("*.bmp"), 0
+  dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
+ext_picture: dw __utf16__("bmp"), 0
 ext_doc:  dw __utf16__("adoc"), 0
 ext_deck: dw __utf16__("asld"), 0
 
@@ -99,6 +103,10 @@ PROC pal_file_dialog, 16
   jne .filter
   lea rax, [filter_sheet]
   lea rcx, [ext_sheet]
+  cmp r14d, 3
+  jne .filter
+  lea rax, [filter_picture]
+  lea rcx, [ext_picture]
 .filter:
   mov [ofn + 24], rax
   mov [ofn + 104], rcx            ; added to a name without extension

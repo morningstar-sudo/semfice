@@ -48,18 +48,19 @@ g_zoom:    db "Zoom", 0
 s_none:    db 0
 s_sum:      db "Sum", 0
 s_line:     db "Line", 0
+s_picture:  db "Picture", 0
 s_arrow:    db "Arrow", 0
 s_fill:     db "Fill down", 0
 g_calc:     db "Calculate", 0
-s_newslide: db "New slide", 0
+s_newslide: db "New", 0
 s_delslide: db "Delete", 0
 s_up:       db "Up", 0
 s_down:     db "Down", 0
-s_textbox:  db "Text box", 0
-s_rect:     db "Rectangle", 0
+s_textbox:  db "Text", 0
+s_rect:     db "Rect", 0
 s_ellipse:  db "Ellipse", 0
-s_front:    db "Forward", 0
-s_backward: db "Backward", 0
+s_front:    db "Front", 0
+s_backward: db "Back", 0
 s_present:  db "Present", 0
 g_slides:   db "Slides", 0
 g_insert:   db "Insert", 0
@@ -151,6 +152,7 @@ slide_home:
   ITEM R_BUTTON, CMD_ADD_ELLIPSE, s_ellipse
   ITEM R_BUTTON, CMD_ADD_LINE, s_line
   ITEM R_BUTTON, CMD_ADD_ARROW, s_arrow
+  ITEM R_BUTTON, CMD_ADD_PICTURE, s_picture
   ITEM R_GROUP, 0, g_insert
   ITEM R_BUTTON, CMD_FRONT, s_front
   ITEM R_BUTTON, CMD_BACKWARD, s_backward

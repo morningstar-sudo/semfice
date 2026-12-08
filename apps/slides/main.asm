@@ -43,6 +43,9 @@ extern cmd_ellipse
 extern cmd_text
 extern cmd_font_size
 extern cmd_line
+extern cmd_image
+extern bmp_check
+extern bmp_decode
 extern cmd_clip_push
 extern cmd_clip_pop
 extern gfx_execute
@@ -94,6 +97,14 @@ extern g_palette
 %define UNDO_MAX    100
 %define MAX_KEYS    32
 
+%define T_PICTURE 0               ; O_COLOR is its number in `images`
+%define MAX_IMAGES 256
+%define IM_PIXELS  0              ; the first three fields are what cmd_image reads
+%define IM_W       8
+%define IM_H       12
+%define IM_DATA    16             ; the BMP file as inserted
+%define IM_LEN     24
+%define IM_SIZE    32
 %define T_TEXT    1
 %define T_RECT    2
 %define T_ELLIPSE 3
@@ -149,6 +160,8 @@ c_outline:   db "outline", 0
 c_render:    db "render", 0
 c_script:    db "--script", 0
 c_export:    db "export", 0
+ext_bmp:     db ".bmp", 0
+s_nopicture: db "Not a picture that can be inserted (uncompressed BMP, 24 or 32 bit)", 0
 c_dash_o:    db "-o", 0
 plugin_pdf:  db "plugins/pdf", 0
 n_free:      db "sf_free", 0
@@ -184,6 +197,11 @@ drag_x:      resd 1               ; slide units where the drag started
 drag_y:      resd 1
 drag_rect:   resd 4
 drag_colour: resd 1
+image_count: resd 1
+picking:     resd 1               ; the open dialog is choosing a picture
+snapshot:    resd 1               ; serialising for undo: pictures by number
+alignb 8
+images:      resb MAX_IMAGES * IM_SIZE
 alignb 8
 pdf_draw_call: resq 1
 pdf_free:    resq 1
@@ -388,9 +406,155 @@ PROC text_of
   EPILOG
 ENDPROC text_of
 
+; ---------------------------------------------------------------- pictures
+; images_clear(): only when no deck or undo step can refer to them
+PROC images_clear
+.next:
+  mov eax, [image_count]
+  test eax, eax
+  jz .done
+  dec eax
+  mov [image_count], eax
+  imul rbx, rax, IM_SIZE
+  lea rax, [images]
+  add rbx, rax
+  mov rdi, [rbx + IM_PIXELS]
+  call heap_free
+  mov rdi, [rbx + IM_DATA]
+  call heap_free
+  jmp .next
+.done:
+  EPILOG
+ENDPROC images_clear
+
+; image_add(rdi=BMP bytes, rsi=length) -> eax=number, or -1
+PROC image_add
+  mov r12, rdi
+  mov r13, rsi
+  cmp dword [image_count], MAX_IMAGES
+  jae .no
+  call bmp_decode
+  test rax, rax
+  jz .no
+  mov ebx, [image_count]
+  imul rbx, rbx, IM_SIZE
+  lea r8, [images]
+  add rbx, r8
+  mov [rbx + IM_PIXELS], rax
+  mov [rbx + IM_W], edx
+  mov [rbx + IM_H], ecx
+  mov rdi, r13
+  call heap_alloc
+  test rax, rax
+  jz .drop
+  mov [rbx + IM_DATA], rax
+  mov [rbx + IM_LEN], r13
+  mov rdi, rax
+  mov rsi, r12
+  mov rcx, r13
+  rep movsb
+  mov eax, [image_count]
+  inc dword [image_count]
+  EPILOG
+.drop:
+  mov rdi, [rbx + IM_PIXELS]
+  call heap_free
+.no:
+  mov eax, -1
+  EPILOG
+ENDPROC image_add
+
+LEAF image_entry                  ; edi=number -> rax
+  mov eax, edi
+  imul rax, rax, IM_SIZE
+  lea rcx, [images]
+  add rax, rcx
+  ret
+
+; insert_picture(rdi=path): centred, at most 600 x 400, same proportions
+PROC insert_picture, 16
+  call pal_read_file
+  test rax, rax
+  jz .cannot
+  mov r12, rax
+  mov rdi, rax
+  mov rsi, rdx
+  call image_add
+  mov r13d, eax
+  mov rdi, r12
+  call heap_free
+  cmp r13d, -1
+  je .cannot
+  call cur_slide
+  cmp dword [rax + S_COUNT], MAX_OBJECTS
+  jae .done
+  mov edi, T_PICTURE
+  call add_object
+  call chosen
+  test rax, rax
+  jz .done
+  mov rbx, rax
+  mov [rbx + O_COLOR], r13d
+  mov edi, r13d
+  call image_entry
+  mov r14d, [rax + IM_W]
+  mov r15d, [rax + IM_H]
+  ; shrink to fit, never enlarge
+  cmp r14d, 600
+  jle .wide
+  imul eax, r15d, 600
+  xor edx, edx
+  div r14d
+  mov r15d, eax
+  mov r14d, 600
+.wide:
+  cmp r15d, 400
+  jle .tall
+  imul eax, r14d, 400
+  xor edx, edx
+  div r15d
+  mov r14d, eax
+  mov r15d, 400
+.tall:
+  mov eax, MIN_SIZE
+  cmp r14d, eax
+  cmovl r14d, eax
+  cmp r15d, eax
+  cmovl r15d, eax
+  mov [rbx + O_W], r14d
+  mov [rbx + O_H], r15d
+  mov eax, SLIDE_W
+  sub eax, r14d
+  sar eax, 1
+  mov [rbx + O_X], eax
+  mov eax, SLIDE_W * 9 / 16
+  sub eax, r15d
+  sar eax, 1
+  mov [rbx + O_Y], eax
+.done:
+  EPILOG
+.cannot:
+  lea rax, [s_nopicture]
+  mov [message], rax
+  EPILOG
+ENDPROC insert_picture
+
+; pick_picture(): ask for a file; dialog_done inserts it
+PROC pick_picture
+  call leave_text
+  mov dword [picking], 1
+  lea rdi, [ext_bmp]
+  call dlg_set_extension
+  mov edi, DLG_OPEN
+  call open_dialog
+  EPILOG
+ENDPROC pick_picture
+
 ; ------------------------------------------------------- serialisation
 ; file: magic, u32 slides; per slide u32 objects; per object
 ;       u32 type, i32 x y w h, u32 colour, u32 length, text
+; A picture (type 0) carries its BMP file instead of text; undo snapshots
+; hold only its number, in the colour field.
 ; serialize() -> rax=image (heap), rdx=length
 PROC serialize, 16
   mov r15d, 12                    ; size
@@ -407,9 +571,20 @@ PROC serialize, 16
   jae .counted
   mov rax, r14
   shl rax, 5
+  cmp dword [r13 + S_OBJ + rax + O_TYPE], T_PICTURE
+  jne .count_text
+  add r15, 28
+  cmp dword [snapshot], 0
+  jne .count_next
+  mov edi, [r13 + S_OBJ + rax + O_COLOR]
+  call image_entry
+  add r15, [rax + IM_LEN]
+  jmp .count_next
+.count_text:
   mov rdi, [r13 + S_OBJ + rax + O_TEXT]
   call pt_length
   lea r15, [r15 + rax + 28]
+.count_next:
   inc r14d
   jmp .count_object
 .counted:
@@ -448,6 +623,27 @@ PROC serialize, 16
   movups [rbx], xmm0
   mov rax, [r15 + O_H]            ; h, colour
   mov [rbx + 16], rax
+  cmp dword [r15 + O_TYPE], T_PICTURE
+  jne .write_text
+  mov dword [rbx + 24], 0
+  cmp dword [snapshot], 0
+  jne .numbered
+  mov dword [rbx + 20], 0
+  mov edi, [r15 + O_COLOR]
+  call image_entry
+  mov rcx, [rax + IM_LEN]
+  mov rsi, [rax + IM_DATA]
+  mov [rbx + 24], ecx
+  lea rdi, [rbx + 28]
+  rep movsb
+  mov rbx, rdi
+  inc r14d
+  jmp .object
+.numbered:
+  add rbx, 28
+  inc r14d
+  jmp .object
+.write_text:
   mov rdi, [r15 + O_TEXT]
   call pt_length
   mov [rbx + 24], eax
@@ -487,6 +683,7 @@ PROC check_image, 16
   cmp r13d, MAX_SLIDES
   ja .bad
   add rbx, 12
+  mov dword [LOC], 0
 .slide:
   lea rax, [rbx + 4]
   cmp rax, r12
@@ -501,9 +698,7 @@ PROC check_image, 16
   lea rax, [rbx + 28]
   cmp rax, r12
   ja .bad
-  mov eax, [rbx]
-  dec eax
-  cmp eax, 4                      ; types 1..5
+  cmp dword [rbx], T_ARROW        ; types 0..5
   ja .bad
   %macro RANGE 3                  ; offset, low, high
     mov eax, [rbx + %1]
@@ -514,12 +709,36 @@ PROC check_image, 16
   %endmacro
   RANGE 4, -4000, 4000
   RANGE 8, -4000, 4000
+  cmp dword [rbx], T_PICTURE
+  je .a_picture
   cmp dword [rbx], T_LINE
   jae .a_line
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
   RANGE 20, 0, 7
   jmp .sized
+.a_picture:
+  RANGE 12, MIN_SIZE, 4000
+  RANGE 16, MIN_SIZE, 4000
+  mov r15d, [rbx + 24]
+  add rbx, 28
+  lea rax, [rbx + r15]
+  cmp rax, r12
+  ja .bad
+  cmp dword [snapshot], 0
+  jne .picture_ok
+  inc dword [LOC]                 ; pictures in the file
+  cmp dword [LOC], MAX_IMAGES
+  ja .bad
+  mov rdi, rbx
+  mov rsi, r15
+  call bmp_check
+  test eax, eax
+  jz .bad
+.picture_ok:
+  add rbx, r15
+  dec r14d
+  jmp .object
 .a_line:
   RANGE 12, 0, 4000
   RANGE 16, 0, 4000
@@ -589,7 +808,23 @@ PROC deserialize
   jz .oom
   mov [r13 + O_TEXT], rax
   inc dword [r14 + S_COUNT]
-  mov rdi, rax
+  cmp dword [r13 + O_TYPE], T_PICTURE
+  jne .read_text
+  cmp dword [snapshot], 0
+  jne .have_picture
+  lea rdi, [rbx + 28]
+  mov esi, [rbx + 24]
+  call image_add
+  cmp eax, -1
+  je .oom
+  mov [r13 + O_COLOR], eax
+.have_picture:
+  mov eax, [rbx + 24]
+  lea rbx, [rbx + rax + 28]
+  dec r15d
+  jmp .object
+.read_text:
+  mov rdi, [r13 + O_TEXT]
   xor esi, esi
   lea rdx, [rbx + 28]
   mov ecx, [rbx + 24]
@@ -671,7 +906,9 @@ PROC checkpoint
   rep movsq
   dec qword [undo_count]
 .room:
+  mov dword [snapshot], 1
   call serialize
+  mov dword [snapshot], 0
   mov rcx, [undo_count]
   lea r8, [undo_data]
   mov [r8 + rcx * 8], rax
@@ -702,6 +939,7 @@ PROC step, 32
   je .done
   cmp qword [r15], UNDO_MAX
   jae .done
+  mov dword [snapshot], 1
   call serialize
   mov rcx, [r15]
   mov [r14 + rcx * 8], rax
@@ -717,6 +955,7 @@ PROC step, 32
   mov rsi, [r8 + rcx * 8]
   mov rdi, rbx
   call deserialize
+  mov dword [snapshot], 0
   mov rdi, rbx
   call heap_free
   mov dword [dirty], 1
@@ -737,8 +976,10 @@ PROC enter_text                   ; edit the selected object, caret at the end
   call chosen
   test rax, rax
   jz .done
+  cmp dword [rax + O_TYPE], T_PICTURE
+  je .done
   cmp dword [rax + O_TYPE], T_LINE
-  jae .done                       ; lines hold no text
+  jae .done                       ; lines and pictures hold no text
   mov rdi, [rax + O_TEXT]
   call pt_length
   mov [caret], rax
@@ -1022,6 +1263,8 @@ PROC type_char, 16
   cmp dword [selected], -1
   je .done
   call chosen
+  cmp dword [rax + O_TYPE], T_PICTURE
+  je .done
   cmp dword [rax + O_TYPE], T_LINE
   jae .done
   cmp dword [editing], 0
@@ -1132,14 +1375,24 @@ PROC load
   test rdx, rdx
   jnz .failed
 .fresh:                           ; a new presentation (or a new file name)
+  call images_clear
   call deck_init
   jmp .named
 .read:
   mov r13, rax
+  mov r15, rdx
   mov rdi, rax
   mov rsi, rdx
+  call check_image
+  mov r14d, eax
+  test eax, eax
+  jz .checked
+  call images_clear
+  mov rdi, r13
+  mov rsi, r15
   call deserialize
   mov r14d, eax
+.checked:
   mov rdi, r13
   call heap_free
   test r14d, r14d
@@ -1263,6 +1516,18 @@ PROC dialog_done                  ; edi=dialog that was showing, esi=result
   mov r13d, esi
   cmp r13d, DLG_PENDING
   je .done
+  cmp dword [picking], 0
+  je .not_picking
+  mov dword [picking], 0
+  lea rdi, [ext_asld]
+  call dlg_set_extension
+  cmp r13d, DLG_ACCEPT
+  jne .done
+  call dlg_path
+  mov rdi, rax
+  call insert_picture
+  EPILOG
+.not_picking:
   cmp r13d, DLG_CANCEL
   jne .answered
   mov dword [pending], ACT_NONE
@@ -1332,6 +1597,8 @@ PROC set_colour
   mov edi, KIND_OTHER
   call checkpoint
   call chosen
+  cmp dword [rax + O_TYPE], T_PICTURE
+  je .done
   and dword [rax + O_COLOR], FLIP_H | FLIP_V
   or [rax + O_COLOR], ebx
 .done:
@@ -1493,6 +1760,7 @@ PROC command
   ON CMD_ADD_ELLIPSE, .add_ellipse
   ON CMD_ADD_LINE, .add_line
   ON CMD_ADD_ARROW, .add_arrow
+  ON CMD_ADD_PICTURE, .add_picture
   ON CMD_FRONT, .front
   ON CMD_BACKWARD, .backward
   ON CMD_PRESENT, .present
@@ -1541,6 +1809,9 @@ PROC command
 .add_line:
   mov edi, T_LINE
   call add_object
+  EPILOG
+.add_picture:
+  call pick_picture
   EPILOG
 .add_arrow:
   mov edi, T_ARROW
@@ -2726,6 +2997,17 @@ PROC draw_slide, 96
   and eax, 7
   lea rcx, [g_palette]
   mov r15d, [rcx + rax * 4]       ; colour
+  cmp dword [r14 + O_TYPE], T_PICTURE
+  jne .not_picture
+  mov edi, [r14 + O_COLOR]
+  call image_entry
+  mov rdx, rax
+  lea rsi, [DS_BOX]
+  mov rdi, [cmds]
+  call cmd_image
+  inc r13d
+  jmp .object
+.not_picture:
   cmp dword [r14 + O_TYPE], T_LINE
   jb .not_line
   mov rdi, r14
