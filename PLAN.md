@@ -238,6 +238,43 @@ Ghi chú:
 - CLI mode đồng thời là công cụ **integration test**.
 - Windows: app thuộc subsystem GUI. Nếu `stdout` đã được chuyển hướng (pipe, file) thì dùng luôn handle đó; nếu không thì gọi `AttachConsole(ATTACH_PARENT_PROCESS)`. Lưu ý `cmd`/PowerShell không đợi app GUI kết thúc nên khi gõ tay output có thể lẫn với dấu nhắc; agent đọc qua pipe không bị ảnh hưởng.
 
+### 3.6 Add-ins: Plugin ABI, UI dùng lại, đối tượng nhúng
+
+- Mỗi plugin là `.dll` / `.so` trong `<exe_dir>/plugins/`, **chỉ export `office_plugin_init(HostAPI*) -> PluginInfo*`**. Viết được bằng Assembly, C hoặc Rust.
+- Nạp lười theo `plugins.cfg`, hoặc nạp nóng qua **Plugin Manager** (GUI và CLI `<app> plugin list | install | enable | disable`).
+- **`HostAPI`** (bảng con trỏ hàm):
+  - UI immediate-mode: `ui_register_ribbon_tab`, `ui_register_ribbon_group`, `ui_button`, `ui_slider`, `ui_combo`, `ui_panel`, `ui_get_theme_tokens` (ăn theo theme sáng/tối).
+  - Vẽ: ghi vào Render Command Buffer (`CMD_PATH`, `CMD_LINE`, `CMD_GLYPH_RUN`) hoặc gửi pixel RGBA (`CMD_SURFACE`).
+  - Đối tượng nhúng: `doc_register_object_type` (vd. Chart, 3D Viewport) với `on_render` (vào tile dirty), `on_input`, `on_serialize` / `on_deserialize`. Lưu **kèm ảnh preview tĩnh** để máy không có plugin vẫn xem được.
+
+Yêu cầu kỹ thuật:
+- **ABI ở ranh giới plugin phải là C ABI của OS** (SysV trên Linux, Win64 trên Windows), không phải ABI nội bộ, nếu muốn nhận plugin C/Rust. Mọi hàm trong `HostAPI` cần vỏ bọc như macro `EXPORT`. Plugin `pdf` hiện dùng ABI nội bộ và phải chuyển sang.
+- `HostAPI` và `PluginInfo` bắt đầu bằng `struct_size` và `abi_version` để thêm hàm mà không vỡ plugin cũ.
+- **Linux không có `dlopen`:** bộ nạp tự viết chỉ nhận plugin tự chứa (không `DT_NEEDED`, không TLS). Plugin C/Rust phải build freestanding (`-nostdlib -fPIC -fvisibility=hidden -Wl,-Bsymbolic --hash-style=sysv`); bộ nạp cần thêm `R_X86_64_64` / `GLOB_DAT` trỏ nội bộ.
+- `plugins.cfg` và plugin do người dùng cài nằm ở thư mục cấu hình riêng của người dùng, vì thư mục cài đặt (vd. `Program Files`) thường không ghi được.
+
+### 3.7 Isolate Workspace: sandbox và quyền
+
+- **Phân loại:** chỉ plugin đi kèm bản phát hành (đối chiếu hash) chạy trong tiến trình chính. Mọi plugin khác mặc định không tin cậy. Code đã nạp vào cùng tiến trình thì không giới hạn được.
+- Plugin không tin cậy chạy trong tiến trình **worker**, trao đổi qua **ring buffer trên shared memory** (`memfd_create` / `CreateFileMappingW`).
+  - Không truyền con trỏ, chỉ truyền offset. App chính **chép lệnh ra khỏi shared memory rồi mới kiểm tra** (tránh worker sửa dữ liệu sau khi đã kiểm tra), kiểm tra biên mọi trường.
+- **Linux:** `PR_SET_NO_NEW_PRIVS` rồi **seccomp-bpf**, áp **sau khi** đã nạp plugin. Cho phép `read, write, mmap, munmap, futex, exit, exit_group, rt_sigreturn`; chặn `mmap` có `PROT_EXEC`; kiểm tra `AUDIT_ARCH_X86_64` (chặn đường x32). Thêm **Landlock** (kernel ≥ 5.13) khi cần cấp quyền đọc theo workspace.
+- **Windows:** **AppContainer không cấp capability nào** + **Job Object** (giới hạn tài nguyên, cấm tạo tiến trình con). Restricted Token / Low Integrity **không đủ**: tiến trình Low IL vẫn mở được mạng và vẫn đọc được file của người dùng, chỉ bị chặn ghi.
+- **Default-deny capability:** mặc định plugin chỉ đọc vùng chọn và trả về kết quả hoặc lệnh vẽ. Quyền nhạy cảm phải khai báo trong `PluginInfo` và được người dùng xác nhận.
+- **Protected View:** file từ nguồn ngoài mở chỉ đọc, khoá macro và plugin cho tới khi người dùng mở khoá. Nhận biết: Windows đọc `Zone.Identifier` (Mark of the Web); Linux không có chuẩn chung, dùng xattr `user.xdg.origin.url` nếu trình tải có ghi.
+
+### 3.8 Thứ tự làm Add-ins và Sandbox
+
+| Bước | Nội dung | Phụ thuộc |
+|---|---|---|
+| P1 | C ABI ổn định, `office_plugin_init`, chuyển `pdf` sang, CLI `plugin list/enable/disable` | — |
+| P2 | Hàm UI trong `HostAPI` | `ui/` ribbon và widget |
+| P3 | Đối tượng nhúng + preview | Định dạng native, tile của vùng tài liệu |
+| P4 | Worker + sandbox hai OS | P1 |
+| P5 | Protected View, capability prompt | P4, hộp thoại trong `ui/` |
+
+**Chưa nhận plugin của bên thứ ba cho tới khi xong P4.**
+
 ---
 
 ## 4. Thiết kế text engine (dùng chung cho Word và textbox PPT)
