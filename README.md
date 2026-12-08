@@ -24,3 +24,9 @@ valid UTF-8 is not opened (the program exits without a window).
 
 The bundled font is Noto Sans, under the SIL Open Font License
 (`assets/fonts/OFL.txt`).
+
+## Releases
+
+Every push to `main` builds and tests `windows_x86_64_<version>.zip` and
+`linux_x86_64_<version>.zip`. When the number in `VERSION` has no release yet,
+both are published on the GitHub Releases page.
