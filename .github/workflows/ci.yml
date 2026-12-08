@@ -15,7 +15,7 @@ jobs:
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
       - name: Install tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q nasm lld python3-pytest xvfb x11-utils xdotool
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm lld python3-pytest python3-fonttools xvfb x11-utils xdotool
       - name: Build both targets (cross-compile check)
         run: /usr/bin/python3 build/build.py linux win64
       - name: Test
@@ -39,6 +39,6 @@ jobs:
         run: |
           curl -sSfL --retry 3 -o nasm.zip https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip
           unzip -q nasm.zip -d .tools
-          pip install -q pytest ziglang
+          pip install -q pytest ziglang fonttools
       - name: Test
         run: python -m pytest -q
