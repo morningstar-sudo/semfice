@@ -826,3 +826,33 @@ def test_layout_buttons_and_the_hint_of_an_empty_box(ui, tmp_path):  # noqa: F81
     subprocess.run([EXE, "render", str(path), str(tmp_path / "s.bmp")], check=True, timeout=30)
     assert (tmp_path / "w.bmp").read_bytes().count(grey) > 20
     assert (tmp_path / "s.bmp").read_bytes().count(grey) == 0
+
+
+def test_copy_cut_and_paste_of_objects_and_text(tmp_path):
+    deck = one_shape()
+    select = click(300, 160)
+    base = parse(deck)[0][0]
+    # copy and paste: a second object a little lower and to the right, with the same text
+    both = edit(tmp_path, select + ctrl("c") + ctrl("v"), deck)[0]
+    assert len(both) == 2 and both[0] == base
+    assert both[1]["text"] == base["text"] and both[1]["colour"] == base["colour"]
+    assert (both[1]["x"], both[1]["y"]) == (base["x"] + 24, base["y"] + 24)
+    # cut takes it away, paste brings it back
+    gone = edit(tmp_path, select + ctrl("x"), deck)[0]
+    assert gone == []
+    back = edit(tmp_path, select + ctrl("x") + ctrl("v"), deck)[0]
+    assert len(back) == 1 and back[0]["text"] == base["text"] and back[0]["x"] == base["x"] + 24
+    # one undo step for a paste
+    assert edit(tmp_path, select + ctrl("c") + ctrl("v") + ctrl("z"), deck)[0] == [base]
+    # nothing copied: paste does nothing
+    assert edit(tmp_path, ctrl("v"), deck)[0] == [base]
+
+
+def test_copy_and_paste_while_typing(tmp_path):
+    new_box = ctrl("b")
+    typed = edit(tmp_path, new_box + "ab" + ctrl("c") + ctrl("v"), build([[]]))[0]
+    assert [o["text"] for o in typed] == ["abab"]                 # the whole box copied, pasted at the caret
+    cut = edit(tmp_path, new_box + "ab" + ctrl("x"), build([[]]))[0]
+    assert [o["text"] for o in cut] == [""]
+    again = edit(tmp_path, new_box + "ab" + ctrl("x") + "c" + ctrl("v"), build([[]]))[0]
+    assert [o["text"] for o in again] == ["cab"]

@@ -253,6 +253,10 @@ sheet_format:
   ITEM R_GROUP, 0, g_fill
   ITEM R_END, 0, s_format
 slide_home:
+  ITEM R_BUTTON, CMD_PASTE, s_paste
+  ITEM R_BUTTON, CMD_CUT, s_cut
+  ITEM R_BUTTON, CMD_COPY, s_copy
+  ITEM R_GROUP, 0, g_clip
   ITEM R_BUTTON, CMD_SLIDE_NEW, s_newslide
   ITEM R_BUTTON, CMD_SLIDE_DUP, s_duplicate
   ITEM R_BUTTON, CMD_SLIDE_DEL, s_delslide

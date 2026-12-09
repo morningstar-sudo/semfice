@@ -229,7 +229,7 @@ def test_t1_7_ribbon_golden_and_hover(gfx, ui, theme):  # noqa: F811
     try:
         calm = image(ui, 800, 80, lambda c: ui.of_ui_ribbon(c, 800, -1, -1))
         golden(f"ribbon{theme}.bin", calm)
-        x, y = buttons(ui, 800)[7]                         # the Paste button
+        x, y = buttons(ui, 800)[8]                         # the Find button
         hover = image(ui, 800, 80, lambda c: ui.of_ui_ribbon(c, 800, x, y))
         changed = [(k // 4 % 800, k // 4 // 800) for k in range(len(calm)) if calm[k] != hover[k]]
         assert changed

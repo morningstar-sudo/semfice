@@ -26,6 +26,8 @@ extern pt_free
 extern pt_length
 extern pt_read
 extern pt_insert
+extern clip_set
+extern clip_get
 extern pt_delete
 extern grapheme_set_table
 extern grapheme_next
@@ -257,6 +259,10 @@ section .bss
 alignb 16
 deck:        resq MAX_SLIDES
 deck_count:  resd 1
+obj_clip:    resb 32              ; the copied object
+obj_clip_text: resq 1             ; its text, on the heap
+obj_clip_len: resq 1
+obj_clip_valid: resd 1
 deck_bg:     resd 1               ; background of every slide: 0 white, else a light colour 1..7
 current:     resd 1
 selected:    resd 1               ; object index or -1
@@ -2104,6 +2110,234 @@ PROC apply_doc_font
 ENDPROC apply_doc_font
 
 
+; copy_object() -> eax=1 if something was copied: the chosen object (kept here,
+; with its text) and its text to the system clipboard; while typing, the box's text
+PROC copy_object
+  call chosen
+  test rax, rax
+  jz .none
+  mov rbx, rax
+  movups xmm0, [rbx]
+  movups [obj_clip], xmm0
+  movups xmm0, [rbx + 16]
+  movups [obj_clip + 16], xmm0
+  mov rdi, rbx
+  call text_of                    ; into scratch
+  mov r12, rax
+  mov rdi, [obj_clip_text]
+  call heap_free
+  mov qword [obj_clip_text], 0
+  mov qword [obj_clip_len], 0
+  test r12, r12
+  jz .stored
+  lea rdi, [r12 + 1]
+  call heap_alloc
+  test rax, rax
+  jz .stored
+  mov [obj_clip_text], rax
+  mov rdi, rax
+  lea rsi, [scratch]
+  mov rcx, r12
+  rep movsb
+  mov [obj_clip_len], r12
+.stored:
+  mov dword [obj_clip_valid], 1
+  cmp dword [offscreen], 0
+  jne .copied                     ; no window: the copy stays here
+  cmp qword [obj_clip_len], 0
+  je .copied
+  mov rdi, [obj_clip_text]
+  mov rsi, [obj_clip_len]
+  call clip_set
+.copied:
+  mov eax, 1
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC copy_object
+
+; cut_command(): copy, then take the object away, or all the text while typing
+PROC cut_command
+  call copy_object
+  test eax, eax
+  jz .done
+  cmp dword [editing], 0
+  jne .text
+  call delete_object
+  EPILOG
+.text:
+  mov edi, KIND_OTHER
+  call checkpoint
+  call chosen
+  mov rdi, [rax + O_TEXT]
+  call pt_length
+  mov rsi, rax
+  xor edi, edi
+  call delete_text
+.done:
+  EPILOG
+ENDPROC cut_command
+
+; clipboard_text() -> rax=text on the heap (the caller frees it), rdx=length, or 0
+PROC clipboard_text
+  cmp dword [offscreen], 0
+  jne .local
+  call clip_get
+  EPILOG
+.local:
+  mov r12, [obj_clip_len]
+  test r12, r12
+  jz .none
+  lea rdi, [r12 + 1]
+  call heap_alloc
+  test rax, rax
+  jz .none
+  mov rdi, rax
+  mov rsi, [obj_clip_text]
+  mov rcx, r12
+  rep movsb
+  sub rdi, r12
+  mov rax, rdi
+  mov rdx, r12
+  EPILOG
+.none:
+  xor eax, eax
+  xor edx, edx
+  EPILOG
+ENDPROC clipboard_text
+
+; paste_command(): into the text being typed, or a new object
+PROC paste_command
+  call clipboard_text
+  mov r12, rax
+  mov r13, rdx
+  test r12, r12
+  jnz .have
+  cmp dword [editing], 0          ; nothing in the system clipboard
+  jne .done
+  cmp dword [obj_clip_valid], 0
+  je .done
+  jmp .object
+.have:
+  mov rdi, r12                    ; no carriage returns, no NUL, and it must be UTF-8
+  mov rsi, r13
+  call utf8_count
+  cmp rax, -1
+  je .free
+  xor ecx, ecx
+  xor edx, edx
+.clean:
+  cmp rcx, r13
+  jae .cleaned
+  mov al, [r12 + rcx]
+  inc rcx
+  test al, al
+  jz .clean
+  cmp al, 13
+  je .clean
+  mov [r12 + rdx], al
+  inc rdx
+  jmp .clean
+.cleaned:
+  mov r13, rdx
+  cmp dword [editing], 0
+  je .not_typing
+  test r13, r13
+  jz .free
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov rdi, r12
+  mov rsi, r13
+  call insert_bytes
+  jmp .free
+.not_typing:
+  cmp dword [obj_clip_valid], 0
+  je .text_box
+  cmp dword [offscreen], 0
+  jne .object_free                ; no window: it is our own copy
+  cmp r13, [obj_clip_len]
+  jne .text_box
+  test r13, r13
+  jz .object_free
+  mov rsi, r12
+  mov rdi, [obj_clip_text]
+  mov rcx, r13
+  repe cmpsb
+  jne .text_box
+.object_free:
+  mov rdi, r12
+  call heap_free
+.object:
+  call paste_object
+  EPILOG
+.text_box:
+  test r13, r13
+  jz .free
+  call cur_slide
+  cmp dword [rax + S_COUNT], MAX_OBJECTS
+  jae .free
+  mov edi, T_TEXT
+  call add_object
+  mov rdi, r12
+  mov rsi, r13
+  call insert_bytes
+  call leave_text
+.free:
+  mov rdi, r12
+  call heap_free
+.done:
+  EPILOG
+ENDPROC paste_command
+
+; paste_object(): the copied object again, a little lower and to the right
+PROC paste_object
+  call leave_text
+  call cur_slide
+  cmp dword [rax + S_COUNT], MAX_OBJECTS
+  jae .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call cur_slide
+  mov r13, rax
+  mov r14d, [rax + S_COUNT]
+  mov edi, r14d
+  call object_at
+  mov r15, rax
+  movups xmm0, [obj_clip]
+  movups [r15], xmm0
+  movups xmm0, [obj_clip + 16]
+  movups [r15 + 16], xmm0
+  add dword [r15 + O_X], 24
+  add dword [r15 + O_Y], 24
+  cmp dword [r15 + O_X], 700
+  jle .x_ok
+  mov dword [r15 + O_X], 40
+.x_ok:
+  cmp dword [r15 + O_Y], 400
+  jle .y_ok
+  mov dword [r15 + O_Y], 40
+.y_ok:
+  xor edi, edi
+  xor esi, esi
+  call pt_new
+  test rax, rax
+  jz .done
+  mov [r15 + O_TEXT], rax
+  inc dword [r13 + S_COUNT]
+  mov [selected], r14d
+  mov rcx, [obj_clip_len]
+  test rcx, rcx
+  jz .done
+  mov rdi, [r15 + O_TEXT]
+  xor esi, esi
+  mov rdx, [obj_clip_text]
+  xor r8d, r8d
+  call pt_insert
+.done:
+  EPILOG
+ENDPROC paste_object
+
 ; apply_layout(edi=0 a title, 1 a title and a bulleted body): empty text boxes in
 ; the usual places; the title is the one left ready for typing
 PROC apply_layout
@@ -2266,6 +2500,9 @@ PROC command
   ON CMD_THEME, .theme
   ON CMD_IME, .ime
   ON CMD_ZOOMIN, .zoom_in
+  ON CMD_COPY, .copy
+  ON CMD_CUT, .cut
+  ON CMD_PASTE, .paste
   ON CMD_BULLETS, .bullets
   ON CMD_SERIF, .serif
   ON CMD_NEXT_FONT, .next_font
@@ -2286,6 +2523,15 @@ PROC command
   jae .done
   mov edi, eax
   call set_colour
+  EPILOG
+.copy:
+  call copy_object
+  EPILOG
+.cut:
+  call cut_command
+  EPILOG
+.paste:
+  call paste_command
   EPILOG
 .layout_title:
   xor edi, edi
@@ -2524,10 +2770,10 @@ hint_text:   db "Click to add text"
 %define HINT_LEN 17
 bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
 zoom_steps:  dd 75, 100, 125, 150, 200
-shortcut_letters:  db "MDBQLRNOSZYTEPJ", 0
+shortcut_letters:  db "MDBQLRNOSZYTEPJCXV", 0
 shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
                    db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME, CMD_EXPORT
-                   db CMD_SLIDE_DUP
+                   db CMD_SLIDE_DUP, CMD_COPY, CMD_CUT, CMD_PASTE
 section .text
 
 ; key(edi=K_* or letter, esi=modifiers)

@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` copy, cut and paste** (Ctrl+C, Ctrl+X, Ctrl+V and the Home tab): an object is copied with its formatting and text, pasted a little lower and to
+the right; the text also goes to the system clipboard, so it can be pasted into Word or a text box; while typing, copy takes the box's text
+and paste inserts the clipboard at the caret. Paste, Cut, Copy, New slide are icon-only buttons now.
+
 **`excel`**: the letters of the selected columns and the numbers of the selected rows are tinted.
 
 **`slides` background** (View tab, eight swatches): one light colour behind every slide, in the editor, thumbnails, show and PDF; a trailing
