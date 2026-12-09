@@ -16,8 +16,12 @@ chart_four:    dq 4.0
 chart_ten:     dq 10.0
 chart_tenth:   dq 0.1
 chart_one:     dq 1.0
+chart_zero:    dq 0.0
 chart_half:    dq 0.5
 chart_huge:    dq 1.0e300
+chart_twopi:   dq 6.283185307179586
+chart_halfpi:  dq 1.5707963267948966
+chart_steps:   dq 720.0
 
 section .bss
 alignb 8
@@ -330,6 +334,17 @@ PROC draw_chart, 160
   mov r14d, [g_tokens + TK_BORDER * 4]
   test eax, eax
   jz .frame
+  mov rax, [C_REC]
+  cmp dword [rax + CH_TYPE], CHART_PIE
+  jne .axes
+  mov rdi, rax
+  mov esi, [C_X]
+  mov edx, [C_Y]
+  mov ecx, [C_W]
+  mov r8d, [C_H]
+  call draw_pie
+  jmp .frame
+.axes:
   mov eax, [C_X]
   add eax, CHART_LEFT
   mov [C_PX], eax
@@ -754,6 +769,8 @@ ENDPROC insert_chart
 PROC chart_press
   mov r12d, edi
   mov r13d, esi
+  cmp esi, RIBBON_H + BAR_H
+  jl .ribbon                      ; the ribbon and the formula bar keep the chart chosen
   cmp esi, GRID_Y
   jl .no
   cmp edi, HEAD_W
@@ -775,6 +792,7 @@ PROC chart_press
   EPILOG
 .no:
   mov dword [chart_sel], 0
+.ribbon:
   xor eax, eax
   EPILOG
 ENDPROC chart_press
@@ -924,3 +942,252 @@ PROC chart_bounds
 .done:
   EPILOG
 ENDPROC chart_bounds
+
+; draw_pie(rdi=chart, esi=x, edx=y, ecx=width, r8d=height): the first series, round,
+; and the labels beside it. A thousand thin lines from the middle make the slices.
+PROC draw_pie, 112
+  %define W_X   LOC
+  %define W_Y   LOC + 4
+  %define W_W   LOC + 8
+  %define W_H   LOC + 12
+  %define W_CX  LOC + 16
+  %define W_CY  LOC + 20
+  %define W_R   LOC + 24
+  %define W_LINE LOC + 32            ; x0 y0 x1 y1
+  %define W_TOT LOC + 48             ; the sum, a double
+  %define W_ACC LOC + 56             ; what the slices before this one add up to
+  %define W_I   LOC + 64
+  %define W_K   LOC + 68
+  %define W_ANG LOC + 72
+  mov [W_X], esi
+  mov [W_Y], edx
+  mov [W_W], ecx
+  mov [W_H], r8d
+  ; the sum of the positive values
+  pxor xmm0, xmm0
+  xor ecx, ecx
+.sum:
+  cmp ecx, [chart_ncat]
+  jae .summed
+  lea rdx, [chart_vals]
+  movsd xmm1, [rdx + rcx * 8]
+  xorpd xmm2, xmm2
+  maxsd xmm1, xmm2
+  addsd xmm0, xmm1
+  inc ecx
+  jmp .sum
+.summed:
+  movsd [W_TOT], xmm0
+  xorpd xmm1, xmm1
+  ucomisd xmm0, xmm1
+  jbe .done                       ; nothing to show
+  ; the circle: in the left part, the labels in the right
+  mov eax, [W_W]
+  imul eax, eax, 6
+  xor edx, edx
+  mov ecx, 10
+  div ecx
+  mov r12d, eax                   ; width of the circle's room
+  mov eax, [W_H]
+  sub eax, 28
+  cmp eax, r12d
+  cmovl r12d, eax
+  sub r12d, 8
+  shr r12d, 1                     ; the radius
+  cmp r12d, 10
+  jl .done
+  mov [W_R], r12d
+  mov eax, [W_W]
+  imul eax, eax, 3
+  xor edx, edx
+  mov ecx, 10
+  div ecx
+  add eax, [W_X]
+  mov [W_CX], eax
+  mov eax, [W_H]
+  shr eax, 1
+  add eax, [W_Y]
+  mov [W_CY], eax
+  movsd xmm0, [chart_zero]
+  movsd [W_ACC], xmm0
+  mov dword [W_K], 0
+  mov dword [W_I], 0
+.ray:
+  mov eax, [W_I]
+  cmp eax, 720
+  jae .labels
+  ; which slice does this ray belong to: the first whose end is past its middle
+  cvtsi2sd xmm0, eax
+  addsd xmm0, [chart_half]
+  divsd xmm0, [chart_steps]       ; the share of the circle, 0..1
+  mulsd xmm0, [W_TOT]            ; in the units of the values
+  movsd [W_ANG], xmm0
+.find_slice:
+  mov ecx, [W_K]
+  cmp ecx, [chart_ncat]
+  jae .labels
+  lea rdx, [chart_vals]
+  movsd xmm1, [rdx + rcx * 8]
+  xorpd xmm2, xmm2
+  maxsd xmm1, xmm2
+  addsd xmm1, [W_ACC]            ; where this slice ends
+  movsd xmm0, [W_ANG]
+  ucomisd xmm0, xmm1
+  jb .this_slice
+  movsd [W_ACC], xmm1
+  inc dword [W_K]
+  jmp .find_slice
+.this_slice:
+  ; the ray: from the top, clockwise
+  mov eax, [W_I]
+  cvtsi2sd xmm0, eax
+  addsd xmm0, [chart_half]
+  divsd xmm0, [chart_steps]
+  mulsd xmm0, [chart_twopi]
+  movsd xmm1, [chart_halfpi]
+  subsd xmm1, xmm0                ; pi/2 - angle: from the top, clockwise
+  movsd [W_ANG], xmm1
+  fld qword [W_ANG]
+  fsincos                         ; st0 = cos, st1 = sin
+  cvtsi2sd xmm1, dword [W_R]
+  fstp qword [W_ANG]              ; cos
+  movsd xmm2, [W_ANG]
+  mulsd xmm2, xmm1
+  fstp qword [W_ANG]              ; sin
+  movsd xmm3, [W_ANG]
+  mulsd xmm3, xmm1
+  mov eax, [W_CX]
+  mov [W_LINE], eax
+  mov eax, [W_CY]
+  mov [W_LINE + 4], eax
+  cvtsd2si eax, xmm2
+  add eax, [W_CX]
+  mov [W_LINE + 8], eax
+  cvtsd2si eax, xmm3
+  neg eax
+  add eax, [W_CY]
+  mov [W_LINE + 12], eax
+  mov eax, [W_K]
+  cdq
+  mov ecx, CHART_MAX_SER
+  div ecx                         ; the colours come round
+  lea rcx, [chart_colours]
+  mov eax, [rcx + rdx * 4]
+  lea rcx, [g_palette]
+  mov edx, [rcx + rax * 4]
+  mov rdi, [cmds]
+  lea rsi, [W_LINE]
+  mov ecx, 3
+  call cmd_line
+  inc dword [W_I]
+  jmp .ray
+.labels:
+  mov rdi, [cmds]
+  mov esi, 12
+  call cmd_font_size
+  mov dword [W_K], 0
+.entry:
+  mov eax, [W_K]
+  cmp eax, [chart_ncat]
+  jae .restore
+  cmp eax, 10
+  jae .restore
+  imul r13d, eax, 18
+  add r13d, [W_Y]
+  add r13d, 16                    ; this row of the list
+  mov eax, [W_W]
+  imul eax, eax, 65
+  xor edx, edx
+  mov ecx, 100
+  div ecx
+  add eax, [W_X]
+  mov ebx, eax
+  mov eax, [W_K]
+  cdq
+  mov ecx, CHART_MAX_SER
+  div ecx
+  lea rcx, [chart_colours]
+  mov eax, [rcx + rdx * 4]
+  lea rcx, [g_palette]
+  mov r14d, [rcx + rax * 4]
+  RECT ebx, r13d, 9, 9, r14d
+  cmp dword [chart_catcol], -1
+  je .number_name
+  mov rdi, [sheet]
+  mov esi, [chart_first]
+  add esi, [W_K]
+  mov edx, [chart_catcol]
+  lea rcx, [chart_label]
+  mov r8d, 24
+  call sheet_display
+  mov r12, rax
+  jmp .have_name
+.number_name:
+  lea rdi, [chart_label]
+  mov esi, [W_K]
+  inc esi
+  call fmt_dec
+  lea rdx, [chart_label]
+  sub rax, rdx
+  mov r12, rax
+.have_name:
+  lea edx, [rbx + 14]
+  lea ecx, [r13 + 9]
+  lea rdi, [chart_label]
+  mov rsi, r12
+  mov r8d, [g_tokens + TK_INK * 4]
+  call draw_str
+  inc dword [W_K]
+  jmp .entry
+.restore:
+  mov rdi, [cmds]
+  mov esi, FONT
+  call cmd_font_size
+.done:
+  EPILOG
+ENDPROC draw_pie
+
+; chart_resize(edi=fifths of the size it gets: 6 larger, 4 smaller): the chosen chart
+PROC chart_resize
+  mov r12d, edi
+  mov esi, [chart_sel]
+  test esi, esi
+  jz .done
+  dec esi
+  imul rsi, rsi, CHART_SIZE
+  mov rbx, [sheet]
+  add rsi, [rbx + SH_CHARTS]
+  mov r13, rsi
+  mov eax, [r13 + CH_W]
+  imul eax, r12d
+  xor edx, edx
+  mov ecx, 5
+  div ecx
+  cmp eax, 80
+  jge .w_low
+  mov eax, 80
+.w_low:
+  cmp eax, 2000
+  jle .w_set
+  mov eax, 2000
+.w_set:
+  mov [r13 + CH_W], eax
+  mov eax, [r13 + CH_H]
+  imul eax, r12d
+  xor edx, edx
+  mov ecx, 5
+  div ecx
+  cmp eax, 80
+  jge .h_low
+  mov eax, 80
+.h_low:
+  cmp eax, 2000
+  jle .h_set
+  mov eax, 2000
+.h_set:
+  mov [r13 + CH_H], eax
+  mov dword [rbx + SH_DIRTY], 1
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC chart_resize

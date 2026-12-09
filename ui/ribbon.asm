@@ -73,6 +73,10 @@ s_next_font: db "Choose font", 0
 s_insert_tab: db "Insert", 0
 s_chart_col: db "Column chart", 0
 s_chart_line: db "Line chart", 0
+s_chart_pie: db "Pie chart", 0
+s_chart_bigger: db "Larger", 0
+s_chart_smaller: db "Smaller", 0
+g_chart_size: db "Chosen chart", 0
 g_charts:   db "Charts", 0
 g_fontfam:  db "Font family", 0
 g_background: db "Background", 0
@@ -319,7 +323,11 @@ slide_format:                     ; the text of the selected shape
 sheet_insert:
   ITEM R_BUTTON, CMD_CHART_COLUMN, s_chart_col
   ITEM R_BUTTON, CMD_CHART_LINE, s_chart_line
+  ITEM R_BUTTON, CMD_CHART_PIE, s_chart_pie
   ITEM R_GROUP, 0, g_charts
+  ITEM R_BUTTON, CMD_CHART_BIGGER, s_chart_bigger
+  ITEM R_BUTTON, CMD_CHART_SMALLER, s_chart_smaller
+  ITEM R_GROUP, 0, g_chart_size
   ITEM R_END, 0, s_insert_tab
 view_sheet:
   ITEM R_BUTTON, CMD_FREEZE, s_freeze

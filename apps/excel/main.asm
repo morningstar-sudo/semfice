@@ -3834,6 +3834,9 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_NEXT_FONT, .next_font
   ON CMD_CHART_COLUMN, .chart_column
   ON CMD_CHART_LINE, .chart_line
+  ON CMD_CHART_PIE, .chart_pie
+  ON CMD_CHART_BIGGER, .chart_bigger
+  ON CMD_CHART_SMALLER, .chart_smaller
   ON CMD_FIND, .find_open
   ON CMD_REPLACE, .replace_open
   ON CMD_XFIND, .find_open
@@ -3931,6 +3934,18 @@ PROC command                      ; edi=CMD_* or tab
 .chart_line:
   mov edi, CHART_LINE
   call insert_chart
+  EPILOG
+.chart_pie:
+  mov edi, CHART_PIE
+  call insert_chart
+  EPILOG
+.chart_bigger:
+  mov edi, 6
+  call chart_resize
+  EPILOG
+.chart_smaller:
+  mov edi, 4
+  call chart_resize
   EPILOG
 .find_open:
   call commit

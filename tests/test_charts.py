@@ -81,7 +81,7 @@ def test_damaged_chart_records_are_refused(tmp_path):
     good = tmp_path / "good.excf"
     good.write_bytes(file(0, 4, 1, 380, 230, 0, 0, 3, 2))
     excel("query", good)
-    cases = {"type": (0, 4, 3, 380, 230, 0, 0, 3, 2), "narrow": (0, 4, 1, 10, 230, 0, 0, 3, 2),
+    cases = {"type": (0, 4, 4, 380, 230, 0, 0, 3, 2), "narrow": (0, 4, 1, 10, 230, 0, 0, 3, 2),
              "tall": (0, 4, 1, 380, 5000, 0, 0, 3, 2), "backwards": (0, 4, 1, 380, 230, 3, 0, 0, 2),
              "columns": (0, 4, 1, 380, 230, 0, 5, 3, 2)}
     for name, fields in cases.items():
@@ -139,3 +139,32 @@ def test_a_chart_hanging_from_nowhere_is_refused(tmp_path):
     path = tmp_path / "far.excf"
     path.write_bytes(b"SFSHT1\0\0" + st.pack("<Q", 1) + chart)
     excel("query", path, code=1)
+
+
+PIE, BIGGER, SMALLER = 118, 119, 120
+
+
+def test_a_pie_chart_and_resizing(ui, tmp_path):  # noqa: F811
+    sheet_of(tmp_path, data())
+    path = script(tmp_path, select_all_data() + insert_tab_button(ui, PIE))
+    assert charts(path)[0][2:5] == (3, 380, 230)
+    # choose it (it is chosen when made) and make it larger, then smaller twice
+    bigger = charts(script(tmp_path, insert_tab_button(ui, BIGGER)))        # not chosen after reopening: no change
+    assert bigger[0][3:5] == (380, 230)
+    click = "\x1d" + chr(700 // 8) + chr(180 // 8) + "\x16"
+    larger = charts(script(tmp_path, click + insert_tab_button(ui, BIGGER)))[0]
+    assert larger[3:5] == (456, 276)
+    smaller = charts(script(tmp_path, click + insert_tab_button(ui, SMALLER) * 2))[0]
+    assert smaller[3:5] == (243, 147) or smaller[3:5][0] < 380
+
+
+def test_the_pie_is_drawn_and_has_a_legend(tmp_path):
+    rows = [(0, 0, 2, b"x"), (0, 1, 1, struct.pack("<d", 3.0)), (1, 0, 2, b"y"), (1, 1, 1, struct.pack("<d", 1.0))]
+    body = b"".join(struct.pack("<IIII", r, c, k, len(p)) + p for r, c, k, p in rows)
+    chart = struct.pack("<IIII", 0, 4, 12, 28) + struct.pack("<7I", 3, 380, 230, 0, 0, 1, 1)
+    path = tmp_path / "p.excf"
+    path.write_bytes(b"SFSHT1\0\0" + struct.pack("<Q", len(rows) + 1) + body + chart)
+    excel("render", path, tmp_path / "p.bmp")
+    bmp = (tmp_path / "p.bmp").read_bytes()
+    assert bmp[54:].count(bytes([0xC4, 0x6F, 0x1F])) > 3000                 # the big slice
+    assert bmp[54:].count(bytes([0x09, 0x6C, 0xE3])) > 800                  # the small one (orange)

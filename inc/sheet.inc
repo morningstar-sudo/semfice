@@ -67,6 +67,7 @@
 %define CH_C2       32
 %define CHART_COLUMN 1
 %define CHART_LINE   2
+%define CHART_PIE    3
 %define MAX_MERGES  256
 %define SHEET_NAME_MAX 31         ; bytes
 %define ROWS_AT     (SH_HEIGHTS - SH_WIDTHS)

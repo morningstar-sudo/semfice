@@ -238,6 +238,10 @@ ic_col_delete:
 ic_chart_column:
   db 0, 2, 1, 14, 14, 1, 2, 2, 8, 3, 6, 3, 2, 6, 4, 3, 10, 2, 10, 10
   db 3, 4, 0
+ic_chart_pie:
+  db 0, 1, 6, 4, 10, 4, 1, 10, 4, 12, 6, 1, 12, 6, 12, 10, 1, 12, 10, 10
+  db 12, 1, 10, 12, 6, 12, 1, 6, 12, 4, 10, 1, 4, 10, 4, 6, 1, 4, 6, 6
+  db 4, 1, 8, 8, 8, 3, 3, 1, 8, 8, 13, 10, 0
 ic_chart_line:
   db 0, 2, 1, 14, 14, 1, 2, 1, 1, 1, 14, 3, 1, 3, 11, 6, 6, 1, 6, 6
   db 9, 9, 1, 9, 9, 13, 3, 0
@@ -249,7 +253,7 @@ ic_xreplace:
   db 1, 3, 2, 2, 4, 10, 1, 1, 9, 1, 12, 4, 1, 12, 4, 9, 7, 2, 4, 11
   db 10, 1, 1, 7, 8, 4, 11, 1, 4, 11, 7, 14, 0
 
-%define ICON_COMMANDS 118
+%define ICON_COMMANDS 119
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -369,3 +373,4 @@ icon_of:                          ; by command
   dw ic_xreplace - icons
   dw ic_chart_column - icons
   dw ic_chart_line - icons
+  dw ic_chart_pie - icons

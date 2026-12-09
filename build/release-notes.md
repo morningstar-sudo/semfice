@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` pie charts and chart size** (Insert tab: Pie chart, and Larger / Smaller for the chosen chart; a click on the ribbon keeps it chosen).
+
 **`excel` charts** (new Insert tab: Column chart, Line chart): select the cells (labels in the first column, a first row of text names the
 series), press the button, and a chart hangs beside the data. It scales to round numbers, draws a legend for several series, follows the
 zoom, can be dragged to another cell, deleted with Delete, and is in the PDF. Kept in `.excf` as record kind 12; files with charts

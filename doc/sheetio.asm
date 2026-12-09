@@ -762,7 +762,7 @@ PROC sheet_deserialize, 48
   mov eax, [r12 + 16]
   cmp eax, CHART_COLUMN
   jb .damaged
-  cmp eax, CHART_LINE
+  cmp eax, CHART_PIE
   ja .damaged
   cmp dword [r12], 4000000        ; where it hangs from
   ja .damaged
