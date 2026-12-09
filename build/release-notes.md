@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` filter by cell** (Insert tab, Filter by cell / Show all rows): with the cursor on a cell under the first row, the rows whose text in that
+column differs are hidden (a second filter narrows the first); the arrow keys pass over hidden rows, the PDF leaves them out, and the file keeps them
+(`.excf` record kind 14, runs of rows). Inserting or deleting rows shows every row again. Filtering is not an undo step; the first
+million rows can be hidden.
+
 **Recent files** on the File page of Word, Excel and Slides: the six files opened or saved last, newest first, one click to open (the
 program asks about unsaved changes first). Kept in `recent.txt` in the settings folder; only a program with a window writes it.
 

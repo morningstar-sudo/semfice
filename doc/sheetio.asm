@@ -10,6 +10,7 @@
 ;        kind 5: u32 height of a row (column 0);
 ;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
 ;        kind 7: the sheet's own name, when it has one
+;        kind 14: hidden rows: row = the first, column = the last; no payload
 ;        kind 13: the pages are portrait (row = 1); none: landscape
 ;        kind 12: a chart: row, column = where it hangs; payload u32 type, width, height,
 ;                first row, first column, last row, last column of its data
@@ -19,6 +20,8 @@
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern sheet_merge_add
+extern sheet_hidden_run
+extern sheet_hide_range
 extern sheet_chart_add
 extern heap_alloc
 extern heap_free
@@ -321,6 +324,20 @@ PROC sheet_serialize, 64
   je .no_flags
   inc edx                         ; and one for the page setup
 .no_flags:
+  mov [LOC + 36], edx             ; and one for each run of hidden rows
+  xor esi, esi
+  mov dword [LOC + 32], 0
+.runs:
+  mov rdi, rbx
+  call sheet_hidden_run
+  cmp eax, -1
+  je .runs_counted
+  inc dword [LOC + 32]
+  lea esi, [rdx + 1]
+  jmp .runs
+.runs_counted:
+  mov edx, [LOC + 36]
+  add edx, [LOC + 32]
   add edx, [rbx + SH_NCHARTS]     ; and one for each chart
   add edx, [rbx + SH_NMERGES]     ; and one for each merged range
   mov eax, [rbx + SH_NWIDTHS]
@@ -571,6 +588,24 @@ PROC sheet_serialize, 64
   mov esi, 16
   call put
 .flags_done:
+  mov dword [LOC + 32], 0
+.run_out:
+  mov rdi, rbx
+  mov esi, [LOC + 32]
+  call sheet_hidden_run
+  cmp eax, -1
+  je .runs_done
+  mov [LOC], eax
+  mov [LOC + 4], edx
+  lea ecx, [rdx + 1]
+  mov [LOC + 32], ecx
+  mov dword [LOC + 8], 14
+  mov dword [LOC + 12], 0
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  jmp .run_out
+.runs_done:
   xor r12d, r12d
 .chart_out:
   cmp r12d, [rbx + SH_NCHARTS]
@@ -773,6 +808,18 @@ PROC sheet_deserialize, 48
   mov [rbx + SH_FROZEN], eax
   jmp .next
 .not_frozen:
+  cmp dword [r12 + 8], 14
+  jne .not_hidden
+  test r14d, r14d
+  jnz .damaged
+  mov rdi, rbx
+  mov esi, [r12]
+  mov edx, [r12 + 4]
+  call sheet_hide_range
+  test eax, eax
+  jz .damaged
+  jmp .next
+.not_hidden:
   cmp dword [r12 + 8], 13
   jne .not_flags
   test r14d, r14d

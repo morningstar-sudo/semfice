@@ -578,7 +578,7 @@ Bảng, style, header/footer, số trang, bullet/numbering, ảnh có text wrap,
 Master/layout, hiệu ứng chuyển slide, animation (dùng GPU), speaker notes, chế độ presenter, biểu đồ và bảng.
 
 ### Excel
-Nhiều sheet và tham chiếu giữa các sheet, thêm hàm (`VLOOKUP`/`XLOOKUP`, `SUMIF(S)`, ngày giờ, chuỗi), sort/filter, conditional formatting, **biểu đồ** cột, đường, tròn và đổi cỡ đã có (từ 0.85); còn tiêu đề, trục tên, biểu đồ trong Slides, định dạng số tùy biến, đổi float↔string sang Ryu.
+Nhiều sheet và tham chiếu giữa các sheet, thêm hàm (`VLOOKUP`/`XLOOKUP`, `SUMIF(S)`, ngày giờ, chuỗi), sort, lọc theo giá trị ô (từ 0.91; còn danh sách giá trị chọn nhiều), conditional formatting, **biểu đồ** cột, đường, tròn và đổi cỡ đã có (từ 0.85); còn tiêu đề, trục tên, biểu đồ trong Slides, định dạng số tùy biến, đổi float↔string sang Ryu.
 
 ---
 

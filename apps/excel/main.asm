@@ -104,6 +104,10 @@ extern fontmenu_click
 extern fontmenu_draw
 extern sheet_font
 extern sheet_flags
+extern sheet_row_hidden
+extern sheet_set_hidden
+extern sheet_unhide_all
+extern sheet_hidden_count
 extern g_palette
 extern g_fills
 extern sheet_keys
@@ -225,6 +229,9 @@ section .rodata
 s_find_label: db "Find: ", 0
 s_repl_label: db "Replace with: ", 0
 s_not_found: db "Not found", 0
+s_filter_head: db "Select a cell under the first row of the table", 0
+s_rows_hidden: db " rows hidden", 0
+s_rows_shown: db "All rows are shown", 0
 s_chart_select: db "Select the cells of the chart first: labels in the first column, numbers after", 0
 s_chart_many: db "No more charts fit on this sheet", 0
 s_changed:  db " cells changed", 0
@@ -302,6 +309,7 @@ merge_box:   resd 4
 find_bar:    resd 1               ; 0 closed, 1 find, 2 find and replace
 find_field:  resd 1               ; 0 the text to find, 1 its replacement
 find_len:    resd 1
+find_tmp:    resq 2
 repl_len:    resd 1
 find_text:   resb 64
 repl_text:   resb 64
@@ -649,8 +657,17 @@ ENDPROC grid_cols
   div ecx
 %endmacro
 PROC height_raw
-  mov esi, edi
+  mov r12d, edi
   mov rdi, [sheet]
+  mov esi, r12d
+  call sheet_row_hidden           ; a row a filter hides has no height
+  test eax, eax
+  jz .shown
+  xor eax, eax
+  EPILOG
+.shown:
+  mov rdi, [sheet]
+  mov esi, r12d
   call sheet_height
   EPILOG
 ENDPROC height_raw
@@ -828,8 +845,12 @@ PROC move_to
   EPILOG
 ENDPROC move_to
 
-; step_by(edi=rows, esi=columns, edx=extend): clamped to the sheet
+; step_by(edi=rows, esi=columns, edx=extend): clamped to the sheet; rows a filter hides
+; are passed over
 PROC step_by
+  mov r13d, edi                   ; which way it goes
+  mov r15d, esi
+  mov r14d, edx
   movsxd rax, edi
   mov ecx, [cur_row]
   add rax, rcx
@@ -839,8 +860,30 @@ PROC step_by
   mov ecx, MAX_ROW
   cmp rax, rcx
   cmova rax, rcx
-  mov edi, eax
-  movsxd rax, esi
+  mov r12d, eax                   ; the row it would be
+  test r13d, r13d
+  jz .row_known
+.hidden:
+  mov rdi, [sheet]
+  mov esi, r12d
+  call sheet_row_hidden
+  test eax, eax
+  jz .row_known
+  test r13d, r13d
+  js .upwards
+  inc r12d
+  cmp r12d, MAX_HIDDEN_ROW
+  jb .hidden
+  jmp .stay
+.upwards:
+  test r12d, r12d
+  jz .stay
+  dec r12d
+  jmp .hidden
+.stay:
+  mov r12d, [cur_row]
+.row_known:
+  movsxd rax, r15d
   mov ecx, [cur_col]
   add rax, rcx
   xor ecx, ecx
@@ -850,6 +893,8 @@ PROC step_by
   cmp rax, rcx
   cmova rax, rcx
   mov esi, eax
+  mov edi, r12d
+  mov edx, r14d
   call move_to
   EPILOG
 ENDPROC step_by
@@ -3852,6 +3897,8 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_VTOP, .v_top
   ON CMD_NEXT_FONT, .next_font
   ON CMD_ORIENT, .orient
+  ON CMD_FILTER, .filter
+  ON CMD_UNFILTER, .unfilter
   ON CMD_CHART_COLUMN, .chart_column
   ON CMD_CHART_LINE, .chart_line
   ON CMD_CHART_PIE, .chart_pie
@@ -3946,6 +3993,12 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.filter:
+  call filter_by_cell
+  EPILOG
+.unfilter:
+  call clear_filter
   EPILOG
 .chart_column:
   mov edi, CHART_COLUMN
@@ -4978,6 +5031,90 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+; filter_by_cell(): hide the rows, under the first, whose text in this column differs
+; from the cell under the cursor (a second filter narrows the first)
+PROC filter_by_cell
+  call commit
+  cmp dword [cur_row], 0
+  jne .below
+  lea rax, [s_filter_head]
+  mov [message], rax
+  EPILOG
+.below:
+  mov rdi, [sheet]
+  mov esi, [cur_row]
+  mov edx, [cur_col]
+  lea rcx, [find_dst]
+  mov r8d, 400
+  call sheet_display
+  mov r12, rax                    ; the text to keep
+  mov rdi, [sheet]
+  lea rsi, [find_tmp]
+  call used_bounds                ; the last row that has something in it
+  mov eax, [find_tmp]
+  cmp eax, MAX_HIDDEN_ROW - 1
+  jle .range
+  mov eax, MAX_HIDDEN_ROW - 1
+.range:
+  mov r13d, eax                   ; the last row
+  mov r14d, 1
+.row:
+  cmp r14d, r13d
+  jg .done
+  mov rdi, [sheet]
+  mov esi, r14d
+  call sheet_row_hidden
+  test eax, eax
+  jnz .next
+  mov rdi, [sheet]
+  mov esi, r14d
+  mov edx, [cur_col]
+  lea rcx, [find_src]
+  mov r8d, 400
+  call sheet_display
+  cmp rax, r12
+  jne .hide
+  lea rsi, [find_src]
+  lea rdi, [find_dst]
+  mov rcx, rax
+  test rcx, rcx
+  jz .next
+  repe cmpsb
+  je .next
+.hide:
+  mov rdi, [sheet]
+  mov esi, r14d
+  mov edx, 1
+  call sheet_set_hidden
+.next:
+  inc r14d
+  jmp .row
+.done:
+  mov dword [dirty], 1
+  mov rdi, [sheet]
+  call sheet_hidden_count
+  lea rdi, [find_msg]
+  mov esi, eax
+  call fmt_dec
+  mov rdi, rax
+  lea rsi, [s_rows_hidden]
+  call str_append
+  lea rax, [find_msg]
+  mov [message], rax
+  EPILOG
+ENDPROC filter_by_cell
+
+; clear_filter(): every row is shown
+PROC clear_filter
+  call commit
+  mov rdi, [sheet]
+  call sheet_unhide_all
+  mov dword [dirty], 1
+  lea rax, [s_rows_shown]
+  mov [message], rax
+  EPILOG
+ENDPROC clear_filter
+
 ; match_here(rdi=text) -> eax=1 if the text starts with what is being found,
 ; ignoring the case of the letters A-Z
 LEAF match_here
@@ -5823,6 +5960,8 @@ PROC draw_cell, 112
   call cell_box                   ; the whole merged range at its first cell
   test ecx, ecx
   jnz .hidden_cell
+  test edx, edx
+  jz .hidden_cell                 ; a row a filter hides: nothing to draw
   mov [DC_W], eax
   mov [DC_H], edx
   ; the background, unless the selection shows there
@@ -6212,6 +6351,10 @@ PROC draw_grid, 96
   lea r8d, [rax - 1]
   RECT 0, ecx, HEAD_W, r8d, [g_tokens + TK_SELECTION * 4]
 .row_plain:
+  SROW edi, r12d
+  call height_of
+  test eax, eax
+  jz .row_done                    ; a hidden row has no number
   SROW eax, r12d
   inc rax
   mov rsi, rax
@@ -6228,6 +6371,7 @@ PROC draw_grid, 96
   mov edx, 6
   mov r8d, [g_tokens + TK_MUTED * 4]
   call draw_str
+.row_done:
   inc r12d
   cmp r12d, [G_ROWS]
   jbe .hline

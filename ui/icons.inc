@@ -245,6 +245,12 @@ ic_chart_pie:
 ic_chart_line:
   db 0, 2, 1, 14, 14, 1, 2, 1, 1, 1, 14, 3, 1, 3, 11, 6, 6, 1, 6, 6
   db 9, 9, 1, 9, 9, 13, 3, 0
+ic_filter:
+  db 0, 1, 1, 2, 14, 2, 1, 14, 2, 9, 8, 1, 9, 8, 9, 14, 1, 9, 14, 6
+  db 12, 1, 6, 12, 6, 8, 1, 6, 8, 1, 2, 0
+ic_unfilter:
+  db 0, 1, 1, 2, 14, 2, 1, 14, 2, 9, 8, 1, 9, 8, 9, 14, 1, 9, 14, 6
+  db 12, 1, 6, 12, 6, 8, 1, 6, 8, 1, 2, 3, 1, 2, 14, 14, 3, 0
 ic_xfind:
   db 1, 1, 5, 2, 9, 2, 1, 9, 2, 11, 4, 1, 11, 4, 11, 8, 1, 11, 8, 9
   db 10, 1, 9, 10, 5, 10, 1, 5, 10, 3, 8, 1, 3, 8, 3, 4, 1, 3, 4, 5
@@ -253,7 +259,7 @@ ic_xreplace:
   db 1, 3, 2, 2, 4, 10, 1, 1, 9, 1, 12, 4, 1, 12, 4, 9, 7, 2, 4, 11
   db 10, 1, 1, 7, 8, 4, 11, 1, 4, 11, 7, 14, 0
 
-%define ICON_COMMANDS 119
+%define ICON_COMMANDS 124
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -374,3 +380,8 @@ icon_of:                          ; by command
   dw ic_chart_column - icons
   dw ic_chart_line - icons
   dw ic_chart_pie - icons
+  dw 0
+  dw 0
+  dw 0
+  dw ic_filter - icons
+  dw ic_unfilter - icons

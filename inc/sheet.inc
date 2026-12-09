@@ -52,7 +52,10 @@
 %define SH_NMERGES  168
 %define SH_CHARTS   176           ; CHART_SIZE bytes each, or 0
 %define SH_NCHARTS  184
-%define SH_SIZE     192
+%define SH_HIDDEN   192           ; a bit for each of the first MAX_HIDDEN_ROW rows, or 0
+%define SH_NHIDDEN  200           ; how many bits are set
+%define SH_SIZE     208
+%define MAX_HIDDEN_ROW 1048576
 %define MAX_CHARTS  16
 %define CHART_SIZE  40            ; type, anchor row, anchor column, width, height, first row,
                                   ; first column, last row, last column, (spare)

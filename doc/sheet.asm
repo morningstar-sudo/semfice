@@ -316,6 +316,23 @@ ENDPROC sheet_set_height
 
 ; sheet_shift_heights(rdi=sheet, esi=where, edx=rows inserted or deleted)
 LEAF sheet_shift_heights
+  mov rax, [rdi + SH_HIDDEN]      ; rows move: what a filter hid is shown again
+  test rax, rax
+  jz .no_filter
+  cmp dword [rdi + SH_NHIDDEN], 0
+  je .no_filter
+  mov r10, rdi
+  mov r11d, esi
+  mov r9d, edx
+  mov rdi, rax
+  mov ecx, MAX_HIDDEN_ROW / 64
+  xor eax, eax
+  rep stosq
+  mov dword [r10 + SH_NHIDDEN], 0
+  mov rdi, r10
+  mov esi, r11d
+  mov edx, r9d
+.no_filter:
   add rdi, ROWS_AT
   jmp sheet_shift_widths
 
@@ -673,6 +690,8 @@ PROC sheet_free
   mov rdi, [rbx + SH_MERGES]
   call heap_free
   mov rdi, [rbx + SH_CHARTS]
+  call heap_free
+  mov rdi, [rbx + SH_HIDDEN]
   call heap_free
   mov rdi, rbx
   call heap_free

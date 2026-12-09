@@ -102,6 +102,8 @@
 %define CMD_CHART_BIGGER 119       ; Excel: the chosen chart larger
 %define CMD_CHART_SMALLER 120
 %define CMD_ORIENT     121         ; Excel: portrait or landscape pages
+%define CMD_FILTER     122         ; Excel: hide the rows whose cell in this column differs
+%define CMD_UNFILTER   123         ; Excel: show every row again
 %define UI_RECENT_BASE 0x400       ; the n-th recent file was picked on the File page
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
