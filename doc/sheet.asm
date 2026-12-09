@@ -45,6 +45,105 @@ LEAF slot_for
   mov rax, r11
   ret
 
+; sheet_put_chunk(rdi=sheet, esi=chunk row, edx=chunk column, rcx=a full chunk
+; from heap_alloc) -> eax=1 and the sheet owns it; 0 if that place has one
+PROC sheet_put_chunk
+  mov rbx, rdi
+  mov r12, rcx
+  mov eax, esi
+  shl rax, 32
+  mov ecx, edx
+  or rax, rcx
+  mov r13, rax                    ; key
+  call slot_for
+  cmp qword [rax], 0
+  jne .fail
+  mov rax, [rbx + SH_CHUNKS]
+  lea rax, [rax * 2 + 2]
+  cmp rax, [rbx + SH_CAP]
+  jbe .room
+  mov rdi, rbx
+  call table_grow
+  test eax, eax
+  jz .fail
+.room:
+  mov rax, r13
+  mov rdi, rbx
+  call slot_for
+  lea rcx, [r13 + 1]
+  mov [rax], rcx
+  mov [rax + 8], r12
+  inc qword [rbx + SH_CHUNKS]
+  add qword [rbx + SH_BYTES], FULL_SIZE
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_put_chunk
+
+; sheet_mark_dense(rdi=sheet) -> rax=chunks that a file keeps as they are,
+; rdx=the cells in them; marks each full chunk (CH_DENSE 1 if it is one)
+PROC sheet_mark_dense
+  mov r12, [rdi + SH_SLOTS]
+  mov r13, [rdi + SH_CAP]
+  xor r14d, r14d                  ; chunks
+  xor r15d, r15d                  ; cells
+  test r12, r12
+  jz .done
+.slot:
+  test r13, r13
+  jz .done
+  mov rcx, [r12]
+  mov rax, [r12 + 8]
+  add r12, 16
+  dec r13
+  test rcx, rcx
+  jz .slot
+  cmp dword [rax + CH_KIND], K_FULL
+  jne .slot
+  mov dword [rax + CH_DENSE], 0
+  cmp dword [rax + CH_COUNT], DENSE_MIN
+  jb .slot
+  cmp dword [rax + CH_SPECIAL], 0
+  jne .slot
+  mov r8d, 4096 / 8               ; only numbers and nothing: types 0 or 1
+  lea r9, [rax + FULL_TYPES]
+  mov r10, 0xFEFEFEFEFEFEFEFE
+.types:
+  test [r9], r10
+  jnz .slot
+  add r9, 8
+  dec r8d
+  jnz .types
+  mov dword [rax + CH_DENSE], 1
+  inc r14d
+  mov ecx, [rax + CH_COUNT]
+  add r15, rcx
+  jmp .slot
+.done:
+  mov eax, r14d
+  mov rdx, r15
+  EPILOG
+ENDPROC sheet_mark_dense
+
+; sheet_is_dense(rdi=sheet, esi=row, edx=column) -> eax=1 if the cell is in a
+; chunk that sheet_mark_dense chose
+PROC sheet_is_dense
+  call chunk_of
+  test rax, rax
+  jz .no
+  cmp dword [rax + CH_KIND], K_FULL
+  jne .no
+  cmp dword [rax + CH_DENSE], 1
+  sete al
+  movzx eax, al
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC sheet_is_dense
+
 ; table_grow(rdi=sheet) -> eax=1 ok
 PROC table_grow
   mov rbx, rdi

@@ -302,7 +302,7 @@ Nguyên tắc: file giống ảnh chụp bộ nhớ, để mở file ít bước
 - Mở file = kiểm tra một lần rồi dùng tại chỗ (mmap), không đọc từng phần tử ra cấu trúc khác.
 - Cấu trúc trong file là cấu trúc đang chạy: đối tượng slide 32 byte, từ style 32 bit của Word, chunk 64×64 của Excel.
 
-Hiện trạng: `.docf` và `.pptf` đã gần đúng (chữ UTF-8 liền một khối được piece table dùng thẳng không chép; đối tượng slide chép nguyên cấu trúc 28 byte; từ style ghi đúng như trong bộ nhớ). `.excf` còn ghi từng ô (bản ghi `{row, col, kind, len, data}`) nên khi mở phải dựng lại chunk: bước kế tiếp là ghi chunk đúng dạng trong bộ nhớ (căn 8 byte, mỗi chunk một offset trong bảng) để mở lazy bằng mmap. Cần giữ đọc được bản cũ.
+Hiện trạng: `.docf` và `.pptf` đã gần đúng (chữ UTF-8 liền một khối được piece table dùng thẳng không chép; đối tượng slide chép nguyên cấu trúc 28 byte; từ style ghi đúng như trong bộ nhớ). `.excf`: chunk 64×64 chỉ chứa số và đầy từ 1536 ô (37%) được ghi nguyên mảng giá trị và loại ô (bản ghi `kind 8`) và nạp bằng một lần chép; ghi từng ô vẫn dùng cho chunk thưa, chữ, công thức. Một triệu số: 24 MB → 9,4 MB, mở nhanh gấp 3,4. Còn lại: mmap lazy (chunk trỏ thẳng vào file), và bảng chuỗi để chunk có chữ cũng ghi nguyên được.
 
 ## 4. Thiết kế text engine (dùng chung cho Word và textbox PPT)
 

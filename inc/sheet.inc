@@ -87,6 +87,7 @@
 %define CH_COUNT   4
 %define CH_SPECIAL 8              ; formula and error cells
 %define CH_SCAP    12             ; small: capacity
+%define CH_DENSE   16             ; full: set while writing a file, see sheet_mark_dense
 %define SMALL_ENTRIES 16
 %define SMALL_MAX  64
 %define FULL_VALUES  64
@@ -94,6 +95,9 @@
 %define FULL_AUX     (FULL_TYPES + 4096)
 %define FULL_NUMERIC (FULL_AUX + 4096 * 4)     ; one qword per column
 %define FULL_SIZE    (FULL_NUMERIC + 64 * 8)
+; a full chunk of numbers only, as the file keeps it: the values, then the types
+%define DENSE_BYTES  (4096 * 8 + 4096)
+%define DENSE_MIN    1536         ; fewer cells than this are cheaper written one by one
 
 ; accumulator of range functions
 %define A_SUM     0               ; four lanes

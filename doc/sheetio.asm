@@ -1,6 +1,10 @@
 ; Sheet files: the native .excf (called .asht before 0.62) and CSV.
-; .excf: "SFSHT1\0\0", u64 cells, then per cell
+; .excf: "SFSHT1\0\0", u64 records, then per record
 ;        u32 row, u32 column, u32 kind, u32 length, payload
+;        kind 8: a whole chunk of numbers as the program holds it (row and
+;                column are those of its corner, a multiple of 64): 4096
+;                doubles, then 4096 type bytes (0 empty, 1 number), column by
+;                column; the cells in it have no record of their own
 ;        kind 1: a double; kind 2: the text as typed;
 ;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell;
 ;        kind 5: u32 height of a row (column 0);
@@ -25,6 +29,9 @@ extern sheet_set_name
 extern sheet_set_height
 extern sheet_style
 extern sheet_set_style
+extern sheet_put_chunk
+extern sheet_mark_dense
+extern sheet_is_dense
 
 %define TEXT_MAX 8192
 
@@ -272,6 +279,10 @@ PROC sheet_serialize, 64
   jmp .style_chunk
 .counted_styles:
   mov rdi, rbx
+  call sheet_mark_dense
+  mov [LOC + 48], rax             ; chunks written as they are
+  mov [LOC + 56], rdx             ; and the cells they hold
+  mov rdi, rbx
   call collect
   test eax, eax
   jz .fail
@@ -291,11 +302,51 @@ PROC sheet_serialize, 64
   mov ecx, [rbx + SH_NHEIGHTS]
   add rax, rcx
   add rax, [key_count]
+  sub rax, [LOC + 56]
+  add rax, [LOC + 48]
   add rax, [LOC + 40]
   mov [LOC + 32], rax
   lea rdi, [LOC + 32]
   mov esi, 8
   call put
+  cmp qword [LOC + 48], 0
+  je .no_blocks
+  mov r14, [rbx + SH_SLOTS]       ; the dense chunks
+  xor r15d, r15d
+.block_slot:
+  cmp r15, [rbx + SH_CAP]
+  jae .no_blocks
+  mov rax, r15
+  shl rax, 4
+  mov rcx, [r14 + rax]
+  mov r13, [r14 + rax + 8]
+  inc r15
+  test rcx, rcx
+  jz .block_slot
+  cmp dword [r13 + CH_KIND], K_FULL
+  jne .block_slot
+  cmp dword [r13 + CH_DENSE], 1
+  jne .block_slot
+  dec rcx                         ; the key: chunk row << 32 | chunk column
+  mov eax, ecx
+  shl eax, 6
+  mov [LOC + 4], eax              ; column
+  shr rcx, 32
+  shl ecx, 6
+  mov [LOC], ecx                  ; row
+  mov dword [LOC + 8], 8
+  mov dword [LOC + 12], DENSE_BYTES
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  lea rdi, [r13 + FULL_VALUES]
+  mov esi, 4096 * 8
+  call put
+  lea rdi, [r13 + FULL_TYPES]
+  mov esi, 4096
+  call put
+  jmp .block_slot
+.no_blocks:
   xor r12d, r12d
 .cell:
   cmp r12, [key_count]
@@ -308,6 +359,15 @@ PROC sheet_serialize, 64
   mov rax, r13
   shr rax, 32
   mov [LOC], eax                  ; row
+  cmp qword [LOC + 48], 0
+  je .written_alone
+  mov rdi, rbx
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  call sheet_is_dense
+  test eax, eax
+  jnz .cell                       ; it went out with its chunk
+.written_alone:
   mov rdi, rbx
   mov esi, [LOC]
   mov edx, [LOC + 4]
@@ -471,7 +531,10 @@ PROC sheet_deserialize, 48
   ja .damaged
   mov r14d, [r12 + 12]            ; length
   cmp r14, TEXT_MAX + 1
-  ja .damaged
+  jbe .length_ok
+  cmp dword [r12 + 8], 8          ; only a whole chunk is longer than a text
+  jne .damaged
+.length_ok:
   lea rax, [r12 + r14 + 16]
   cmp rax, r13
   ja .damaged
@@ -492,6 +555,71 @@ PROC sheet_deserialize, 48
   mov dword [rbx + SH_DIRTY], 1
   jmp .next
 .text:
+  cmp dword [r12 + 8], 8
+  jne .not_chunk
+  cmp r14d, DENSE_BYTES
+  jne .damaged
+  mov eax, [r12]
+  or eax, [r12 + 4]
+  test eax, 63
+  jnz .damaged                    ; not the corner of a chunk
+  mov edi, FULL_SIZE
+  call heap_alloc
+  test rax, rax
+  jz .damaged
+  mov [LOC], rax                  ; the new chunk
+  mov rdi, rax
+  mov ecx, FULL_SIZE / 8
+  xor eax, eax
+  rep stosq
+  mov rax, [LOC]
+  mov dword [rax + CH_KIND], K_FULL
+  lea rsi, [r12 + 16]
+  lea rdi, [rax + FULL_VALUES]
+  mov ecx, 4096
+  rep movsq                       ; the values as they are
+  mov rax, [LOC]
+  lea rsi, [r12 + 16 + 4096 * 8]  ; the types: 0 or 1, and the rest follows
+  xor ecx, ecx                    ; slot
+  xor r8d, r8d                    ; numbers
+.chunk_cell:
+  movzx edx, byte [rsi + rcx]
+  cmp edx, 1
+  ja .chunk_damaged
+  mov [rax + FULL_TYPES + rcx], dl
+  test edx, edx
+  jnz .chunk_number
+  cmp qword [rax + FULL_VALUES + rcx * 8], 0    ; nothing in an empty one
+  jne .chunk_damaged
+  jmp .chunk_next
+.chunk_number:
+  inc r8d
+  mov r9d, ecx
+  shr r9d, 6                      ; column
+  mov r10d, ecx
+  and r10d, 63                    ; row
+  bts qword [rax + FULL_NUMERIC + r9 * 8], r10
+.chunk_next:
+  inc ecx
+  cmp ecx, 4096
+  jb .chunk_cell
+  mov [rax + CH_COUNT], r8d
+  mov rdi, rbx
+  mov esi, [r12]
+  shr esi, 6
+  mov edx, [r12 + 4]
+  shr edx, 6
+  mov rcx, rax
+  call sheet_put_chunk
+  test eax, eax
+  jz .chunk_damaged
+  mov dword [rbx + SH_DIRTY], 1
+  jmp .next
+.chunk_damaged:
+  mov rdi, [LOC]
+  call heap_free
+  jmp .damaged
+.not_chunk:
   cmp dword [r12 + 8], 3
   jne .words
   cmp r14d, 4
