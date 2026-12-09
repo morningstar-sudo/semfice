@@ -609,7 +609,7 @@ def test_rounded_rectangles(ui, tmp_path):  # noqa: F811
     added = edit(tmp_path, ribbon_button(ui, 88), build([[]]))
     assert [(o["type"], o["colour"] & ROUND, o["colour"] & 7) for o in added[0]] == [(RECT, ROUND, 4)]
     # damaged colour fields are refused
-    bad = build([[dict(type=RECT, colour=1 << 18)]])
+    bad = build([[dict(type=RECT, colour=1 << 19)]])
     path = tmp_path / "bad.pptf"
     path.write_bytes(bad)
     assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
@@ -755,3 +755,29 @@ def test_outline_colour_buttons(ui, tmp_path):  # noqa: F811
     assert got(outline + ctrl("z")) == 4
     # nothing selected: nothing happens
     assert edit(tmp_path, format_tab(ui, 96 + 1), deck)[0][0]["colour"] == 4
+
+
+TS_BULLET = 0x40000
+
+
+def test_bullet_button_toggles_and_keeps_the_rest(ui, tmp_path):  # noqa: F811
+    deck = one_shape()
+    select = click(300, 160)
+    got = lambda keys: edit(tmp_path, select + keys, deck)[0][0]["colour"]
+    assert got(format_tab(ui, 24)) == 4 | TS_BULLET
+    assert got(format_tab(ui, 24) * 2) == 4
+    assert got(format_tab(ui, 24) + format_tab(ui, BOLD_T)) == 4 | TS_BULLET | TS_BOLD
+    assert got(format_tab(ui, 24) + format_tab(ui, 96 + 1)) == 4 | TS_BULLET | OUTLINE_ON | (1 << 15)
+    assert edit(tmp_path, format_tab(ui, 24), deck)[0][0]["colour"] == 4         # nothing selected
+
+
+def test_bullets_are_drawn_before_each_paragraph(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+
+    def words(colour):
+        deck = tmp_path / "b.pptf"
+        deck.write_bytes(build([[dict(type=RECT, x=100, y=100, w=400, h=200, colour=colour, text="one\ntwo")]]))
+        subprocess.run([EXE, "export", str(deck), str(tmp_path / "b.pdf")], check=True, timeout=30)
+        return pypdf.PdfReader(str(tmp_path / "b.pdf"), strict=True).pages[0].extract_text().split()
+    assert words(4) == ["one", "two"]
+    assert words(4 | TS_BULLET).count("•") == 2                               # one for each paragraph

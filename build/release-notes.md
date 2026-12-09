@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` bullets** (Format tab, Bullets): a dot in front of every paragraph of a text box or shape, with the
+following lines of a long paragraph hanging under the text; also in the PDF. Decks with bullets cannot be opened by earlier versions.
+
 **`slides` outline colour** (Format tab): a rectangle, rounded rectangle or ellipse can have a 2 px outline in any of the eight
 palette colours, or none; it shows in the PDF too. Decks with outlines cannot be opened by earlier versions.
 

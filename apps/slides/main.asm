@@ -140,6 +140,7 @@ extern g_palette
 %define TS_ALIGN  0x600           ; 0 left, 1 centre, 2 right (<< 9)
 %define TS_SIZE   0x3800          ; a step of the size table, xor 3 (<< 11)
 %define TS_ALL    0x3FC0
+%define TS_BULLET 0x40000         ; a bullet in front of every paragraph
 %define OUTLINE   0x4000          ; in O_COLOR of a shape: with an outline ...
 %define OUTLINE_C 0x38000         ; ... of this palette colour (<< 15)
 %define OUTLINE_ALL 0x3C000
@@ -811,7 +812,7 @@ PROC check_image, 16
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
   mov eax, [rbx + 20]             ; a palette number, and perhaps rounded corners
-  and eax, ~(7 | ROUND | TS_ALL | OUTLINE_ALL)
+  and eax, ~(7 | ROUND | TS_ALL | OUTLINE_ALL | TS_BULLET)
   jnz .bad
   jmp .sized
 .a_picture:
@@ -1951,7 +1952,7 @@ PROC set_colour
   call chosen
   cmp dword [rax + O_TYPE], T_PICTURE
   je .done
-  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL | OUTLINE_ALL
+  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL | OUTLINE_ALL | TS_BULLET
   or [rax + O_COLOR], ebx
 .done:
   EPILOG
@@ -2084,6 +2085,7 @@ PROC command
   ON CMD_THEME, .theme
   ON CMD_IME, .ime
   ON CMD_ZOOMIN, .zoom_in
+  ON CMD_BULLETS, .bullets
   ON CMD_ZOOMOUT, .zoom_out
   lea eax, [rbx - CMD_LINECOL]
   cmp eax, 8
@@ -2096,6 +2098,10 @@ PROC command
   jae .done
   mov edi, eax
   call set_colour
+  EPILOG
+.bullets:
+  mov edi, TS_BULLET
+  call toggle_text
   EPILOG
 .outline_colour:
   lea edi, [rbx - CMD_LINECOL]
@@ -2305,6 +2311,7 @@ LEAF ctrl_command
   ret
 
 section .rodata
+bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
 zoom_steps:  dd 75, 100, 125, 150, 200
 shortcut_letters:  db "MDBQLRNOSZYTEPJ", 0
 shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
@@ -3229,6 +3236,7 @@ LEAF release
 %define P_CARET  24
 %define P_ALIGN  28               ; 0 left, 1 centre, 2 right
 %define P_UNDER  32               ; 1: underline
+%define P_BULLET 36               ; width kept free at the left for a bullet, 0: none
 PROC draw_text, 48
   mov rbx, rdi
   lea rdi, [scratch]
@@ -3336,6 +3344,25 @@ PROC draw_text, 48
 .start:
   mov [LOC + 24], ecx
 .draw_line:
+  cmp dword [rbx + P_BULLET], 0
+  je .no_marker
+  test r13d, r13d
+  jz .marker
+  lea rax, [scratch]
+  cmp byte [rax + r13 - 1], 10
+  jne .no_marker
+.marker:                          ; the first line of a paragraph
+  mov rdi, [cmds]
+  mov esi, [rbx + P_X]
+  sub esi, [rbx + P_BULLET]
+  mov edx, [LOC + 4]
+  movzx ecx, word [rbx + P_PX]
+  add edx, ecx
+  lea rcx, [bullet_glyph]
+  mov r8d, 3
+  mov r9d, [rbx + P_COLOUR]
+  call cmd_text
+.no_marker:
   mov eax, [LOC + 8]
   sub eax, r13d
   mov rdi, [cmds]
@@ -3700,6 +3727,14 @@ PROC draw_slide, 112
   test dword [r14 + O_COLOR], TS_UNDER
   setnz al
   mov [DS_P + P_UNDER], eax
+  mov dword [DS_P + P_BULLET], 0
+  test dword [r14 + O_COLOR], TS_BULLET
+  jz .no_bullet
+  movzx eax, word [DS_P + P_PX]   ; the bullet and a gap are as wide as the text is tall
+  add [DS_P + P_X], eax
+  sub [DS_P + P_W], eax
+  mov [DS_P + P_BULLET], eax
+.no_bullet:
   mov eax, r15d                   ; text box: its colour, black by default
   cmp dword [r14 + O_TYPE], T_TEXT
   je .ink

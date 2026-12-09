@@ -274,6 +274,7 @@ slide_format:                     ; the text of the selected shape
   ITEM R_BUTTON, CMD_LEFT, s_left
   ITEM R_BUTTON, CMD_CENTER, s_center
   ITEM R_BUTTON, CMD_RIGHT, s_right
+  ITEM R_BUTTON, CMD_BULLETS, s_bullets
   ITEM R_GROUP, 0, g_para
   ITEM R_BUTTON, CMD_NOLINE, s_noline
 %assign i 0

@@ -514,12 +514,12 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | ✅ Lõi Word | B-Tree piece table (CoW + epoch), cache dòng theo đoạn; ~1,2 ms/phím ở 113 trang (`word bench`, máy desktop) | Vẫn chép và băm toàn văn bản mỗi phím: tăng tuyến tính theo độ dài (~1,4 ms ở 169 trang) |
 | ✅ AVX2 | Pha alpha, `SUM`/`AVERAGE`, dispatch bằng CPUID | |
 | 🟡 File picker | Windows `GetOpen/SaveFileNameW` + `OFN_NOCHANGEDIR`; Linux tự vẽ (`getdents64` + `stat`) | Linux dùng `statx` |
-| 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối, nút bộ gõ ở thanh trạng thái cả 3 app | Zoom ở thanh trạng thái cho Excel và Slides (Word đã có) |
+| ✅ Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối, nút bộ gõ ở thanh trạng thái cả 3 app | (Zoom ở thanh trạng thái đã có ở cả 3 app) |
 | 🟡 Word: trang | A4/Letter, lề, trang trên nền xám có viền và bóng, thước kẻ (kéo để chọn 1 trong 3 mức lề), thanh trạng thái đầy đủ, ngắt trang `Ctrl+Enter` | |
 | 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font (có danh sách cỡ chữ; font cả tài liệu chọn ở tab View) |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, ảnh BMP/PNG/JPEG trên dòng riêng (lưu trong `.adoc`, có trong PDF), `.adoc`, `.txt`, PDF | Bảng |
 | 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder (đã có ghi chú diễn giả) |
-| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font, bullet, màu nền và viền (đã có B/I/U, cỡ chữ, căn lề, hình chữ nhật bo góc) |
+| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font (đã có bullet, B/I/U, cỡ chữ, căn lề, hình chữ nhật bo góc, màu nền và màu viền) |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | (đã có Freeze Panes, gộp ô, gộp ô, thanh cuộn, auto-fit cột, Name Box và `✕ ✓ fx`) |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Face font, căn dọc (đã có cỡ chữ 4 mức, wrap, gạch chân, viền và gộp ô; gộp ô còn để đường lưới cắt ngang) |
