@@ -87,6 +87,7 @@ extern fonts_path
 extern font_read
 extern fonts_embeddable
 extern export_text
+extern export_set_images
 extern addin_command
 extern addin_disabled
 extern plugin_load
@@ -118,6 +119,7 @@ extern dlg_open
 extern dlg_native
 extern dlg_active
 extern dlg_path
+extern dlg_set_extension
 extern dlg_char
 extern dlg_key
 extern dlg_click
@@ -131,6 +133,9 @@ extern win_set_topmost
 extern pal_ticks
 extern pal_arg
 extern fmt_dec
+extern picture_decode
+extern picture_check
+extern cmd_image
 extern pt_free
 extern hist_free
 extern pal_eprint
@@ -189,6 +194,17 @@ extern text_find
 %define ST_INDENT    0x38000       ; 0..7 steps from the margin (<< 15)
 %define ST_SERIF     0x40000       ; Noto Serif instead of Noto Sans
 %define ST_MARK      0x80000       ; highlighted
+%define ST_IMAGE     0xFFF00000    ; bits 20..31: picture number + 1, on its U+FFFC
+%define ST_FORMAT    0x000FFFFF    ; everything but the picture number
+%define IMAGE_SHIFT  20
+%define MAX_IMAGES   64
+%define IM_PIXELS    0            ; the first three are what cmd_image reads
+%define IM_W         8
+%define IM_H         12
+%define IM_DATA      16           ; the file as inserted, kept for saving
+%define IM_LEN       24
+%define IM_SIZE      32
+%define IMAGE_BAR    8            ; space around a picture's line
 %define MARK_COLOUR  0x80FFE000
 %define FOUND_COLOUR 0x60FF9800    ; every match while the find bar is open
 %define INDENT_STEP  40
@@ -317,6 +333,8 @@ face_serifb: db "assets/fonts/NotoSerif-Bold.ttf", 0
 face_serifi: db "assets/fonts/NotoSerif-Italic.ttf", 0
 face_serifz: db "assets/fonts/NotoSerif-BoldItalic.ttf", 0
 ext_adoc:   db ".adoc", 0
+ext_bmp:    db ".bmp", 0              ; selects the picture filter of the OS dialog
+s_nopicture: db "Not a picture that can be inserted (BMP 24 or 32 bit, PNG or JPEG)", 0
 magic_doc:  db "SFDOC1", 0, 0
 s_plain:    db "Saved as plain text: formatting is kept only in .adoc files", 0
 s_pdffail:  db "Could not export the PDF", 0
@@ -335,6 +353,11 @@ test_keys:  dd 't','i','e','e','n','g','s',' ','V','i','e','e','t','j', K_ENTER,
 
 section .bss
 alignb 16
+img_tab:    resb MAX_IMAGES * IM_SIZE
+img_new:    resb MAX_IMAGES * IM_SIZE     ; the ones of a file being opened
+img_count:  resd 1
+img_new_n:  resd 1
+picking:    resd 1                ; the open dialog is choosing a picture
 doc:        resq 1
 cursor:     resq 1
 filename:   resq 1
@@ -526,8 +549,156 @@ LEAF scale
   div ecx
   ret
 
+; img_free(rdi=table, esi=count): release what a table holds
+PROC img_free
+  mov r12, rdi
+  mov r13d, esi
+  xor r14d, r14d
+.one:
+  cmp r14d, r13d
+  jae .done
+  mov eax, r14d
+  shl eax, 5
+  mov rdi, [r12 + rax + IM_PIXELS]
+  call heap_free
+  mov eax, r14d
+  shl eax, 5
+  mov rdi, [r12 + rax + IM_DATA]
+  call heap_free
+  inc r14d
+  jmp .one
+.done:
+  EPILOG
+ENDPROC img_free
+
+; img_add(rdi=table, rsi=count pointer, rdx=file, rcx=length) -> eax=its number
+; (1 based) or 0 when it is not a picture we can show or the table is full
+PROC img_add
+  mov r12, rdi
+  mov r13, rsi
+  mov r14, rdx
+  mov r15, rcx
+  cmp dword [r13], MAX_IMAGES
+  jae .no
+  mov rdi, rdx
+  mov rsi, rcx
+  call picture_decode
+  test rax, rax
+  jz .no
+  mov ebx, [r13]
+  shl ebx, 5
+  add rbx, r12
+  mov [rbx + IM_PIXELS], rax
+  mov [rbx + IM_W], edx
+  mov [rbx + IM_H], ecx
+  mov rdi, r15
+  call heap_alloc
+  test rax, rax
+  jz .drop
+  mov [rbx + IM_DATA], rax
+  mov [rbx + IM_LEN], r15
+  mov rdi, rax
+  mov rsi, r14
+  mov rcx, r15
+  rep movsb
+  inc dword [r13]
+  mov eax, [r13]
+  EPILOG
+.drop:
+  mov rdi, [rbx + IM_PIXELS]
+  call heap_free
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC img_add
+
+; img_of(edi=start, esi=end) -> rax=the picture of a line that is just one
+; U+FFFC with a picture number, else 0 (the text is synced)
+LEAF img_of
+  lea eax, [rdi + 3]
+  cmp eax, esi
+  jne .none
+  mov rcx, [text]
+  cmp byte [rcx + rdi], 0xEF
+  jne .none
+  cmp byte [rcx + rdi + 1], 0xBF
+  jne .none
+  cmp byte [rcx + rdi + 2], 0xBC
+  jne .none
+  mov rcx, [styles]
+  mov eax, [rcx + rdi * 4]
+  shr eax, IMAGE_SHIFT
+  jz .none
+  cmp eax, [img_count]
+  ja .none
+  dec eax
+  shl eax, 5
+  lea rcx, [img_tab]
+  lea rax, [rcx + rax]
+  ret
+.none:
+  xor eax, eax
+  ret
+
+; img_size(rdi=picture) -> eax=width, edx=height on screen: its own size at
+; this zoom, cut to the text width and to a page
+PROC img_size
+  mov rbx, rdi
+  mov eax, [rbx + IM_W]
+  call scale
+  mov r12d, eax
+  mov eax, [rbx + IM_H]
+  call scale
+  mov r13d, eax
+  mov ecx, [wrap_w]
+  cmp r12d, ecx
+  jle .fits
+  imul r13d, ecx                  ; keep the proportions
+  mov eax, r13d
+  xor edx, edx
+  div r12d
+  mov r13d, eax
+  mov r12d, ecx
+.fits:
+  cmp dword [page_view], 0
+  je .minimum
+  mov ecx, [page_h]
+  mov eax, [page_m]
+  add eax, eax
+  sub ecx, eax
+  cmp r13d, ecx
+  jle .minimum
+  imul r12d, ecx
+  mov eax, r12d
+  xor edx, edx
+  div r13d
+  mov r12d, eax
+  mov r13d, ecx
+.minimum:
+  mov eax, 1
+  cmp r12d, eax
+  cmovl r12d, eax
+  cmp r13d, eax
+  cmovl r13d, eax
+  mov eax, r12d
+  mov edx, r13d
+  EPILOG
+ENDPROC img_size
+
 ; line_height(rdi=start, rsi=end) -> eax=pixels
-LEAF line_height
+PROC line_height
+  mov r12, rdi
+  mov r13, rsi
+  call img_of
+  test rax, rax
+  jz .text
+  mov rdi, rax
+  call img_size
+  lea eax, [rdx + IMAGE_BAR * 2]
+  EPILOG
+.text:
+  mov rdi, r12
+  mov rsi, r13
   mov r10, rdi
   lea r8, [size_px]
   mov r9, [styles]
@@ -562,7 +733,8 @@ LEAF line_height
   div ecx
 .zoomed:
   call scale
-  ret
+  EPILOG
+ENDPROC line_height
 
 ; style_at(rdi=position) -> eax: of that byte, or of an empty last paragraph
 PROC style_at
@@ -597,6 +769,11 @@ PROC align_line
   mov r12d, [rbx]                 ; start
   mov r13d, [rbx + 4]             ; end
   mov r14, [text]
+  mov edi, r12d
+  mov esi, r13d
+  call img_of
+  test rax, rax
+  jnz .done                       ; a picture sits at the left edge
 .trim:                            ; trailing spaces do not count
   cmp r13, r12
   jbe .trimmed
@@ -1065,6 +1242,7 @@ PROC wrap_paragraph, 32
   mov r13, rdi                    ; line start
   mov r12, rdi                    ; position
   mov [LOC + 8], rsi              ; paragraph end
+  mov dword [LOC + 16], 0         ; 1 once a picture has a line
   mov rax, rdi
   mov rsi, [LOC + 8]
   sub rsi, rax
@@ -1084,6 +1262,28 @@ PROC wrap_paragraph, 32
   mov rdi, r12
   call char_at
   mov ebx, eax
+  cmp ebx, 0xFFFC                 ; a picture: alone on its line
+  jne .not_object
+  mov rax, [styles]
+  mov eax, [rax + r12 * 4]
+  cmp eax, ST_FORMAT
+  jbe .not_object                 ; (no picture number: an empty mark)
+  cmp r12, r13
+  jbe .object_line
+  mov rdi, r13                    ; what came before it
+  mov rsi, r12
+  call add_line
+.object_line:
+  mov rdi, r12
+  lea rsi, [r12 + 3]
+  call add_line
+  add r12, 3
+  mov r13, r12
+  xor r14d, r14d
+  xor r15d, r15d
+  mov dword [LOC + 16], 1
+  jmp .next
+.not_object:
   cmp r12, r13
   jbe .no_opportunity
   mov rax, [breaks]
@@ -1122,9 +1322,15 @@ PROC wrap_paragraph, 32
   add r12, rax
   jmp .next
 .end:
+  cmp r13, [LOC + 8]
+  jb .last_line
+  cmp dword [LOC + 16], 0
+  jne .done                       ; it ended with a picture: that was the line
+.last_line:
   mov rdi, r13
   mov rsi, [LOC + 8]
   call add_line
+.done:
   EPILOG
 ENDPROC wrap_paragraph
 
@@ -1308,8 +1514,10 @@ PROC current_style
   mov rdi, [doc]
   call pt_style_at
   cmp eax, -1
-  jne .done
+  jne .masked
   xor eax, eax
+.masked:
+  and eax, ST_FORMAT
 .done:
   EPILOG
 ENDPROC current_style
@@ -2419,6 +2627,9 @@ PROC export_to
   cmp qword [face_files], 0
   je .fail
   call sync_text
+  lea rdi, [img_tab]
+  mov esi, [img_count]
+  call export_set_images
   mov rdi, [text]
   mov rsi, [text_len]
   lea rdx, [face_files]
@@ -2924,6 +3135,96 @@ PROC load, 128
 ENDPROC load
 
 ; open_dialog(edi=DLG_*)
+; end_picking(): the open dialog is for documents again
+PROC end_picking
+  cmp dword [picking], 0
+  je .done
+  mov dword [picking], 0
+  xor edi, edi
+  call dlg_set_extension
+.done:
+  EPILOG
+ENDPROC end_picking
+
+PROC pick_picture
+  mov dword [picking], 1
+  lea rdi, [ext_bmp]
+  call dlg_set_extension
+  mov edi, DLG_OPEN
+  call open_dialog
+  EPILOG
+ENDPROC pick_picture
+
+; insert_picture(rdi=path): the picture on a line of its own at the cursor
+PROC insert_picture, 32
+  call pal_read_file
+  test rax, rax
+  jz .cannot
+  mov r12, rax
+  mov r13, rdx
+  lea rdi, [img_tab]
+  lea rsi, [img_count]
+  mov rdx, r12
+  mov rcx, r13
+  call img_add
+  mov r14d, eax                   ; its number
+  mov rdi, r12
+  call heap_free
+  test r14d, r14d
+  jz .cannot
+  call delete_selection
+  mov edi, KIND_OTHER
+  call checkpoint
+  call sync_text
+  call current_style
+  mov r15d, eax                   ; the paragraph's look
+  mov rbx, [cursor]
+  test rbx, rbx
+  jz .picture
+  mov rax, [text]
+  cmp byte [rax + rbx - 1], 10
+  je .picture
+  mov byte [LOC], 10              ; start a paragraph first
+  mov rdi, [doc]
+  mov rsi, rbx
+  lea rdx, [LOC]
+  mov ecx, 1
+  mov r8d, r15d
+  call pt_insert
+  inc rbx
+.picture:
+  mov byte [LOC], 0xEF            ; U+FFFC, with the picture's number
+  mov byte [LOC + 1], 0xBF
+  mov byte [LOC + 2], 0xBC
+  mov r8d, r14d
+  shl r8d, IMAGE_SHIFT
+  or r8d, r15d
+  mov rdi, [doc]
+  mov rsi, rbx
+  lea rdx, [LOC]
+  mov ecx, 3
+  call pt_insert
+  add rbx, 3
+  mov byte [LOC], 10
+  mov rdi, [doc]
+  mov rsi, rbx
+  lea rdx, [LOC]
+  mov ecx, 1
+  mov r8d, r15d
+  call pt_insert
+  inc rbx
+  mov [cursor], rbx
+  mov qword [anchor], -1
+  mov dword [typing], -1
+  mov dword [dirty], 1
+  mov dword [last_kind], KIND_OTHER
+  EPILOG
+.cannot:
+  lea rax, [s_nopicture]
+  mov [message], rax
+  EPILOG
+ENDPROC insert_picture
+
 PROC open_dialog
   mov ebx, edi
   cmp ebx, DLG_SAVE
@@ -3011,6 +3312,7 @@ PROC dialog_done
   cmp r13d, DLG_CANCEL
   jne .answered
   mov dword [pending], ACT_NONE
+  call end_picking
   EPILOG
 .answered:
   cmp r12d, DLG_UNSAVED
@@ -3036,6 +3338,14 @@ PROC dialog_done
 .file:
   cmp r12d, DLG_OPEN
   jne .saved_as
+  cmp dword [picking], 0
+  je .open_file
+  call end_picking
+  call dlg_path
+  mov rdi, rax
+  call insert_picture
+  EPILOG
+.open_file:
   call dlg_path
   mov rdi, rax
   call load
@@ -3215,6 +3525,11 @@ PROC extra_command
   call dlg_active
   test eax, eax
   jnz .done
+  cmp ebx, CMD_PICTURE
+  jne .not_picture
+  call pick_picture
+  jmp .done
+.not_picture:
   cmp ebx, CMD_MARK
   jne .not_mark
   mov edi, ST_MARK
@@ -4149,6 +4464,7 @@ PROC type_char, 16
   mov rdi, [doc]
   mov rsi, rax
   call pt_style_at
+  and eax, ST_FORMAT
   mov [typing], eax
 .no_selection:
   call delete_selection
@@ -4237,6 +4553,23 @@ ENDPROC type_char
 PROC x_of
   LINE_PTR rbx, rdi
   mov r12, rsi
+  mov edi, [rbx]
+  mov esi, [rbx + 4]
+  call img_of
+  test rax, rax
+  jz .text_line
+  xor ecx, ecx
+  mov edx, [rbx]
+  cmp r12, rdx
+  jbe .picture_x                  ; before it
+  mov rdi, rax
+  call img_size
+  mov ecx, eax
+.picture_x:
+  mov eax, ecx
+  add eax, [rbx + 16]
+  EPILOG
+.text_line:
   mov edi, [rbx]
   mov rsi, r12
   sub rsi, rdi
@@ -4617,9 +4950,23 @@ LEAF has_formatting
 ; build_native() -> rax=file image or 0, rdx=length (text synced)
 ; "SFDOC1\0\0", u64 text length, text, u32 run count, {u32 length, u32 style}
 PROC build_native
+  xor eax, eax                    ; room for the pictures
+  xor ecx, ecx
+.size:
+  cmp ecx, [img_count]
+  jae .sized
+  mov edx, ecx
+  shl edx, 5
+  lea r8, [img_tab]
+  add rax, [r8 + rdx + IM_LEN]
+  add rax, 4
+  inc ecx
+  jmp .size
+.sized:
   mov rdi, [text_len]
   imul rdi, rdi, 9                ; worst case: one run per byte
   add rdi, 112
+  add rdi, rax
   call heap_alloc
   test rax, rax
   jz .done
@@ -4679,6 +5026,34 @@ PROC build_native
   mov [r14 + 4], ecx
   lea r14, [r14 + rcx + 8]
 .no_font:
+  cmp dword [img_count], 0
+  je .no_images
+  mov dword [r14], "IMGS"
+  mov eax, [img_count]
+  mov [r14 + 8], eax
+  lea rdi, [r14 + 12]
+  xor r12d, r12d
+.put_image:
+  cmp r12d, [img_count]
+  jae .images_done
+  mov eax, r12d
+  shl eax, 5
+  lea r8, [img_tab]
+  add r8, rax
+  mov ecx, [r8 + IM_LEN]
+  mov [rdi], ecx
+  add rdi, 4
+  mov rsi, [r8 + IM_DATA]
+  rep movsb
+  inc r12d
+  jmp .put_image
+.images_done:
+  lea rax, [r14 + 8]
+  mov rcx, rdi
+  sub rcx, rax
+  mov [r14 + 4], ecx              ; the length of the block
+  mov r14, rdi
+.no_images:
   mov rax, rbx
   mov rdx, r14
   sub rdx, rbx
@@ -4716,6 +5091,18 @@ PROC save
   mov al, [rsi]
   inc rsi
   dec rcx
+  cmp al, 0xEF                    ; a picture is not text: leave its mark out
+  jne .not_mark
+  cmp rcx, 2
+  jb .not_mark
+  cmp byte [rsi], 0xBF
+  jne .not_mark
+  cmp byte [rsi + 1], 0xBC
+  jne .not_mark
+  add rsi, 2
+  sub rcx, 2
+  jmp .copy
+.not_mark:
   cmp al, 10
   jne .put
   cmp dword [crlf], 0
@@ -5420,6 +5807,36 @@ PROC draw_line, 48
   mov [LOC], esi
   mov [LOC + 16], rdi
   LINE_PTR rax, rdi
+  mov edi, [rax]
+  mov esi, [rax + 4]
+  call img_of
+  test rax, rax
+  jz .text_line
+  mov r12, rax
+  mov rdi, rax
+  call img_size
+  mov [LOC + 24], eax             ; the box: x y w h
+  mov [LOC + 28], edx
+  mov rax, [LOC + 16]
+  LINE_PTR rcx, rax
+  mov eax, [left_x]
+  add eax, [rcx + 16]
+  mov [LOC + 32], eax
+  mov eax, [LOC]
+  add eax, IMAGE_BAR
+  mov [LOC + 36], eax
+  mov eax, [LOC + 24]
+  mov [LOC + 40], eax
+  mov eax, [LOC + 28]
+  mov [LOC + 44], eax
+  mov rdi, [cmds]
+  lea rsi, [LOC + 32]
+  mov rdx, r12
+  call cmd_image
+  EPILOG
+.text_line:
+  mov rdi, [LOC + 16]
+  LINE_PTR rax, rdi
   mov ecx, [rax + 20]
   or ecx, [rax + 24]
   mov [LOC + 12], ecx             ; justified?
@@ -6033,7 +6450,75 @@ ENDPROC redraw
 
 ; open_document() -> eax=1; refuses unreadable or non UTF-8 files so that a
 ; later save cannot destroy them
+; read_images(rdi=payload, esi=its length) -> eax=1: the pictures of an IMGS
+; block go into the new table (a count, then a length and a file each)
+PROC read_images
+  mov r12, rdi
+  mov r13d, esi
+  cmp r13d, 4
+  jb .bad
+  mov r14d, [r12]                 ; how many
+  cmp r14d, MAX_IMAGES
+  ja .bad
+  mov ebx, 4                      ; where we are
+.one:
+  test r14d, r14d
+  jz .end
+  lea eax, [rbx + 4]
+  cmp eax, r13d
+  ja .bad
+  mov r15d, [r12 + rbx]           ; its length
+  add ebx, 4
+  mov eax, r13d
+  sub eax, ebx
+  cmp r15d, eax
+  ja .bad
+  lea rdi, [img_new]
+  lea rsi, [img_new_n]
+  lea rdx, [r12 + rbx]
+  mov ecx, r15d
+  call img_add
+  test eax, eax
+  jz .bad
+  add ebx, r15d
+  dec r14d
+  jmp .one
+.end:
+  xor eax, eax
+  cmp ebx, r13d                   ; nothing left over
+  sete al
+  EPILOG
+.bad:
+  xor eax, eax
+  EPILOG
+ENDPROC read_images
+
+; img_discard(): drop the pictures of a file that was not accepted
+PROC img_discard
+  lea rdi, [img_new]
+  mov esi, [img_new_n]
+  call img_free
+  mov dword [img_new_n], 0
+  EPILOG
+ENDPROC img_discard
+
+; img_commit(): the new file's pictures replace the old ones
+PROC img_commit
+  lea rdi, [img_tab]
+  mov esi, [img_count]
+  call img_free
+  lea rsi, [img_new]
+  lea rdi, [img_tab]
+  mov ecx, MAX_IMAGES * IM_SIZE / 8
+  rep movsq
+  mov eax, [img_new_n]
+  mov [img_count], eax
+  mov dword [img_new_n], 0
+  EPILOG
+ENDPROC img_commit
+
 PROC open_document
+  mov dword [img_new_n], 0
   xor r12d, r12d                  ; data
   xor r13d, r13d                  ; length
   mov rdi, [filename]
@@ -6127,6 +6612,8 @@ PROC open_document
   add rax, 8
   jmp .block
 .not_page:
+  cmp dword [r12 + rax], "IMGS"
+  je .images
   cmp dword [r12 + rax], "FONT"
   jne .fail
   mov edx, [r12 + rax + 4]        ; bytes of the name
@@ -6148,6 +6635,26 @@ PROC open_document
   pop rcx
   mov rax, rbx
   jmp .block
+.images:                          ; the pictures of the document
+  mov edx, [r12 + rax + 4]        ; bytes after the tag and this length
+  lea rbx, [rax + rdx + 8]
+  cmp rbx, r13
+  ja .fail
+  push rcx
+  push rax
+  push rbx
+  push rbx                        ; (keeps the stack aligned)
+  lea rdi, [r12 + rax + 8]
+  mov esi, edx
+  call read_images
+  pop rbx
+  pop rbx
+  pop rax
+  pop rcx
+  test eax, eax
+  jz .fail
+  mov rax, rbx
+  jmp .block
 .size_ok:
   xor eax, eax
   xor edx, edx                    ; bytes covered
@@ -6156,8 +6663,14 @@ PROC open_document
   jae .runs_checked
   mov ebx, [r15 + rax * 8 + 4]
   add rdx, rbx
-  cmp dword [r15 + rax * 8 + 8], ST_MARK * 2      ; no unknown bits
+  mov r8d, [r15 + rax * 8 + 8]
+  mov r9d, r8d
+  and r9d, ST_FORMAT
+  cmp r9d, ST_MARK * 2            ; no unknown bits
   jae .fail
+  shr r8d, IMAGE_SHIFT
+  cmp r8d, [img_new_n]            ; only pictures the file has
+  ja .fail
   inc eax
   jmp .check_run
 .runs_checked:
@@ -6200,9 +6713,11 @@ PROC open_document
   test rax, rax
   jz .fail
   call apply_font                 ; the family the document asks for
+  call img_commit
   mov eax, 1
   EPILOG
 .fail:
+  call img_discard
   xor eax, eax
   EPILOG
 ENDPROC open_document

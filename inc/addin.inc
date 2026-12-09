@@ -29,6 +29,12 @@
 ;       void (*set_page)(uint32_t setup);   /* for export_text: paper + 2 *
 ;                          margins; paper 0 A4, 1 Letter; margins 0 normal,
 ;                          1 narrow, 2 wide */
+;       void (*set_images)(const void *table, uint32_t count);
+;                          /* for export_text: the pictures that text marks
+;                          with U+FFFC (number n in style bits 20..31 is
+;                          entry n - 1); an entry is 32 bytes: u64 pixels,
+;                          u32 width, u32 height (0x00RRGGBB, top row first),
+;                          the rest the host's own */
 ;   };
 %ifndef ADDIN_INC
 %define ADDIN_INC
@@ -57,7 +63,8 @@
 %define PDF_DRAW     16
 %define PDF_FREE     24
 %define PDF_PAGE     32
-%define PDF_BYTES    40
+%define PDF_IMAGES   40
+%define PDF_BYTES    48
 
 ; CCALL: call the C function in rax with up to six arguments already in
 ; rdi rsi rdx rcx r8 r9, from inside a PROC frame.

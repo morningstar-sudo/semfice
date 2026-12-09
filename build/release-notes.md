@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word` pictures:** Home, Insert, Picture (BMP, PNG or JPEG). A picture sits on a line
+of its own, is kept inside the `.adoc` file, follows undo, and is in the PDF. A
+document with pictures cannot be opened by earlier versions; saving as `.txt` leaves
+them out.
+
 **Pictures:** `slides` takes PNG and JPEG (also progressive, greyscale and with
 transparency, laid over white) as well as BMP. A deck with such pictures cannot be
 opened by earlier versions. Decoding uses stb_image (MIT or public domain), with

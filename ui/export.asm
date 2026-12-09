@@ -20,6 +20,8 @@ alignb 8
 host:        resb HOST_BYTES
 pdf_api:     resq 1               ; the add-in's table
 out_length:  resq 1
+text_images: resq 1               ; pictures for the next export_text
+text_image_n: resd 1
 
 section .text
 
@@ -125,6 +127,12 @@ ENDPROC export_pages
 
 ; export_text(rdi=text, rsi=length, rdx=faces, rcx=styles, r8=path,
 ;             r9d=page setup) -> rax=0 on success, else a message to show
+; export_set_images(rdi=table, esi=count): the pictures of the next export_text
+LEAF export_set_images
+  mov [text_images], rdi
+  mov [text_image_n], esi
+  ret
+
 PROC export_text, 48
   mov rbx, rdi
   mov r12, rsi
@@ -138,6 +146,13 @@ PROC export_text, 48
   mov edi, [LOC]
   mov rax, [pdf_api]
   mov rax, [rax + PDF_PAGE]
+  CCALL
+  mov rdi, [text_images]
+  mov esi, [text_image_n]
+  mov qword [text_images], 0      ; for one export only
+  mov dword [text_image_n], 0
+  mov rax, [pdf_api]
+  mov rax, [rax + PDF_IMAGES]
   CCALL
   mov rdi, rbx
   mov rsi, r12

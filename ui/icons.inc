@@ -140,6 +140,10 @@ ic_add_line:
   db 1, 4, 2, 13, 13, 2, 0
 ic_add_arrow:
   db 1, 1, 2, 13, 13, 2, 1, 7, 2, 13, 2, 1, 13, 2, 13, 8, 0
+ic_picture:
+  db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
+  db 10, 3, 1, 3, 12, 7, 7, 1, 7, 7, 9, 10, 1, 9, 10, 11, 8, 1, 11, 8
+  db 13, 12, 2, 10, 4, 2, 2, 0
 ic_add_picture:
   db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
   db 10, 3, 1, 3, 12, 7, 7, 1, 7, 7, 9, 10, 1, 9, 10, 11, 8, 1, 11, 8
@@ -183,7 +187,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 81
+%define ICON_COMMANDS 82
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -266,3 +270,4 @@ icon_of:                          ; by command
   dw ic_slide_dup - icons
   dw ic_sort_az - icons
   dw ic_sort_za - icons
+  dw ic_picture - icons

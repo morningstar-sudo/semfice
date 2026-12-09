@@ -192,6 +192,9 @@ base_obj:   resd 8                ; first of its five objects
 offsets:    resq 1                ; u64 per object
 page_start: resq 1                ; u64[PAGE_MAX + 1] into body
 break_now:  resd 1                ; the next line starts a page
+image_end:  resd 1                ; the last thing on this paragraph was a picture
+host_images: resq 1               ; the host's pictures, see PdfApi
+host_image_n: resd 1
 page_count: resq 1
 styles:     resq 1
 text_base:  resq 1
@@ -697,6 +700,130 @@ PROC emit_line, 32
   EPILOG
 ENDPROC emit_line
 
+; pdf_picture(edi=picture number, 1 based): a picture of its own, on the page
+; where it fits (the screen's rule: its natural size at 96 dpi, 18 pixels
+; for 11 points, cut to the text width and to a page)
+PROC pdf_picture, 48
+  mov r12d, edi
+  cmp dword [line_len], 0
+  je .no_line
+  mov edi, [line_len]             ; what came before it on this line
+  call flush_line
+.no_line:
+  lea eax, [r12 - 1]
+  shl eax, 5
+  mov r13, [host_images]
+  add r13, rax                    ; the picture
+  mov eax, [r13 + 8]
+  imul rax, rax, 11000
+  xor edx, edx
+  mov ecx, 18
+  div rcx
+  mov r14d, eax                   ; width in thousandths of a point
+  mov eax, [r13 + 12]
+  imul rax, rax, 11000
+  xor edx, edx
+  div rcx
+  mov r15d, eax                   ; height
+  mov ecx, [width_m]
+  cmp r14d, ecx
+  jbe .narrow_enough
+  mov eax, r15d                   ; keep the proportions
+  mul rcx
+  xor edx, edx
+  mov ebx, r14d
+  div rbx
+  mov r15d, eax
+  mov r14d, ecx
+.narrow_enough:
+  mov eax, [page_h]
+  sub eax, [margin]
+  sub eax, [margin]
+  sub eax, 10                     ; the space above and below
+  imul ecx, eax, 1000
+  cmp r15d, ecx
+  jbe .short_enough
+  mov eax, r14d
+  mul rcx
+  xor edx, edx
+  mov ebx, r15d
+  div rbx
+  mov r14d, eax
+  mov r15d, ecx
+.short_enough:
+  test r14d, r14d
+  jnz .wide
+  mov r14d, 1
+.wide:
+  lea eax, [r15 + 999]
+  xor edx, edx
+  mov ecx, 1000
+  div ecx
+  add eax, 10
+  mov ebx, eax                    ; points it takes
+  mov eax, [break_now]
+  mov dword [break_now], 0
+  cmp qword [page_count], 0
+  je .new_page
+  test eax, eax
+  jnz .new_page
+  mov eax, [ypos]
+  sub eax, ebx
+  cmp eax, [margin]
+  jge .placed
+.new_page:
+  mov rax, [page_count]
+  cmp rax, PAGE_MAX
+  jae .too_long
+  mov rcx, [page_start]
+  mov rdx, [body + B_LEN]
+  mov [rcx + rax * 8], rdx
+  inc qword [page_count]
+  mov eax, [page_h]
+  sub eax, [margin]
+  mov [ypos], eax
+.placed:
+  sub [ypos], ebx
+  ; its number among the pictures of this file
+  xor ebx, ebx
+.find:
+  cmp ebx, [image_n]
+  jae .new
+  lea rax, [image_of]
+  cmp [rax + rbx * 8], r13
+  je .found
+  inc ebx
+  jmp .find
+.new:
+  cmp ebx, IMAGE_MAX
+  jae .too_long
+  lea rax, [image_of]
+  mov [rax + rbx * 8], r13
+  inc dword [image_n]
+.found:
+  PUT body, op_save
+  mov esi, r14d
+  call put_signed
+  PUT body, op_zero
+  mov esi, r15d
+  call put_signed
+  mov esi, [margin_m]
+  call put_signed
+  mov eax, [ypos]
+  add eax, 5
+  imul esi, eax, 1000
+  call put_signed
+  PUT body, op_cm
+  PUT body, t_im
+  NUM body, rbx
+  PUT body, op_do
+  mov dword [image_end], 1
+  EPILOG
+.too_long:
+  mov dword [failed], 1
+  EPILOG
+ENDPROC pdf_picture
+
 ; flush_line(edi=glyphs to write): emit them and keep the rest
 PROC flush_line
   mov r12d, edi
@@ -924,6 +1051,7 @@ ENDPROC emit_marker
 
 ; add_char(edi=code point, esi=style): into the line, wrapping when full
 PROC add_char, 16
+  mov dword [image_end], 0
   mov r12d, edi
   mov [LOC], esi                  ; style
   mov edi, esi
@@ -1025,6 +1153,16 @@ PROC lay_out, 16
   call begin_paragraph
   mov eax, [LOC]
 .started:
+  cmp eax, 0xFFFC                 ; a picture of the host
+  jne .not_picture
+  mov edi, ebx
+  shr edi, 20
+  jz .not_picture
+  cmp edi, [host_image_n]
+  ja .not_picture
+  call pdf_picture
+  jmp .next
+.not_picture:
   cmp eax, 10
   je .newline
   cmp eax, 12                     ; form feed: what follows starts a page
@@ -1054,6 +1192,14 @@ PROC lay_out, 16
   jnz .space
   jmp .next
 .newline:
+  cmp dword [image_end], 0        ; a paragraph that ended with a picture has
+  je .not_after_picture           ; no empty line of its own
+  cmp dword [line_len], 0
+  jne .not_after_picture
+  mov dword [image_end], 0
+  mov dword [para_first], 1
+  jmp .next
+.not_after_picture:
   mov [blank_style], ebx          ; height of an empty line
   ; an empty list item still shows its marker
   cmp dword [line_len], 0
@@ -1583,6 +1729,7 @@ EXPORT addin_pdf_text, pdf_text_call
 EXPORT addin_pdf_draw, pdf_draw_call
 EXPORT addin_pdf_free, plugin_free
 EXPORT addin_pdf_page, set_page
+EXPORT addin_pdf_images, set_images
 
 section .rodata
 a_name:    db "pdf", 0
@@ -1615,6 +1762,8 @@ LEAF plugin_init
   mov [a_api + PDF_FREE], rax
   lea rax, [addin_pdf_page]
   mov [a_api + PDF_PAGE], rax
+  lea rax, [addin_pdf_images]
+  mov [a_api + PDF_IMAGES], rax
   mov dword [a_info + PI_SIZE], PI_BYTES
   mov dword [a_info + PI_ABI], ADDIN_ABI
   lea rax, [a_name]
@@ -1673,6 +1822,11 @@ LEAF set_page                     ; edi=paper + 2 * margins
   mov [setup], edi
   ret
 
+LEAF set_images                   ; rdi=table, esi=count
+  mov [host_images], rdi
+  mov [host_image_n], esi
+  ret
+
 ; prepare(rdi=face table) -> eax=1: fresh state, fonts open
 PROC prepare
   mov rsi, rdi                    ; keep a copy of the face table
@@ -1692,6 +1846,7 @@ PROC prepare
   mov [numbering], eax
   mov [mark_len], eax
   mov [break_now], eax
+  mov [image_end], eax
   mov [list_pad], eax
   mov eax, [width_m]
   mov [max_w], eax

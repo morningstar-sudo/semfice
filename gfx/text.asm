@@ -277,6 +277,8 @@ PROC text_walk, 48
 .have_cp:
   cmp eax, 12                     ; a form feed (page break) takes no room
   je .next
+  cmp eax, 0xFFFC                 ; nor does the mark of a picture
+  je .next
   mov ebx, eax
   mov esi, [LOC]
   call face_of

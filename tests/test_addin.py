@@ -34,7 +34,8 @@ FREE = ctypes.CFUNCTYPE(None, P)
 
 class PdfApi(ctypes.Structure):
     _fields_ = [("struct_size", ctypes.c_uint32), ("reserved", ctypes.c_uint32), ("export_text", EXPORT_TEXT),
-                ("draw", P), ("free", FREE), ("set_page", ctypes.CFUNCTYPE(None, ctypes.c_uint32))]
+                ("draw", P), ("free", FREE), ("set_page", ctypes.CFUNCTYPE(None, ctypes.c_uint32)),
+                ("set_images", ctypes.CFUNCTYPE(None, P, ctypes.c_uint32))]
 
 
 def init():
@@ -51,6 +52,8 @@ def test_the_plugin_speaks_the_c_abi():
     assert (info.struct_size, info.abi_version, info.name) == (ctypes.sizeof(PluginInfo), 1, b"pdf")
     api = ctypes.cast(info.api, ctypes.POINTER(PdfApi)).contents
     assert api.struct_size == ctypes.sizeof(PdfApi)
+    assert api.set_images                      # pictures of the host, may be none
+    api.set_images(None, 0)
     with open(os.path.join(ROOT, "assets", "fonts", "NotoSans-Regular.ttf"), "rb") as fh:
         font = fh.read()
     keep = ctypes.create_string_buffer(font, len(font))

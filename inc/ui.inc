@@ -69,6 +69,7 @@
 %define CMD_SLIDE_DUP  78
 %define CMD_SORT_AZ    79
 %define CMD_SORT_ZA    80
+%define CMD_PICTURE    81          ; Word: insert a picture
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

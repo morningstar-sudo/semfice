@@ -67,6 +67,8 @@ s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
+s_picture_w: db "Picture", 0
+g_insert_w: db "Insert", 0
 s_paper:    db "Paper", 0
 s_fontmenu: db "Font", 0
 s_addins:   db "Add-ins", 0
@@ -158,6 +160,8 @@ home:
   ITEM R_BUTTON, CMD_FIND, s_find
   ITEM R_BUTTON, CMD_REPLACE, s_replace
   ITEM R_GROUP, 0, g_search
+  ITEM R_BUTTON, CMD_PICTURE, s_picture_w
+  ITEM R_GROUP, 0, g_insert_w
   ITEM R_END, 0, s_home
 filetab:                          ; the File tab is the backstage panel
   ITEM R_END, 0, s_filetab
