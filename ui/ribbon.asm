@@ -81,6 +81,7 @@ g_panes:    db "Panes", 0
 s_sizes:    db "Size", 0
 s_borders:  db "Borders", 0
 s_picture_w: db "Picture", 0
+s_table_w:   db "Table", 0
 g_insert_w: db "Insert", 0
 s_paper:    db "Paper", 0
 s_fontmenu: db "Font", 0
@@ -182,6 +183,7 @@ home:
   ITEM R_BUTTON, CMD_REPLACE, s_replace
   ITEM R_GROUP, 0, g_search
   ITEM R_BUTTON, CMD_PICTURE, s_picture_w
+  ITEM R_BUTTON, CMD_TABLE, s_table_w
   ITEM R_GROUP, 0, g_insert_w
   ITEM R_END, 0, s_home
 filetab:                          ; the File tab is the backstage panel

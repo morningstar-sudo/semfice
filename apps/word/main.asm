@@ -212,6 +212,11 @@ extern text_find
 %define SCROLL_W     8
 %define DOUBLE_MS    500
 
+; A paragraph with a tab in it is a row of a table: cells of a fixed width, the
+; tabs between them, one line high, with their borders drawn.
+%define TABLE_CELL 120
+%define TABLE_PAD  5
+%define TABLE_LINE 0xFF8A8A8A
 %macro LINE_PTR 2                  ; destination, line index (both 64-bit)
   mov %1, %2
   shl %1, 5                        ; {start, end, top, height, indent,
@@ -220,6 +225,8 @@ extern text_find
 %endmacro
 
 section .rodata
+newline_byte: db 10
+table_rows:   db 9, 9, 10, 9, 9, 10, 9, 9, 10
 align 16
 spaces_after: times 16 db 33
 title:      db "semfice word", 0
@@ -775,6 +782,14 @@ PROC align_line
   call img_of
   test rax, rax
   jnz .done                       ; a picture sits at the left edge
+  mov rax, r12
+.row_tab:                         ; a row of a table is not aligned
+  cmp rax, r13
+  jae .trim
+  cmp byte [r14 + rax], 9
+  je .done
+  inc rax
+  jmp .row_tab
 .trim:                            ; trailing spaces do not count
   cmp r13, r12
   jbe .trimmed
@@ -1024,6 +1039,30 @@ LEAF run_end
 .done:
   ret
 
+; draw_run_end(rdi=start, rsi=end) -> rax: like run_end, but a tab (the border
+; between two cells of a table) is a run of its own
+LEAF draw_run_end
+  mov r8, [styles]
+  mov ecx, [r8 + rdi * 4]
+  mov rax, rdi
+  mov r9, [text]
+  cmp rdi, rsi
+  jae .next
+  cmp byte [r9 + rdi], 9
+  jne .next
+  inc rax
+  ret
+.next:
+  inc rax
+  cmp rax, rsi
+  jae .done
+  cmp byte [r9 + rax], 9
+  je .done
+  cmp [r8 + rax * 4], ecx
+  je .next
+.done:
+  ret
+
 ; width_of(rdi=pos, rsi=bytes) -> eax=pixels, each run in its own style
 PROC width_of
   mov r12, rdi
@@ -1240,6 +1279,19 @@ ENDPROC keep_lines
 
 ; wrap_paragraph(rdi=start, rsi=end): break it into lines
 PROC wrap_paragraph, 32
+  mov rax, rdi
+  mov r8, [text]
+.row_scan:                        ; a row of a table is one line, never wrapped
+  cmp rax, rsi
+  jae .not_row
+  cmp byte [r8 + rax], 9
+  je .a_row
+  inc rax
+  jmp .row_scan
+.a_row:
+  call add_line
+  EPILOG
+.not_row:
   mov r13, rdi                    ; line start
   mov r12, rdi                    ; position
   mov [LOC + 8], rsi              ; paragraph end
@@ -3487,6 +3539,181 @@ PROC toggle_list
   EPILOG
 ENDPROC toggle_list
 
+; table_row() -> rax=start of the cursor's paragraph, rdx=its end, ecx=its tabs
+; (0: not a row of a table); the text must be synced
+LEAF table_row
+  mov rax, [cursor]
+  mov r8, [text]
+.back:
+  test rax, rax
+  jz .at_start
+  cmp byte [r8 + rax - 1], 10
+  je .at_start
+  dec rax
+  jmp .back
+.at_start:
+  mov r9, rax
+  mov rax, [cursor]
+.forward:
+  cmp rax, [text_len]
+  jae .at_end
+  cmp byte [r8 + rax], 10
+  je .at_end
+  inc rax
+  jmp .forward
+.at_end:
+  mov r10, rax
+  xor ecx, ecx
+  mov rax, r9
+.count:
+  cmp rax, r10
+  jae .counted
+  cmp byte [r8 + rax], 9
+  jne .next
+  inc ecx
+.next:
+  inc rax
+  jmp .count
+.counted:
+  mov rax, r9
+  mov rdx, r10
+  ret
+
+; table_new_row(rdi=end of a row, esi=its tabs): a new row after it, cursor in it
+PROC table_new_row, 80
+  mov r12, rdi
+  mov r13d, esi
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov [cursor], r12
+  mov byte [LOC], 10
+  lea rdi, [LOC + 1]
+  mov ecx, r13d
+  cmp ecx, 60
+  jbe .some
+  mov ecx, 60
+.some:
+  mov r13d, ecx
+  mov al, 9
+  rep stosb
+  lea rdi, [LOC]
+  lea esi, [r13 + 1]
+  call insert_bytes
+  lea rax, [r12 + 1]
+  mov [cursor], rax
+  mov qword [anchor], -1
+  mov dword [last_kind], KIND_OTHER
+  EPILOG
+ENDPROC table_new_row
+
+; table_tab() -> eax=1 if the cursor was in a table: to the next cell
+PROC table_tab
+  call sync_text
+  call table_row
+  test ecx, ecx
+  jz .no
+  mov r12, rdx                    ; end of the row
+  mov r14d, ecx
+  mov rax, [cursor]
+  mov r8, [text]
+.next:
+  cmp rax, r12
+  jae .last
+  cmp byte [r8 + rax], 9
+  je .found
+  inc rax
+  jmp .next
+.found:
+  inc rax
+  mov [cursor], rax
+  jmp .moved
+.last:
+  lea rax, [r12 + 1]              ; the first cell of the next row, if it is one
+.scan:
+  cmp rax, [text_len]
+  jae .add
+  cmp byte [r8 + rax], 10
+  je .add
+  cmp byte [r8 + rax], 9
+  je .next_row
+  inc rax
+  jmp .scan
+.next_row:
+  lea rax, [r12 + 1]
+  mov [cursor], rax
+  jmp .moved
+.add:
+  mov rdi, r12
+  mov esi, r14d
+  call table_new_row
+.moved:
+  mov qword [anchor], -1
+  mov dword [scrolled], 0
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC table_tab
+
+; table_enter() -> eax=1 if the cursor was in a table: a new row after this one
+; (on a row of empty cells: the row becomes an ordinary paragraph again)
+PROC table_enter
+  call sync_text
+  call table_row
+  test ecx, ecx
+  jz .no
+  mov r12, rax                    ; start
+  mov r13, rdx                    ; end
+  mov r14d, ecx
+  mov rax, r13
+  sub rax, r12
+  cmp eax, r14d
+  jne .new_row                    ; some cell has text
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov rdi, r12
+  mov rsi, r13
+  call delete_range
+  mov qword [anchor], -1
+  mov eax, 1
+  EPILOG
+.new_row:
+  mov rdi, r13
+  mov esi, r14d
+  call table_new_row
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC table_enter
+
+; insert_table(): three rows of three cells at the cursor
+PROC insert_table
+  call sync_text
+  mov edi, KIND_OTHER
+  call checkpoint
+  mov qword [anchor], -1
+  mov rax, [cursor]
+  test rax, rax
+  jz .at_start
+  mov rcx, [text]
+  cmp byte [rcx + rax - 1], 10
+  je .at_start
+  lea rdi, [newline_byte]         ; start on a line of its own
+  mov esi, 1
+  call insert_bytes
+.at_start:
+  mov r12, [cursor]
+  lea rdi, [table_rows]
+  mov esi, 9
+  call insert_bytes
+  mov [cursor], r12
+  mov dword [last_kind], KIND_OTHER
+  EPILOG
+ENDPROC insert_table
+
 ; tab_indent(edi=+1 or -1) -> eax=1 if the key moved the paragraph: only in a
 ; .adoc file (text files keep real tabs), with nothing selected and the cursor
 ; at the start of a paragraph
@@ -3571,6 +3798,11 @@ PROC extra_command
   call pick_picture
   jmp .done
 .not_picture:
+  cmp ebx, CMD_TABLE
+  jne .not_table
+  call insert_table
+  jmp .done
+.not_table:
   cmp ebx, CMD_MARK
   jne .not_mark
   mov edi, ST_MARK
@@ -4491,6 +4723,9 @@ PROC type_char, 16
 .document:
   cmp r12d, 9                     ; Tab at the start of a paragraph indents
   jne .typed
+  call table_tab                  ; in a table: on to the next cell
+  test eax, eax
+  jnz .done
   mov edi, 1
   call tab_indent
   test eax, eax
@@ -4611,6 +4846,40 @@ PROC x_of
   add eax, [rbx + 16]
   EPILOG
 .text_line:
+  mov edi, [rbx]                  ; a row of a table: the cells have a fixed width
+  mov r8, rdi
+  mov r9d, [rbx + 4]
+  mov r10, [text]
+  xor r11d, r11d                  ; 1 if it has a tab at all
+  xor ecx, ecx                    ; tabs before the position
+.row_tabs:
+  cmp r8, r9
+  jae .row_scanned
+  cmp byte [r10 + r8], 9
+  jne .row_next
+  mov r11d, 1
+  cmp r8, r12
+  jae .row_next
+  inc ecx
+  lea rdi, [r8 + 1]               ; where its cell starts
+.row_next:
+  inc r8
+  jmp .row_tabs
+.row_scanned:
+  test r11d, r11d
+  jz .plain_line
+  mov r13d, ecx
+  mov rsi, r12
+  sub rsi, rdi
+  call width_of
+  mov r14d, eax
+  mov eax, TABLE_CELL
+  call scale
+  imul eax, r13d
+  add eax, r14d
+  add eax, TABLE_PAD
+  EPILOG
+.plain_line:
   mov edi, [rbx]
   mov rsi, r12
   sub rsi, rdi
@@ -5607,6 +5876,9 @@ PROC key
   call type_char
   jmp .done
 .plain_enter:
+  call table_enter                ; in a table: a new row
+  test eax, eax
+  jnz .done
   call sync_text
   mov rbx, [cursor]
   mov rax, [text]
@@ -5914,6 +6186,67 @@ PROC draw_line, 48
   mov rdi, [LOC + 16]
   mov esi, eax
   call draw_marker
+  xor ecx, ecx                    ; a row of a table: the borders first
+  mov rax, r12
+  mov r8, [text]
+.border_count:
+  cmp rax, r13
+  jae .border_counted
+  cmp byte [r8 + rax], 9
+  jne .border_next
+  inc ecx
+.border_next:
+  inc rax
+  jmp .border_count
+.border_counted:
+  test ecx, ecx
+  jz .run
+  inc ecx                         ; cells
+  mov [LOC + 32], ecx
+  mov eax, TABLE_CELL
+  call scale
+  mov [LOC + 28], eax
+  mov rax, [LOC + 16]
+  LINE_PTR rdx, rax
+  mov eax, [rdx + 12]
+  mov [LOC + 36], eax
+  mov dword [LOC + 24], 0
+.border_vertical:
+  mov eax, [LOC + 24]
+  cmp eax, [LOC + 32]
+  ja .border_horizontal
+  imul eax, [LOC + 28]
+  add eax, [left_x]
+  mov esi, eax
+  mov edx, [LOC]
+  mov ecx, 1
+  mov r8d, [LOC + 36]
+  mov r9d, TABLE_LINE
+  mov rdi, [cmds]
+  call cmd_rect
+  inc dword [LOC + 24]
+  jmp .border_vertical
+.border_horizontal:
+  mov eax, [LOC + 32]
+  imul eax, [LOC + 28]
+  inc eax
+  mov [LOC + 40], eax
+  mov rdi, [cmds]
+  mov esi, [left_x]
+  mov edx, [LOC]
+  mov ecx, eax
+  mov r8d, 1
+  mov r9d, TABLE_LINE
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, [left_x]
+  mov edx, [LOC]
+  add edx, [LOC + 36]
+  dec edx
+  mov ecx, [LOC + 40]
+  mov r8d, 1
+  mov r9d, TABLE_LINE
+  call cmd_rect
 .run:
   cmp r12, r13
   jae .done
@@ -5924,8 +6257,11 @@ PROC draw_line, 48
   add ebx, eax
   mov rdi, r12
   mov rsi, r13
-  call run_end
+  call draw_run_end
   mov r14, rax
+  mov rax, [text]
+  cmp byte [rax + r12], 9
+  je .advance                     ; a border, not a glyph
   cmp dword [LOC + 12], 0
   je .have_end
   mov rax, [text]

@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word` tables** (Home tab, Table; Tab and Enter): a paragraph with tabs in it is a row, drawn as cells 120 px wide with
+borders; Tab goes to the next cell (the last one adds a row), Enter adds a row, Enter on an empty row leaves the table.
+Rows are one line high and are not wrapped; the text stays plain tab-separated text in `.docf`, `.txt` and the PDF.
+
 **`excel` vertical alignment** (Home tab, Align top/middle/bottom): where text sits in a tall or merged cell;
 wrapped text always starts at the top. Style bits 0x1800000, so such files cannot be opened by earlier versions.
 
