@@ -48,6 +48,7 @@
 %define K_ESCAPE  0x10A
 %define K_PGUP    0x10B
 %define K_PGDN    0x10C
+%define K_F5      0x10D
 %define MOD_CTRL  1
 %define MOD_SHIFT 2
 %endif

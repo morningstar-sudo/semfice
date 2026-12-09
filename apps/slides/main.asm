@@ -6,7 +6,7 @@
 ;   slides --script KEYS FILE     apply a key script without a window, save
 ; Keys: Ctrl+M new slide, Ctrl+D delete slide, PageUp/Down change slide,
 ; Ctrl+B text box, Ctrl+Q rectangle, Ctrl+L ellipse, Ctrl+Up/Down order,
-; Ctrl+R present (Esc ends), Ctrl+N/O/S/Shift+S files, Ctrl+Z/Y undo.
+; F5 or Ctrl+R present (Esc ends), Ctrl+N/O/S/Shift+S files, Ctrl+Z/Y undo.
 ; A selected object: arrows nudge, Delete removes, Enter or typing edits its
 ; text, Esc leaves the text, then the object.
 ; Script bytes are those of word, except that pointer positions are 8x, 8y;
@@ -1976,6 +1976,12 @@ PROC key
 
 .special:
   mov qword [message], 0
+  cmp r12d, K_F5
+  jne .not_f5
+  mov edi, CMD_PRESENT
+  call command
+  EPILOG
+.not_f5:
   cmp r12d, K_PGUP
   jne .not_pgup
   mov edi, [current]
@@ -3662,6 +3668,13 @@ PROC run_script
   call release
   jmp .next
 .not_release:
+  cmp eax, 0x17
+  jne .not_f5_key
+  mov edi, K_F5
+  xor esi, esi
+  call key
+  jmp .next
+.not_f5_key:
   cmp eax, 0x1B
   jne .not_ctrl
   cmp r12, r13

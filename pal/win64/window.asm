@@ -10,7 +10,7 @@ extern heap_free
 
 section .rodata
 ; virtual keys in the order of K_LEFT .. K_ENTER
-vk_table: db 0x25, 0x27, 0x26, 0x28, 0x24, 0x23, 0x2E, 0x08, 0x0D, 0x1B, 0x21, 0x22
+vk_table: db 0x25, 0x27, 0x26, 0x28, 0x24, 0x23, 0x2E, 0x08, 0x0D, 0x1B, 0x21, 0x22, 0x74
 align 8
 class_name: dw 's','e','m','f','i','c','e', 0
 
@@ -174,7 +174,7 @@ PROC wndproc
   cmp [rax + rcx], r13b
   je .special
   inc ecx
-  cmp ecx, 12
+  cmp ecx, 13
   jb .vk
   cmp r13d, 'A'                   ; Ctrl+letter (not AltGr)
   jb .default

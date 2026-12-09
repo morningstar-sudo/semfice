@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Keys and statistics:** `F5` starts the slide show; in a `.adoc` document `Tab`
+at the start of a paragraph indents it (`Backspace` there goes back); selecting
+numbers in `excel` shows Average, Count and Sum.
+
 **`excel` functions:** `COUNTA`, `AND`, `OR`, `CONCAT`, `VLOOKUP` (exact or
 sorted) and `XLOOKUP` (exact, with a value for "not found"), and the error
 `#N/A`.

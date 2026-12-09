@@ -3038,6 +3038,41 @@ PROC toggle_list
   EPILOG
 ENDPROC toggle_list
 
+; tab_indent(edi=+1 or -1) -> eax=1 if the key moved the paragraph: only in a
+; .adoc file (text files keep real tabs), with nothing selected and the cursor
+; at the start of a paragraph
+PROC tab_indent
+  mov r12d, edi
+  call is_adoc
+  test eax, eax
+  jz .no
+  call selection
+  cmp rax, rdx
+  jne .no
+  call sync_text
+  mov rax, [cursor]
+  test rax, rax
+  jz .at_start
+  mov rcx, [text]
+  cmp byte [rcx + rax - 1], 10
+  jne .no
+.at_start:
+  cmp r12d, 0
+  jg .move
+  call current_style
+  test eax, ST_INDENT
+  jz .no                          ; nothing to take back: erase as usual
+.move:
+  mov edi, r12d
+  call indent_by
+  mov dword [last_kind], KIND_OTHER
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC tab_indent
+
 ; indent_by(edi=+1 or -1 steps)
 PROC indent_by
   mov ebx, edi
@@ -3868,6 +3903,13 @@ PROC type_char, 16
   call bar_char
   EPILOG
 .document:
+  cmp r12d, 9                     ; Tab at the start of a paragraph indents
+  jne .typed
+  mov edi, 1
+  call tab_indent
+  test eax, eax
+  jnz .done
+.typed:
   mov dword [warned], 0
   mov qword [message], 0
   mov dword [scrolled], 0
@@ -4720,6 +4762,8 @@ PROC key
   je .done
   cmp r12d, K_ENTER
   je .enter
+  cmp r12d, K_F5
+  je .done
   cmp r12d, K_BACK
   je .erase
   cmp r12d, K_DELETE
@@ -4738,6 +4782,13 @@ PROC key
   mov qword [anchor], -1
   jmp .moving
 .erase:
+  cmp r12d, K_BACK
+  jne .not_outdent_key
+  mov edi, -1
+  call tab_indent
+  test eax, eax
+  jnz .done
+.not_outdent_key:
   call delete_selection
   test eax, eax
   jnz .done

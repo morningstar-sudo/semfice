@@ -440,15 +440,15 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 File picker | Windows `GetOpen/SaveFileNameW` + `OFN_NOCHANGEDIR`; Linux tự vẽ (`getdents64` + `stat`) | Linux dùng `statx` |
 | 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối | Thanh trạng thái có zoom và nút bộ gõ cho Excel và Slides (Word đã có) |
 | 🟡 Word: trang | A4/Letter, lề, trang trên nền xám có viền và bóng, thước kẻ (kéo để chọn 1 trong 3 mức lề), thanh trạng thái đầy đủ | Ngắt trang thủ công |
-| 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Highlight, dropdown font/cỡ, `Tab` thụt lề |
+| 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Highlight, dropdown font/cỡ |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay, `.adoc`, `.txt`, PDF | Tô sáng mọi kết quả tìm, ảnh nội dòng (BMP/PNG), bảng |
 | 🟡 Slides: quản lý | Thumbnail, thêm/xoá/đổi chỗ | Đánh số, nhân bản, kéo thả, placeholder, ghi chú diễn giả |
 | 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, BMP, 8 handle, thứ tự lớp | Rounded rect, PNG, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
-| 🟡 Slides: chiếu và file | Chiếu toàn màn hình (`Ctrl+R`), `.asld`, PDF | Phím `F5` |
+| ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%` | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền, tăng/giảm số lẻ, tiền tệ, ngày |
 | 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | Fill handle |
-| ⬜ Excel: dữ liệu | | Sort A-Z/Z-A, thống kê nhanh trên thanh trạng thái |
+| 🟡 Excel: dữ liệu | `Average | Count | Sum` trên thanh trạng thái | Sort A-Z/Z-A |
 | 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk, PDF vừa chiều ngang |
 | 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |
 | 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Widget chung, đối tượng nhúng, sandbox, Protected View |

@@ -176,6 +176,8 @@ s_cannot:    db "Cannot open that file (damaged, or not UTF-8)", 0
 s_toomuch:   db "Too many cells for one operation", 0
 s_sum:       db "Sum: ", 0
 s_count:     db "   Count: ", 0
+s_average:   db "Average: ", 0
+s_gap:       db "   ", 0
 s_empty:     db 0
 s_sumopen:   db "=SUM(", 0
 ext_asht:    db ".asht", 0
@@ -424,6 +426,35 @@ PROC ref_name
   call fmt_dec
   EPILOG
 ENDPROC ref_name
+
+; select_range(rdi="A1" or "A1:B3") -> eax=1 and it is selected
+PROC select_range
+  call parse_ref
+  test rax, rax
+  jz .bad
+  mov [anc_row], edx
+  mov [anc_col], ecx
+  mov [cur_row], edx
+  mov [cur_col], ecx
+  cmp byte [rax], 0
+  je .good
+  cmp byte [rax], ':'
+  jne .bad
+  lea rdi, [rax + 1]
+  call parse_ref
+  test rax, rax
+  jz .bad
+  cmp byte [rax], 0
+  jne .bad
+  mov [cur_row], edx
+  mov [cur_col], ecx
+.good:
+  mov eax, 1
+  EPILOG
+.bad:
+  xor eax, eax
+  EPILOG
+ENDPROC select_range
 
 ; ---------------------------------------------------------------- selection
 ; selection() -> fills copy of {row0, col0, row1, col1} at rdi
@@ -4415,7 +4446,7 @@ PROC draw_tabs, 48
   EPILOG
 ENDPROC draw_tabs
 
-PROC draw_status, 48
+PROC draw_status, 64
   mov ebx, [view_h]
   sub ebx, STATUS_H
   RECT 0, ebx, [view_w], STATUS_H, [g_tokens + TK_STATUS * 4]
@@ -4450,11 +4481,14 @@ PROC draw_status, 48
   test r12, r12
   jz .done
   movsd [LOC + 32], xmm0
+  cvtsi2sd xmm1, r12
+  divsd xmm0, xmm1
+  movsd [LOC + 40], xmm0          ; the average
   lea rdi, [number]
-  lea rsi, [s_sum]
+  lea rsi, [s_average]
   call str_append
   mov r13, rax
-  lea rdi, [LOC + 32]
+  lea rdi, [LOC + 40]
   mov rsi, rax
   call number_format
   lea rdi, [r13 + rax]
@@ -4463,11 +4497,21 @@ PROC draw_status, 48
   mov rdi, rax
   mov rsi, r12
   call fmt_dec
-  lea rdi, [number]
+  mov rdi, rax
+  lea rsi, [s_gap]
+  call str_append
+  mov rdi, rax
+  lea rsi, [s_sum]
+  call str_append
+  mov r13, rax
+  lea rdi, [LOC + 32]
   mov rsi, rax
+  call number_format
+  lea rsi, [r13 + rax]
+  lea rdi, [number]
   sub rsi, rdi
   mov edx, [view_w]
-  sub edx, 300
+  sub edx, 360
   mov ecx, [view_h]
   sub ecx, 7
   mov r8d, [g_tokens + TK_STATUS_INK * 4]
@@ -5557,6 +5601,17 @@ PROC app_main, 32
   call load_existing
   test eax, eax
   jz .cannot
+  mov edi, 3                      ; an optional range to show as selected
+  call pal_arg
+  test rax, rax
+  jz .picture
+  cmp byte [rax], 0
+  je .picture
+  mov rdi, rax
+  call select_range
+  test eax, eax
+  jz .usage
+.picture:
   mov rdi, r14
   call render
   EPILOG
