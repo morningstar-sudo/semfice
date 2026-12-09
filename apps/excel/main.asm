@@ -101,6 +101,7 @@ extern fontmenu_wheel
 extern fontmenu_click
 extern fontmenu_draw
 extern sheet_font
+extern sheet_flags
 extern g_palette
 extern g_fills
 extern sheet_keys
@@ -177,8 +178,8 @@ extern g_tokens
 %define IME_BUTTON_W 84           ; the input method button of the status bar
 %define SB        12              ; width of a scrollbar
 %define SB_SPARE  20              ; rows or columns beyond the last used one
-%define PAGE_W    842             ; A4 landscape, one point per pixel
-%define PAGE_H    595
+%define PAGE_LONG  842             ; A4, one point per pixel
+%define PAGE_SHORT 595
 %define MARGIN    36
 %define MAX_PAGES 2000
 %define MAX_SHEETS 32             ; in one workbook
@@ -304,6 +305,8 @@ repl_text:   resb 64
 find_msg:    resb 64
 find_src:    resb TEXT_MAX + 64
 find_dst:    resb TEXT_MAX + 64
+page_w:      resd 1               ; the pages of the PDF: landscape or portrait
+page_h:      resd 1
 zoom_index:  resd 1               ; -1..3: 75% .. 200%, 0 is 100%
 frozen_rows: resd 1               ; see SROW
 frozen_cols: resd 1
@@ -3474,6 +3477,8 @@ ENDPROC separator_for
 PROC read_sheet
   call sheet_font
   mov byte [rax], 0              ; until the file says otherwise
+  call sheet_flags
+  mov dword [rax], 0
   mov r12, rdi
   call pal_read_file
   test rax, rax
@@ -3616,6 +3621,10 @@ PROC load
   test rdx, rdx
   jnz .failed
 .new:
+  call sheet_font                 ; a new document has the built-in font and landscape pages
+  mov byte [rax], 0
+  call sheet_flags
+  mov dword [rax], 0
   call sheet_new
   test rax, rax
   jz .failed
@@ -3832,6 +3841,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_SIZE_UP, .size_up
   ON CMD_VTOP, .v_top
   ON CMD_NEXT_FONT, .next_font
+  ON CMD_ORIENT, .orient
   ON CMD_CHART_COLUMN, .chart_column
   ON CMD_CHART_LINE, .chart_line
   ON CMD_CHART_PIE, .chart_pie
@@ -3961,6 +3971,11 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .next_font:
   call fontmenu_open
+  EPILOG
+.orient:
+  call sheet_flags
+  xor dword [rax], 1
+  mov dword [dirty], 1
   EPILOG
 .cell_serif:
   mov edi, CS_SERIF
@@ -5456,6 +5471,21 @@ PROC draw_find_bar
   EPILOG
 ENDPROC draw_find_bar
 
+; set_page_size(): the pages of the PDF, from the document's page setup
+PROC set_page_size
+  call sheet_flags
+  mov eax, [rax]
+  mov ecx, PAGE_LONG
+  mov edx, PAGE_SHORT
+  test eax, 1
+  jz .set
+  xchg ecx, edx
+.set:
+  mov [page_w], ecx
+  mov [page_h], edx
+  EPILOG
+ENDPROC set_page_size
+
 ; apply_doc_font(): the document's family into the faces 8..11
 PROC apply_doc_font
   call sheet_font
@@ -6724,6 +6754,7 @@ PROC export_to, 64
   %define X_BACK  LOC + 28
   mov [X_PATH], rdi
   call apply_doc_font
+  call set_page_size
   mov dword [print_pct], 100
   call keep_view
   mov eax, [cur_sheet]
@@ -6758,7 +6789,8 @@ PROC export_to, 64
   inc r12d
   cmp r12d, [X_LAST + 4]
   jbe .measure
-  mov eax, PAGE_W - 2 * MARGIN
+  mov eax, [page_w]
+  sub eax, 2 * MARGIN
   cmp ebx, eax
   jle .scaled
   sub eax, r12d                   ; a pixel of rounding for every column
@@ -6777,7 +6809,9 @@ PROC export_to, 64
   mov edi, r13d
   call width_of
   add ebx, eax
-  cmp ebx, PAGE_W - MARGIN
+  mov ecx, [page_w]
+  sub ecx, MARGIN
+  cmp ebx, ecx
   jg .fitted
   inc r13d
   cmp r13d, [X_LAST + 4]
@@ -6798,7 +6832,9 @@ PROC export_to, 64
   mov edi, r15d
   call height_of
   add ebx, eax
-  cmp ebx, PAGE_H - MARGIN
+  mov ecx, [page_h]
+  sub ecx, MARGIN
+  cmp ebx, ecx
   jg .rows_fitted
   inc r15d
   cmp r15d, [X_LAST]
@@ -6839,7 +6875,9 @@ PROC export_to, 64
   mov rdi, [cmds]
   lea rsi, [page_ends]
   mov edx, [page_count]
-  mov ecx, PAGE_W << 16 | PAGE_H
+  mov ecx, [page_w]
+  shl ecx, 16
+  or ecx, [page_h]
   lea r8, [face_files]
   mov r9, [X_PATH]
   call export_pages

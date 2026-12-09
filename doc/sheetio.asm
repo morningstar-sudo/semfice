@@ -10,6 +10,7 @@
 ;        kind 5: u32 height of a row (column 0);
 ;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
 ;        kind 7: the sheet's own name, when it has one
+;        kind 13: the pages are portrait (row = 1); none: landscape
 ;        kind 12: a chart: row, column = where it hangs; payload u32 type, width, height,
 ;                first row, first column, last row, last column of its data
 ;        kind 11: the document's font family (a name), for the whole workbook
@@ -47,6 +48,8 @@ magic: db "SFSHT1", 0, 0
 
 section .bss
 doc_font:    resb 64
+alignb 4
+doc_flags:   resd 1               ; bit 0: portrait pages
 alignb 16
 keys:      resq 1                 ; row << 32 | column of every cell, sorted
 key_count: resq 1
@@ -314,6 +317,10 @@ PROC sheet_serialize, 64
   je .no_font
   inc edx                         ; and one for the font
 .no_font:
+  cmp dword [doc_flags], 0
+  je .no_flags
+  inc edx                         ; and one for the page setup
+.no_flags:
   add edx, [rbx + SH_NCHARTS]     ; and one for each chart
   add edx, [rbx + SH_NMERGES]     ; and one for each merged range
   mov eax, [rbx + SH_NWIDTHS]
@@ -553,6 +560,17 @@ PROC sheet_serialize, 64
   call put
   jmp .merge_out
 .merges_done:
+  mov eax, [doc_flags]
+  test eax, eax
+  jz .flags_done
+  mov [LOC], eax
+  mov dword [LOC + 4], 0
+  mov dword [LOC + 8], 13
+  mov dword [LOC + 12], 0
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+.flags_done:
   xor r12d, r12d
 .chart_out:
   cmp r12d, [rbx + SH_NCHARTS]
@@ -755,6 +773,16 @@ PROC sheet_deserialize, 48
   mov [rbx + SH_FROZEN], eax
   jmp .next
 .not_frozen:
+  cmp dword [r12 + 8], 13
+  jne .not_flags
+  test r14d, r14d
+  jnz .damaged
+  mov eax, [r12]
+  cmp eax, 1
+  ja .damaged
+  mov [doc_flags], eax
+  jmp .next
+.not_flags:
   cmp dword [r12 + 8], 12
   jne .not_chart
   cmp r14d, 28
@@ -1249,4 +1277,10 @@ LEAF sheet_font
   lea rax, [doc_font]
   ret
 
+; sheet_flags() -> rax=the document's page setup (see doc_flags), set by reading a file
+LEAF sheet_flags
+  lea rax, [doc_flags]
+  ret
+
 EXPORT of_sheet_font, sheet_font
+EXPORT of_sheet_flags, sheet_flags

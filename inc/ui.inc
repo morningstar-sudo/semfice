@@ -101,6 +101,7 @@
 %define CMD_CHART_PIE  118         ; Excel: a pie chart
 %define CMD_CHART_BIGGER 119       ; Excel: the chosen chart larger
 %define CMD_CHART_SMALLER 120
+%define CMD_ORIENT     121         ; Excel: portrait or landscape pages
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

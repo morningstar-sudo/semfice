@@ -70,6 +70,8 @@ s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
 s_next_font: db "Choose font", 0
+s_orient:   db "Portrait / Landscape", 0
+g_print:    db "Page", 0
 s_insert_tab: db "Insert", 0
 s_chart_col: db "Column chart", 0
 s_chart_line: db "Line chart", 0
@@ -332,6 +334,8 @@ sheet_insert:
 view_sheet:
   ITEM R_BUTTON, CMD_FREEZE, s_freeze
   ITEM R_GROUP, 0, g_panes
+  ITEM R_BUTTON, CMD_ORIENT, s_orient
+  ITEM R_GROUP, 0, g_print
   ITEM R_BUTTON, CMD_NEXT_FONT, s_next_font
   ITEM R_GROUP, 0, g_fontfam
   ITEM R_BUTTON, CMD_THEME, s_theme

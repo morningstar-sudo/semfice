@@ -896,8 +896,10 @@ PROC page_charts, 48
   mov rdi, [cmds]
   mov esi, MARGIN
   mov edx, MARGIN
-  mov ecx, PAGE_W - 2 * MARGIN
-  mov r8d, PAGE_H - 2 * MARGIN
+  mov ecx, [page_w]
+  sub ecx, 2 * MARGIN
+  mov r8d, [page_h]
+  sub r8d, 2 * MARGIN
   call cmd_clip_push
   mov eax, [r14 + CH_W]
   ZOOMED

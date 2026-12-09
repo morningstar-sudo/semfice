@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` portrait or landscape pages** (View tab, Portrait / Landscape): the PDF of a sheet uses A4 either way; the choice is kept in the file
+(`.excf` record kind 13). A sheet a little too wide for the page is still scaled to fit across.
+
 **`excel` pie charts and chart size** (Insert tab: Pie chart, and Larger / Smaller for the chosen chart; a click on the ribbon keeps it chosen).
 
 **`excel` charts** (new Insert tab: Column chart, Line chart): select the cells (labels in the first column, a first row of text names the
