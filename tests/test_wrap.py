@@ -77,3 +77,19 @@ def test_vertical_alignment_buttons(ui, tmp_path):  # noqa: F811
     assert got.get((0, 0), 0) >> 23 & 3 == 0                        # bottom is the default again
     keys = "x" + ENTER + UP + button(ui, VMID) + button(ui, WRAP) + button(ui, SIZE_UP)
     assert styles(script(tmp_path, keys))[(0, 0)] == (2 << 23) | 0x100000 | (2 << 21)   # all three kept
+
+
+CELL_SERIF = 110
+
+
+def test_serif_cells_toggle_and_reach_the_pdf(ui, tmp_path):  # noqa: F811
+    got = styles(script(tmp_path, "Text" + ENTER + UP + button(ui, CELL_SERIF)))
+    assert got[(0, 0)] == 0x2000000
+    got = styles(script(tmp_path, "Text" + ENTER + UP + button(ui, CELL_SERIF) * 2, name="twice.excf"))
+    assert got.get((0, 0), 0) == 0
+    serif = script(tmp_path, "Text" + ENTER + UP + button(ui, CELL_SERIF), name="serif.excf")
+    plain = script(tmp_path, "Text" + ENTER, name="plain.excf")
+    excel("export", serif, tmp_path / "serif.pdf")
+    excel("export", plain, tmp_path / "plain.pdf")
+    assert b"NotoSerif" in (tmp_path / "serif.pdf").read_bytes()
+    assert b"NotoSerif" not in (tmp_path / "plain.pdf").read_bytes()

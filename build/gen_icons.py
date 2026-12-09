@@ -4,7 +4,7 @@ CMD = dict(SAVE=1, EXPORT=2, UNDO=3, REDO=4, CUT=5, COPY=6, PASTE=7, FIND=8, REP
            SPACING=26, ZOOMIN=27, ZOOMOUT=28, INDENT=29, OUTDENT=30, PAGES=31, SLIDE_NEW=40, SLIDE_DEL=41,
            SLIDE_UP=42, SLIDE_DOWN=43, ADD_TEXT=44, ADD_RECT=45, ADD_ELLIPSE=46, FRONT=47, BACKWARD=48,
            PRESENT=49, SUM=50, FILL=51, ADD_LINE=52, ADD_ARROW=53, ADD_PICTURE=54, ROW_INSERT=55,
-           ROW_DELETE=56, COL_INSERT=57, COL_DELETE=58, PAPER=72, MARGINS=73, FONT=74, ADDINS=75, MARK=77, SLIDE_DUP=78, SORT_AZ=79, SORT_ZA=80, PICTURE=81, CANCEL_EDIT=82, ACCEPT_EDIT=83, ADD_ROUND=88, BORDERS=89, FREEZE=91, MERGE=92, WRAP=93, SIZE_UP=94, SIZE_DOWN=95, VTOP=106, VMID=107, VBOT=108, TABLE=109)
+           ROW_DELETE=56, COL_INSERT=57, COL_DELETE=58, PAPER=72, MARGINS=73, FONT=74, ADDINS=75, MARK=77, SLIDE_DUP=78, SORT_AZ=79, SORT_ZA=80, PICTURE=81, CANCEL_EDIT=82, ACCEPT_EDIT=83, ADD_ROUND=88, BORDERS=89, FREEZE=91, MERGE=92, WRAP=93, SIZE_UP=94, SIZE_DOWN=95, VTOP=106, VMID=107, VBOT=108, TABLE=109, CELL_SERIF=110)
 L = lambda x0, y0, x1, y1: [(1, x0, y0, x1, y1)]
 R = lambda x, y, w, h: [(2, x, y, w, h)]
 F = lambda x, y, w, h: R(x, y, w, 1) + R(x, y + h - 1, w, 1) + R(x, y + 1, 1, h - 2) + R(x + w - 1, y + 1, 1, h - 2)
@@ -23,7 +23,7 @@ plus = lambda x, y: R(x, y + 2, 5, 1) + R(x + 2, y, 1, 5)
 page = F(3, 1, 10, 14)
 floppy = F(2, 2, 12, 12) + R(5, 3, 6, 3) + F(4, 8, 8, 6)
 grid = F(1, 3, 11, 11) + R(2, 8, 9, 1) + R(6, 4, 1, 9)
-ALONE = {"TABLE", "VTOP", "VMID", "VBOT", "SIZE_UP", "SIZE_DOWN", "WRAP", "MERGE", "BORDERS", "ADD_ROUND", "PICTURE", "SORT_AZ", "SORT_ZA", "MARK", "SLIDE_DUP", "CUT", "COPY", "LEFT", "CENTER", "RIGHT", "JUSTIFY", "BULLETS", "NUMBERS", "INDENT", "OUTDENT",
+ALONE = {"CELL_SERIF", "TABLE", "VTOP", "VMID", "VBOT", "SIZE_UP", "SIZE_DOWN", "WRAP", "MERGE", "BORDERS", "ADD_ROUND", "PICTURE", "SORT_AZ", "SORT_ZA", "MARK", "SLIDE_DUP", "CUT", "COPY", "LEFT", "CENTER", "RIGHT", "JUSTIFY", "BULLETS", "NUMBERS", "INDENT", "OUTDENT",
          "ZOOMIN", "ZOOMOUT", "SLIDE_DEL", "SLIDE_UP", "SLIDE_DOWN", "ADD_TEXT", "ADD_RECT", "ADD_ELLIPSE",
          "ADD_LINE", "ADD_ARROW", "ADD_PICTURE", "FRONT", "BACKWARD"}
 ICONS = {
@@ -44,6 +44,7 @@ ICONS = {
     "REPLACE": A + R(2, 4, 10, 1) + P((9, 1), (12, 4), (9, 7)) + R(4, 11, 10, 1) + P((7, 8), (4, 11), (7, 14)),
     "THEME": ring(8, 8) + A + R(8, 5, 3, 7),
     "IME": F(1, 4, 14, 9) + R(3, 6, 2, 1) + R(7, 6, 2, 1) + R(11, 6, 2, 1) + A + R(4, 10, 8, 1),
+    "CELL_SERIF": R(3, 3, 10, 2) + R(2, 3, 1, 4) + R(13, 3, 1, 4) + A + R(7, 5, 2, 8) + R(5, 12, 6, 1),
     "TABLE": F(1, 2, 14, 12) + R(1, 6, 14, 1) + R(1, 10, 14, 1) + A + R(6, 2, 1, 12) + R(10, 2, 1, 12),
     "VTOP": F(1, 2, 14, 12) + R(4, 4, 8, 1) + A + R(4, 6, 8, 1),
     "VMID": F(1, 2, 14, 12) + R(4, 6, 8, 1) + A + R(4, 8, 8, 1),

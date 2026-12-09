@@ -73,7 +73,8 @@
 %define CS_WRAP    0x100000       ; long text continues on further lines
 %define CS_SIZE    0x600000       ; 0 usual, 1 small, 2 large, 3 huge (see size_px)
 %define CS_VALIGN  0x1800000      ; 0 bottom, 1 top, 2 middle (<< 23)
-%define CS_ALL     0x1FFFFFF
+%define CS_SERIF   0x2000000      ; the serif family
+%define CS_ALL     0x3FFFFFF
 
 ; formula record
 %define F_ROW      0

@@ -225,6 +225,10 @@ font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
 face_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
 face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 face_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
+serif_regular: db "assets/fonts/NotoSerif-Regular.ttf", 0
+serif_bold:  db "assets/fonts/NotoSerif-Bold.ttf", 0
+serif_italic: db "assets/fonts/NotoSerif-Italic.ttf", 0
+serif_both:  db "assets/fonts/NotoSerif-BoldItalic.ttf", 0
 graph_path:  db "assets/unicode/grapheme.bin", 0
 c_eval:      db "eval", 0
 nfc_path:    db "assets/unicode/nfc.bin", 0
@@ -3761,6 +3765,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_WRAP, .wrap
   ON CMD_SIZE_UP, .size_up
   ON CMD_VTOP, .v_top
+  ON CMD_CELL_SERIF, .cell_serif
   ON CMD_VMID, .v_mid
   ON CMD_VBOT, .v_bottom
   ON CMD_SIZE_DOWN, .size_down
@@ -3845,6 +3850,10 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.cell_serif:
+  mov edi, CS_SERIF
+  call toggle_style
   EPILOG
 .v_top:
   mov esi, 1 << 23
@@ -5094,6 +5103,10 @@ PROC draw_cell, 112
   ZOOMED
   mov ecx, [DC_STYLE]
   and ecx, CS_BOLD | CS_ITALIC
+  test dword [DC_STYLE], CS_SERIF
+  jz .sans
+  or ecx, 4                       ; the serif faces follow the sans ones
+.sans:
   shl ecx, 16
   or eax, ecx
   mov [DC_SIZE], eax
@@ -6596,6 +6609,10 @@ PROC app_main, 32
   FACE 1, face_bold
   FACE 2, face_italic
   FACE 3, face_both
+  FACE 4, serif_regular
+  FACE 5, serif_bold
+  FACE 6, serif_italic
+  FACE 7, serif_both
   call cmd_new
   mov [cmds], rax
 

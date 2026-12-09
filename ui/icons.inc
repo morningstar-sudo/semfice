@@ -62,6 +62,9 @@ ic_ime:
   db 0, 2, 1, 4, 14, 1, 2, 1, 12, 14, 1, 2, 1, 5, 1, 7, 2, 14, 5, 1
   db 7, 2, 3, 6, 2, 1, 2, 7, 6, 2, 1, 2, 11, 6, 2, 1, 3, 2, 4, 10
   db 8, 1, 0
+ic_cell_serif:
+  db 1, 2, 3, 3, 10, 2, 2, 2, 3, 1, 4, 2, 13, 3, 1, 4, 3, 2, 7, 5
+  db 2, 8, 2, 5, 12, 6, 1, 0
 ic_table:
   db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
   db 10, 2, 1, 6, 14, 1, 2, 1, 10, 14, 1, 3, 2, 6, 2, 1, 12, 2, 10, 2
@@ -226,7 +229,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 110
+%define ICON_COMMANDS 111
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -338,3 +341,4 @@ icon_of:                          ; by command
   dw ic_vmid - icons
   dw ic_vbot - icons
   dw ic_table - icons
+  dw ic_cell_serif - icons

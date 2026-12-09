@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` serif text** (Home tab): a cell can use the serif family; also in the PDF. Style bit 0x2000000, so such files cannot be
+opened by earlier versions.
+
 **`slides` serif** (Format tab, Serif): a shape or text box can use the serif family (the same fonts as Word),
 also in the PDF. Decks that use it cannot be opened by earlier versions.
 
