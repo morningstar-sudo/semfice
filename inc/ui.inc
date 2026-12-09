@@ -86,6 +86,9 @@
 %define CMD_SIZE_DOWN  95
 %define CMD_LINECOL    96          ; 96..103: outline colour 0..7 of a shape
 %define CMD_NOLINE     104         ; no outline
+%define CMD_VTOP       106         ; Excel: text at the top of the cell
+%define CMD_VMID       107
+%define CMD_VBOT       108
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

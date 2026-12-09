@@ -3760,6 +3760,9 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_MERGE, .merge
   ON CMD_WRAP, .wrap
   ON CMD_SIZE_UP, .size_up
+  ON CMD_VTOP, .v_top
+  ON CMD_VMID, .v_mid
+  ON CMD_VBOT, .v_bottom
   ON CMD_SIZE_DOWN, .size_down
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
@@ -3842,6 +3845,18 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.v_top:
+  mov esi, 1 << 23
+  jmp .v_set
+.v_mid:
+  mov esi, 2 << 23
+  jmp .v_set
+.v_bottom:
+  xor esi, esi
+.v_set:
+  mov edi, CS_VALIGN
+  call apply_style
   EPILOG
 .size_up:
   mov edi, 1
@@ -4980,6 +4995,7 @@ PROC draw_cell, 112
   %define DC_LY    LOC + 88
   %define DC_N      LOC + 92
   %define DC_PITCH  LOC + 96
+  %define DC_BASE   LOC + 100
   mov r12d, edi
   mov r13d, esi
   mov r14d, edx
@@ -5139,12 +5155,35 @@ PROC draw_cell, 112
   call cmd_font_size
   test dword [DC_STYLE], CS_WRAP
   jnz .wrapped
+  movzx eax, word [DC_SIZE]       ; where the baseline goes: a line is its size and a little
+  add eax, 8
+  cmp eax, ROW_H
+  jae .va_line
+  mov eax, ROW_H
+.va_line:
+  mov ecx, [DC_STYLE]
+  shr ecx, 23
+  and ecx, 3
+  mov edx, [DC_H]                 ; 0: at the bottom of the cell
+  sub edx, 6
+  cmp ecx, 1
+  jne .va_not_top
+  lea edx, [rax - 6]              ; 1: at the top
+  jmp .va_have
+.va_not_top:
+  cmp ecx, 2
+  jne .va_have
+  mov edx, [DC_H]                 ; 2: in the middle
+  sub edx, eax
+  sar edx, 1
+  lea edx, [rdx + rax - 6]
+.va_have:
+  add edx, r15d
+  mov [DC_BASE], edx
   lea rdi, [cell_buf]
   mov rsi, rbx
   mov edx, [DC_X]
-  mov ecx, r15d                   ; the text sits at the bottom of the row
-  add ecx, [DC_H]
-  sub ecx, ROW_H - 16
+  mov ecx, [DC_BASE]
   mov r8d, [DC_INK]
   call draw_str
   test dword [DC_STYLE], CS_UNDER
@@ -5154,9 +5193,8 @@ PROC draw_cell, 112
   mov edx, [DC_SIZE]
   call text_measure
   mov ecx, eax
-  mov edx, r15d                   ; a line two pixels under the text
-  add edx, [DC_H]
-  sub edx, ROW_H - 18
+  mov edx, [DC_BASE]              ; a line two pixels under the text
+  add edx, 2
   RECT [DC_X], edx, ecx, 1, [DC_INK]
   jmp .not_underlined
 .wrapped:                         ; line after line, the first at the top

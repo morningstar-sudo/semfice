@@ -62,6 +62,15 @@ ic_ime:
   db 0, 2, 1, 4, 14, 1, 2, 1, 12, 14, 1, 2, 1, 5, 1, 7, 2, 14, 5, 1
   db 7, 2, 3, 6, 2, 1, 2, 7, 6, 2, 1, 2, 11, 6, 2, 1, 3, 2, 4, 10
   db 8, 1, 0
+ic_vtop:
+  db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
+  db 10, 2, 4, 4, 8, 1, 3, 2, 4, 6, 8, 1, 0
+ic_vmid:
+  db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
+  db 10, 2, 4, 6, 8, 1, 3, 2, 4, 8, 8, 1, 0
+ic_vbot:
+  db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
+  db 10, 2, 4, 9, 8, 1, 3, 2, 4, 11, 8, 1, 0
 ic_left:
   db 1, 2, 1, 3, 14, 1, 2, 1, 6, 9, 1, 2, 1, 9, 14, 1, 2, 1, 12, 9
   db 1, 0
@@ -213,7 +222,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 96
+%define ICON_COMMANDS 109
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -311,3 +320,16 @@ icon_of:                          ; by command
   dw ic_wrap - icons
   dw ic_size_up - icons
   dw ic_size_down - icons
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw ic_vtop - icons
+  dw ic_vmid - icons
+  dw ic_vbot - icons

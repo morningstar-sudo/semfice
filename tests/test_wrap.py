@@ -64,3 +64,16 @@ def test_smaller_text_and_back(ui, tmp_path):  # noqa: F811
     assert got[(0, 0)] >> 21 & 3 == 1                               # small
     got = styles(script(tmp_path, "s" + ENTER + UP + button(ui, SIZE_DOWN) + button(ui, SIZE_UP)))
     assert got.get((0, 0), 0) >> 21 & 3 == 0                        # usual again
+
+
+VTOP, VMID, VBOT = 106, 107, 108
+
+
+def test_vertical_alignment_buttons(ui, tmp_path):  # noqa: F811
+    for command, field in ((VTOP, 1), (VMID, 2)):
+        got = styles(script(tmp_path, "x" + ENTER + UP + button(ui, command)))
+        assert got[(0, 0)] >> 23 & 3 == field
+    got = styles(script(tmp_path, "x" + ENTER + UP + button(ui, VTOP) + button(ui, VBOT)))
+    assert got.get((0, 0), 0) >> 23 & 3 == 0                        # bottom is the default again
+    keys = "x" + ENTER + UP + button(ui, VMID) + button(ui, WRAP) + button(ui, SIZE_UP)
+    assert styles(script(tmp_path, keys))[(0, 0)] == (2 << 23) | 0x100000 | (2 << 21)   # all three kept

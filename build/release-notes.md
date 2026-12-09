@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` vertical alignment** (Home tab, Align top/middle/bottom): where text sits in a tall or merged cell;
+wrapped text always starts at the top. Style bits 0x1800000, so such files cannot be opened by earlier versions.
+
 **`slides` bullets** (Format tab, Bullets): a dot in front of every paragraph of a text box or shape, with the
 following lines of a long paragraph hanging under the text; also in the PDF. Decks with bullets cannot be opened by earlier versions.
 

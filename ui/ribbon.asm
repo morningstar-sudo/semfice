@@ -74,6 +74,9 @@ s_merge:    db "Merge", 0
 s_wrap:     db "Wrap text", 0
 s_bigger:   db "Larger text", 0
 s_smaller:  db "Smaller text", 0
+s_vtop:     db "Align top", 0
+s_vmid:     db "Align middle", 0
+s_vbot:     db "Align bottom", 0
 g_panes:    db "Panes", 0
 s_sizes:    db "Size", 0
 s_borders:  db "Borders", 0
@@ -202,6 +205,9 @@ sheet_home:
   ITEM R_BUTTON, CMD_WRAP, s_wrap
   ITEM R_BUTTON, CMD_SIZE_UP, s_bigger
   ITEM R_BUTTON, CMD_SIZE_DOWN, s_smaller
+  ITEM R_BUTTON, CMD_VTOP, s_vtop
+  ITEM R_BUTTON, CMD_VMID, s_vmid
+  ITEM R_BUTTON, CMD_VBOT, s_vbot
   ITEM R_GROUP, 0, g_cells
   ITEM R_END, 0, s_home
 sheet_format:

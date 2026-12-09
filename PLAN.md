@@ -522,7 +522,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font (đã có bullet, B/I/U, cỡ chữ, căn lề, hình chữ nhật bo góc, màu nền và màu viền) |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | (đã có Freeze Panes, gộp ô, gộp ô, thanh cuộn, auto-fit cột, Name Box và `✕ ✓ fx`) |
-| 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Face font, căn dọc (đã có cỡ chữ 4 mức, wrap, gạch chân, viền và gộp ô; gộp ô còn để đường lưới cắt ngang) |
+| 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Face font (đã có căn dọc, cỡ chữ 4 mức, wrap, gạch chân, viền và gộp ô; gộp ô còn để đường lưới cắt ngang) |
 | 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | (đã có fill handle kéo xuống/sang phải) |
 | ✅ Excel: dữ liệu | Average, Count, Sum trên thanh trạng thái; Sort A-Z/Z-A (giữ dòng tiêu đề, tối đa 65.536 ô) | |
 | 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk (PDF đã vừa chiều ngang khi chỉ rộng hơn trang tới 1,7 lần) |
