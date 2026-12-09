@@ -392,6 +392,14 @@ PROC ui_pointer
   mov ecx, [pointer_y]
   call ui_ribbon
   mov ebx, eax
+  mov eax, r13d                   ; moving along the status bar
+  sub eax, 24
+  cmp [pointer_y], eax
+  jl .not_status
+  mov eax, [pointer_x]
+  shr eax, 3
+  lea ebx, [rax + 0x10000]
+.not_status:
   call ui_backstage_open
   test eax, eax
   jz .compare

@@ -37,10 +37,12 @@ def picture(tmp_path, content, *options):
 
 def test_the_page_has_a_top_margin(tmp_path):
     first_ink = lambda pixel: min(y for y in range(96, 400) for x in range(0, 300) if pixel(x, y) == 0x1E1E1E)
-    _, _, plain = picture(tmp_path, "xin chào")
+    _, _, plain = picture(tmp_path, "xin chào", "--flow")
     _, _, paged = picture(tmp_path, "xin chào", "--pages")
     assert first_ink(paged) - first_ink(plain) == 118
-    assert paged(400, 88) == 0xD2D0CE and paged(400, 300) == 0xFFFFFF      # grey above the sheet
+    assert paged(400, 300) == 0xFFFFFF
+    _, _, window = picture(tmp_path, "xin chào")                           # 75%: the sheet's sides show
+    assert window(10, 300) == 0xE6E6E6 and window(400, 300) == 0xFFFFFF
 
 
 def test_clicks_work_in_page_view(tmp_path, ribbon):  # noqa: F811

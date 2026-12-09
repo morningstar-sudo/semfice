@@ -11,10 +11,10 @@ PALETTE = [None, 0xC00000, 0xE36C09, 0x00803C, 0x1F6FC4, 0x7030A0, 0x7F7F7F, 0xB
 TOP, BOTTOM = 80, 576                       # document area of the 800x600 window
 
 
-def render(tmp_path, runs, name="r.adoc"):
+def render(tmp_path, runs, name="r.adoc", view=("--flow",)):
     source = tmp_path / name
     source.write_bytes(build("".join(t for t, _ in runs), runs))
-    p = cli(tmp_path, "render", source, tmp_path / "r.bmp")
+    p = cli(tmp_path, "render", source, tmp_path / "r.bmp", *view)
     assert p.returncode == 0, p.stderr
     data = (tmp_path / "r.bmp").read_bytes()
     assert data[:2] == b"BM" and struct.unpack_from("<ii", data, 18) == (800, -600)
@@ -72,7 +72,7 @@ def test_golden_image(tmp_path):
     After an intended change of appearance, regenerate it with
     SEMFICE_UPDATE_GOLDEN=1 and look at the new image before committing it.
     """
-    render(tmp_path, SCENE)
+    render(tmp_path, SCENE, view=())                    # as the window opens
     got = (tmp_path / "r.bmp").read_bytes()
     if os.environ.get("SEMFICE_UPDATE_GOLDEN"):
         os.makedirs(os.path.dirname(GOLDEN), exist_ok=True)

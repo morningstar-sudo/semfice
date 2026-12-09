@@ -36,6 +36,7 @@
 extern g_tokens
 extern g_palette
 extern ui_ribbon
+extern ui_status
 extern ui_backstage_click
 extern ui_backstage_draw
 extern ui_backstage_key
@@ -141,6 +142,9 @@ extern text_find
 ; document is paper (0 A4, 1 Letter) + 2 * margins (0 normal, 1 narrow, 2 wide)
 %define PAGE_SETUPS 6
 %define PAGE_GAP    24
+%define RULER_H     16
+%define DESK_LIGHT  0xFFE6E6E6
+%define DESK_DARK   0xFF1E1E1E
 %define BASELINE    19            ; from the top of a line
 %define STATUS_H    24
 %define MAX_KEYS    32
@@ -253,7 +257,8 @@ json_pt:    db 11, 15, 20, 27, 11, 11, 7, 9    ; points per size code, as the PD
 md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
 c_plugin:   db "plugin", 0
-c_pages:    db "--pages", 0
+c_flow:     db "--flow", 0          ; no pages
+c_pages:    db "--pages", 0         ; pages at 100%
 nfc_path:   db "assets/unicode/nfc.bin", 0
 plugin_tools: db "plugins/tools", 0
 n_tools:    db "tools", 0
@@ -282,6 +287,8 @@ s_exported: db "Exported to PDF", 0
 ; Ctrl+letter behind each CMD_* in order
 command_keys: db "SPZYXCVFHTEBIUGKNOSLMRJ"
 s_words:    db " words", 0
+s_page:     db "Page ", 0
+s_of:       db " of ", 0
 spacing_pct: dd 100, 115, 150, 200
 zoom_steps:  dd 75, 100, 125, 150, 200
 s_bullet:    db 0xE2, 0x80, 0xA2, 0
@@ -307,9 +314,6 @@ e_write:    db "word: cannot write the file", 10, 0
 e_usage:    db "usage: word read FILE | edit FILE FIND REPLACE | export FILE OUT.pdf", 10, 0
 e_nomatch:  db "word: text not found", 10, 0
 ; status bar texts: length byte, then text
-s_off:      db "EN  (Ctrl+E)", 0
-s_telex:    db "Telex  (Ctrl+E)", 0
-s_vni:      db "VNI  (Ctrl+E)", 0
 s_saved:    db "Saved", 0
 s_failed:   db "Could not save the file", 0
 s_noname:   db "The document has no name yet", 0
@@ -377,6 +381,10 @@ offscreen:  resd 1
 canvas:     resb 24               ; surface used instead of a window
 wrap_w:     resd 1
 page_view:  resd 1                 ; show the document as pages
+theme_now:  resd 1                 ; the theme while the pages are drawn light
+zoom_drag:  resd 1
+ruler_drag: resd 1                 ; 1 the left margin, 2 the right one
+page_buf:   resb 64
 left_x:     resd 1                 ; where the text starts on screen
 page_h:     resd 1
 page_m:     resd 1
@@ -2481,9 +2489,18 @@ PROC cli
   cmp byte [r14], 0
   je .usage
   mov rdi, r15
+  lea rsi, [c_flow]
+  call str_eq
+  test eax, eax
+  jnz .flow
+  call fit_pages                  ; as the window opens
+  mov rdi, r15
   lea rsi, [c_pages]
   call str_eq
-  mov [page_view], eax
+  test eax, eax
+  jz .flow
+  mov dword [zoom_index], 0
+.flow:
   mov rdi, r15
   lea rsi, [c_addins]
   call str_eq
@@ -3171,6 +3188,232 @@ PROC extra_command
   EPILOG
 ENDPROC extra_command
 
+; draw_page_number(): "Page X of Y", in page view
+PROC draw_page_number
+  cmp dword [page_view], 0
+  je .done
+  mov r14d, [page_h]
+  add r14d, PAGE_GAP
+  call cursor_line
+  LINE_PTR rcx, rax
+  mov eax, [rcx + 8]
+  xor edx, edx
+  div r14d
+  lea r12d, [rax + 1]             ; X
+  mov rax, [line_count]
+  dec rax
+  LINE_PTR rcx, rax
+  mov eax, [rcx + 8]
+  xor edx, edx
+  div r14d
+  lea r13d, [rax + 1]             ; Y
+  lea rdi, [page_buf]
+  lea rsi, [s_page]
+  call put_word
+  mov rdi, rax
+  mov esi, r12d
+  call fmt_dec
+  mov rdi, rax
+  lea rsi, [s_of]
+  call put_word
+  mov rdi, rax
+  mov esi, r13d
+  call fmt_dec
+  mov byte [rax], 0
+  lea rdi, [page_buf]
+  mov esi, 100
+  mov edx, [view_h]
+  sub edx, 7
+  mov ecx, STATUS_INK
+  call draw_string
+.done:
+  EPILOG
+ENDPROC draw_page_number
+
+LEAF put_word                     ; rdi=cursor, rsi=cstr -> rax=at its end
+.next:
+  mov al, [rsi]
+  mov [rdi], al
+  test al, al
+  jz .done
+  inc rdi
+  inc rsi
+  jmp .next
+.done:
+  mov rax, rdi
+  ret
+
+; draw_ruler(): centimetres across the sheet, the margins shaded
+PROC draw_ruler, 32
+  cmp dword [page_view], 0
+  je .done
+  mov r12d, [left_x]
+  sub r12d, [page_m]              ; left edge of the sheet
+  mov r13d, [wrap_w]
+  add r13d, [page_m]
+  add r13d, [page_m]              ; its width
+  mov rdi, [cmds]
+  xor esi, esi
+  mov edx, RIBBON_H
+  mov ecx, [view_w]
+  mov r8d, RULER_H
+  mov r9d, [g_tokens + TK_RIBBON * 4]
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, r12d
+  mov edx, RIBBON_H + 3
+  mov ecx, r13d
+  mov r8d, RULER_H - 6
+  mov r9d, [g_tokens + TK_BORDER * 4]
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, [left_x]
+  mov edx, RIBBON_H + 3
+  mov ecx, [wrap_w]
+  mov r8d, RULER_H - 6
+  mov r9d, [g_tokens + TK_PAPER * 4]
+  call cmd_rect
+  ; a tick each half centimetre (18.9 px at 100%), longer on the whole ones
+  xor r14d, r14d
+.tick:
+  imul eax, r14d, 189
+  imul eax, eax, 1
+  call zoom_scaled_tenths
+  cmp eax, r13d
+  jg .handles
+  mov esi, r12d
+  add esi, eax
+  mov edx, RIBBON_H + 7
+  mov r8d, 2
+  test r14d, 1
+  jnz .short
+  mov edx, RIBBON_H + 5
+  mov r8d, 6
+.short:
+  mov rdi, [cmds]
+  mov ecx, 1
+  mov r9d, [g_tokens + TK_MUTED * 4]
+  call cmd_rect
+  inc r14d
+  jmp .tick
+.handles:
+  mov esi, [left_x]
+  call ruler_handle
+  mov esi, [left_x]
+  add esi, [wrap_w]
+  call ruler_handle
+.done:
+  EPILOG
+ENDPROC draw_ruler
+
+; zoom_scaled_tenths(eax=tenths of a pixel at 100%) -> eax=pixels now
+PROC zoom_scaled_tenths
+  call scale
+  xor edx, edx
+  mov ecx, 10
+  div ecx
+  EPILOG
+ENDPROC zoom_scaled_tenths
+
+PROC ruler_handle                 ; esi=x of a margin
+  sub esi, 3
+  mov rdi, [cmds]
+  mov edx, RIBBON_H + 9
+  mov ecx, 7
+  mov r8d, RULER_H - 10
+  mov r9d, [g_tokens + TK_ACCENT * 4]
+  call cmd_rect
+  EPILOG
+ENDPROC ruler_handle
+
+; ruler_to(edi=x): the dragged margin takes the preset nearest the pointer
+; (the file keeps one of three: narrow 36, normal 72, wide 108 pt)
+PROC ruler_to
+  mov eax, edi
+  mov ecx, [left_x]
+  sub ecx, [page_m]               ; left edge of the sheet
+  sub eax, ecx
+  cmp dword [ruler_drag], 2
+  jne .measured
+  mov eax, [wrap_w]
+  add eax, [page_m]
+  add eax, [page_m]
+  add eax, ecx
+  sub eax, edi                    ; from the right edge
+.measured:
+  imul eax, eax, 100              ; as pixels at 100%
+  mov r12d, eax
+  call zoom
+  mov ecx, eax
+  mov eax, r12d
+  cdq
+  idiv ecx
+  lea rcx, [edge_px]              ; normal, narrow, wide
+  mov ebx, 1                      ; narrow
+  mov edx, [rcx]
+  add edx, [rcx + 4]
+  sar edx, 1
+  cmp eax, edx
+  jl .chosen
+  mov ebx, 0                      ; normal
+  mov edx, [rcx]
+  add edx, [rcx + 8]
+  sar edx, 1
+  cmp eax, edx
+  jl .chosen
+  mov ebx, 2                      ; wide
+.chosen:
+  mov eax, [page_setup]
+  and eax, 1
+  lea eax, [rax + rbx * 2]
+  cmp eax, [page_setup]
+  je .done
+  mov [page_setup], eax
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC ruler_to
+
+; fit_pages(): page view, starting at 75% so that the whole sheet shows in
+; the 800 pixel window
+PROC fit_pages
+  mov dword [page_view], 1
+  mov dword [zoom_index], -1
+  EPILOG
+ENDPROC fit_pages
+
+; status_to(edi=what ui_status found)
+PROC status_to
+  test edi, edi
+  jz .done
+  cmp edi, UI_ZOOM_BASE
+  jb .command
+  sub edi, UI_ZOOM_BASE + 1
+  mov [zoom_index], edi
+  mov dword [scrolled], 0
+  EPILOG
+.command:
+  call ribbon_command
+.done:
+  EPILOG
+ENDPROC status_to
+
+; status_hit(edi=x, esi=y) -> eax=what is there on the status bar
+PROC status_hit
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_pointer
+  xor edi, edi
+  mov esi, [view_w]
+  mov edx, [view_h]
+  mov ecx, [ime]
+  mov r8d, [zoom_index]
+  inc r8d
+  mov r9d, 1
+  call ui_status
+  EPILOG
+ENDPROC status_hit
+
 ; word_left(rdi=pos) / word_right(rdi=pos) -> rax (text synced)
 LEAF word_left
   mov rax, rdi
@@ -3364,8 +3607,7 @@ PROC draw_word_count
   test cl, cl
   jnz .copy
   lea rdi, [count_buf]
-  mov esi, [view_w]
-  sub esi, 110
+  mov esi, 198
   mov edx, [view_h]
   sub edx, 7
   mov ecx, STATUS_INK
@@ -3919,6 +4161,70 @@ PROC click
   call ribbon_command             ; 0 does nothing
   EPILOG
 .no_backstage:
+  test r14d, r14d
+  jz .pressed
+  cmp dword [ruler_drag], 0
+  je .no_margin
+  mov edi, r12d
+  call ruler_to
+  EPILOG
+.no_margin:
+  cmp dword [zoom_drag], 0
+  je .no_chrome                   ; a selection drag may end over them
+  mov edi, r12d
+  mov esi, [view_h]
+  sub esi, 12
+  call status_hit
+  cmp eax, UI_ZOOM_BASE
+  jl .ignore
+  mov edi, eax
+  call status_to
+  EPILOG
+.pressed:
+  mov dword [ruler_drag], 0
+  mov dword [zoom_drag], 0
+  cmp dword [bar], BAR_CLOSED
+  jne .no_status
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r13d, eax
+  jl .no_status
+  mov edi, r12d
+  mov esi, r13d
+  call status_hit
+  cmp eax, UI_ZOOM_BASE
+  jl .status_go
+  mov dword [zoom_drag], 1
+.status_go:
+  mov edi, eax
+  call status_to
+  EPILOG
+.no_status:
+  cmp dword [page_view], 0
+  je .no_chrome
+  mov eax, r13d
+  sub eax, RIBBON_H
+  cmp eax, RULER_H
+  jae .no_chrome
+  call layout                     ; where the margins are now
+  mov eax, [left_x]               ; on a margin handle?
+  sub eax, r12d
+  add eax, 6
+  cmp eax, 12
+  ja .not_left
+  mov dword [ruler_drag], 1
+  EPILOG
+.not_left:
+  mov eax, [left_x]
+  add eax, [wrap_w]
+  sub eax, r12d
+  add eax, 6
+  cmp eax, 12
+  ja .ruler_done
+  mov dword [ruler_drag], 2
+.ruler_done:
+  EPILOG
+.no_chrome:
   mov eax, [view_w]
   sub eax, SCROLL_W + 6
   cmp r12d, eax
@@ -5053,8 +5359,38 @@ PROC blink
 ENDPROC blink
 
 ; redraw(): lay out, keep the cursor visible, paint the whole window
+; a sheet at esi, edx sized ecx, r8d: a soft shadow, a thin border, the paper
+%macro push_page 0
+  mov [LOC], esi
+  mov [LOC + 4], edx
+  mov [LOC + 8], ecx
+  mov [LOC + 12], r8d
+  add esi, 3
+  add edx, 3
+  mov r9d, 0x38000000
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  mov ecx, [LOC + 8]
+  mov r8d, [LOC + 12]
+  dec esi
+  dec edx
+  add ecx, 2
+  add r8d, 2
+  mov r9d, 0xFFBEBEBE
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  mov ecx, [LOC + 8]
+  mov r8d, [LOC + 12]
+  mov r9d, PAPER
+  call cmd_rect
+%endmacro
+
 ; draw_pages(): grey around white sheets (r13d of the caller = view origin)
-PROC draw_pages
+PROC draw_pages, 16
   call view_origin
   mov r13d, ecx
   mov rdi, [cmds]
@@ -5062,7 +5398,11 @@ PROC draw_pages
   mov edx, RIBBON_H
   mov ecx, [view_w]
   mov r8d, [view_h]
-  mov r9d, [g_tokens + TK_BORDER * 4]
+  mov r9d, DESK_LIGHT
+  cmp dword [theme_now], 0
+  je .desk
+  mov r9d, DESK_DARK
+.desk:
   call cmd_rect
   mov eax, [page_h]
   add eax, PAGE_GAP
@@ -5092,8 +5432,7 @@ PROC draw_pages
   add ecx, [page_m]
   add ecx, [page_m]
   mov r8d, [page_h]
-  mov r9d, PAPER
-  call cmd_rect
+  push_page
   add r12d, r14d
   jmp .page
 .done:
@@ -5149,8 +5488,12 @@ PROC redraw
   call cmd_rect
   call view_origin
   mov r13d, ecx                   ; document y at the top of the view
+  call ui_theme
+  mov [theme_now], eax
   cmp dword [page_view], 0
   je .paper_done
+  xor edi, edi
+  call ui_set_theme
   call draw_pages
 .paper_done:
   mov rdi, [cmds]
@@ -5208,6 +5551,9 @@ PROC redraw
   call cmd_rect
 
 .status:
+  mov edi, [theme_now]            ; the rest of the window follows the theme
+  call ui_set_theme
+  call draw_ruler
   call draw_scrollbar
   mov rdi, [cmds]                 ; the ribbon is drawn over the document
   mov esi, [view_w]
@@ -5230,25 +5576,23 @@ PROC redraw
   call draw_bar
   jmp .paint
 .normal_status:
-  call draw_word_count
-  lea rdi, [s_off]
-  cmp dword [ime], 1
-  jne .not_telex
-  lea rdi, [s_telex]
-.not_telex:
-  cmp dword [ime], 2
-  jne .not_vni
-  lea rdi, [s_vni]
-.not_vni:
-  mov esi, 12
+  mov rdi, [cmds]
+  mov esi, [view_w]
   mov edx, [view_h]
-  sub edx, 7
-  mov ecx, STATUS_INK
-  call draw_string
+  mov ecx, [ime]
+  mov r8d, [zoom_index]
+  inc r8d
+  mov r9d, 1
+  call ui_status
+  mov rdi, [cmds]
+  mov esi, 12
+  call cmd_font_size
+  call draw_page_number
+  call draw_word_count
   mov rdi, [message]
   test rdi, rdi
   jz .paint
-  mov esi, 150
+  mov esi, 286
   mov edx, [view_h]
   sub edx, 7
   mov ecx, STATUS_INK
@@ -5781,6 +6125,7 @@ PROC app_main, 48
   lea rax, [s_cannot]
   mov [message], rax
 .opened:
+  call fit_pages
   call cmd_new
   mov [cmds], rax
   mov edi, 800
@@ -5866,6 +6211,17 @@ PROC app_main, 48
   call ui_backstage_open
   test eax, eax
   jnz .ribbon_down
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp [LOC + 8], eax
+  jge .ribbon_down
+  cmp dword [page_view], 0
+  je .not_ruler
+  mov eax, [LOC + 8]
+  sub eax, RIBBON_H
+  cmp eax, RULER_H
+  jb .ribbon_down
+.not_ruler:
   cmp dword [LOC + 8], RIBBON_H
   jl .ribbon_down
   mov dword [dragging], 1
@@ -5876,6 +6232,8 @@ PROC app_main, 48
   call redraw
   jmp .loop
 .mouse_up:
+  mov dword [zoom_drag], 0
+  mov dword [ruler_drag], 0
   mov dword [bar_drag], 0
   mov dword [dragging], 0
   jmp .loop
@@ -5891,6 +6249,16 @@ PROC app_main, 48
   mov [mouse_x], eax
   mov eax, [LOC + 8]
   mov [mouse_y], eax
+  mov eax, [ruler_drag]
+  or eax, [zoom_drag]
+  jz .no_zoom_drag
+  mov edi, [mouse_x]
+  mov esi, [mouse_y]
+  mov edx, 1
+  call click
+  call redraw
+  jmp .loop
+.no_zoom_drag:
   cmp dword [bar_drag], 0
   je .no_bar_drag
   mov edi, [mouse_y]

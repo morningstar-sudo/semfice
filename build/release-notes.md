@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word`:** opens showing pages (white sheets on a grey desk, at 75%) with a
+ruler; drag a margin mark on it to choose narrow, normal or wide margins. The
+status bar has the input method button, `Page X of Y`, the word count, a page
+view switch and zoom with a slider.
+
 **File tab (all three programs):** now a panel with New, Open, Save, Save As,
 Export PDF, a Plugins page that turns plugins on and off, and the light/dark
 theme. `Esc` goes back.

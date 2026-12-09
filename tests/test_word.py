@@ -170,7 +170,7 @@ def test_mouse_click_and_drag(tmp_path):
     doc = b"first line\nsecond line\nthird"
     assert text(tmp_path, click(0, 0) + "|", doc) == "|first line\nsecond line\nthird"
     assert text(tmp_path, click(500, 47) + "|", doc) == "first line\nsecond line|\nthird"
-    assert text(tmp_path, click(500, 400) + "!", doc) == "first line\nsecond line\nthird!"
+    assert text(tmp_path, click(500, 300) + "!", doc) == "first line\nsecond line\nthird!"
     assert text(tmp_path, click(0, 48) + drag(0, 72) + "X", doc) == "first line\nXthird"
 
 
