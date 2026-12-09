@@ -14,6 +14,8 @@
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
 %include "inc/sheet.inc"
+extern recent_watch
+extern recent_copy
 extern heap_alloc
 extern heap_free
 extern heap_realloc
@@ -217,6 +219,7 @@ extern g_tokens
 %define ACT_NEW    1
 %define ACT_OPEN   2
 %define ACT_CLOSE  3
+%define ACT_RECENT 4              ; open the file in recent_path
 
 section .rodata
 s_find_label: db "Find: ", 0
@@ -317,6 +320,7 @@ quitting:    resd 1
 pending:     resd 1
 view_w:      resd 1
 view_h:      resd 1
+recent_path: resb 4200            ; the file to open from the recent list
 offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
@@ -3709,6 +3713,12 @@ ENDPROC open_dialog
 PROC proceed
   mov ebx, [pending]
   mov dword [pending], ACT_NONE
+  cmp ebx, ACT_RECENT
+  jne .not_recent
+  lea rdi, [recent_path]
+  call load
+  EPILOG
+.not_recent:
   cmp ebx, ACT_NEW
   jne .not_new
   lea rdi, [s_empty]
@@ -4565,6 +4575,18 @@ PROC pointer_down
   je .no_backstage
   test eax, eax
   jz .done
+  cmp eax, UI_RECENT_BASE
+  jb .backstage_command
+  sub eax, UI_RECENT_BASE         ; a file of the recent list
+  mov edi, eax
+  lea rsi, [recent_path]
+  call recent_copy
+  test eax, eax
+  jz .done
+  mov edi, ACT_RECENT
+  call request
+  EPILOG
+.backstage_command:
   mov edi, eax
   call command
   EPILOG
@@ -6619,6 +6641,11 @@ PROC surface_now
 ENDPROC surface_now
 
 PROC redraw
+  cmp dword [offscreen], 0
+  jne .not_noted
+  mov rdi, [filename]
+  call recent_watch
+.not_noted:
   call surface_now
   mov ecx, [rax + SF_W]
   mov [view_w], ecx

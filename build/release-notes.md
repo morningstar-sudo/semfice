@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Recent files** on the File page of Word, Excel and Slides: the six files opened or saved last, newest first, one click to open (the
+program asks about unsaved changes first). Kept in `recent.txt` in the settings folder; only a program with a window writes it.
+
 **PDF font names**: two faces of one document that carry the same PostScript name (a family chosen with the serif switch on top) get a number
 after the name, so every embedded font is told apart.
 

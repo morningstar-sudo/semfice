@@ -115,6 +115,45 @@ PROC settings_path
   EPILOG
 ENDPROC settings_path
 
+; config_file(rdi=name such as "/recent.txt", rsi=buffer of 4200 bytes) -> eax=1, or 0 if
+; there is no place for settings
+PROC config_file
+  mov r12, rdi
+  mov r13, rsi
+  call settings_path
+  test eax, eax
+  jz .done
+  lea rbx, [folder + 1]           ; the folder, parents first
+.parent:
+  mov al, [rbx]
+  test al, al
+  jz .leaf
+  cmp al, '/'
+  je .cut
+  cmp al, 0x5C
+  jne .on
+.cut:
+  mov byte [rbx], 0
+  lea rdi, [folder]
+  call pal_mkdir
+  mov byte [rbx], '/'
+.on:
+  inc rbx
+  jmp .parent
+.leaf:
+  lea rdi, [folder]
+  call pal_mkdir
+  mov rdi, r13
+  lea rsi, [folder]
+  call addin_append
+  mov rdi, rax
+  mov rsi, r12
+  call addin_append
+  mov eax, 1
+.done:
+  EPILOG
+ENDPROC config_file
+
 ; line_is(rdi=line, rsi=end of the file, rdx=name) -> eax=1 if the line is
 ; exactly that name, rcx=start of the next line
 LEAF line_is

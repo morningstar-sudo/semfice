@@ -113,3 +113,40 @@ def test_save_from_the_panel(tmp_path, name, suffix):
     keys.write_bytes(b"")
     subprocess.run([program, "--script", str(keys), str(path)], check=True, timeout=60)
     assert path.read_bytes() == untouched
+
+
+# ----------------------------------------------------------- recent files
+def test_the_recent_list_keeps_six_newest_first_and_is_stored(ui, tmp_path):  # noqa: F811
+    import os
+    for name in ("recent.txt",):
+        pass
+    note = lambda p: ui.of_recent_note(p.encode())
+    ui.of_recent_note.argtypes = [ctypes.c_char_p]
+    ui.of_recent_get.restype = ctypes.c_char_p
+    ui.of_recent_get.argtypes = [ctypes.c_int]
+    ui.of_recent_count.restype = ctypes.c_int
+    for name in "abcdefgh":
+        note(f"/tmp/{name}.docf")
+    assert ui.of_recent_count() == 6
+    assert [ui.of_recent_get(i) for i in range(6)] == [f"/tmp/{n}.docf".encode() for n in "hgfedc"]
+    note("/tmp/e.docf")                                              # an old one comes to the front, once
+    assert [ui.of_recent_get(i) for i in range(3)] == [b"/tmp/e.docf", b"/tmp/h.docf", b"/tmp/g.docf"]
+    assert ui.of_recent_count() == 6
+    note("")                                                         # nothing is nothing
+    assert ui.of_recent_count() == 6
+    assert ui.of_recent_get(6) is None
+    if os.name == "nt":                                              # (a library on Linux has no environment to find the folder in)
+        stored = open(os.path.join(os.environ["SEMFICE_CONFIG_DIR"], "recent.txt")).read().split()
+        assert stored == [ui.of_recent_get(i).decode() for i in range(6)]
+
+
+def test_a_click_on_a_recent_file_is_reported(ui):  # noqa: F811
+    ui.of_ui_set_tab(1)
+    try:
+        # the rows are 28 high from TAB_H + 44, at x 204 and more
+        for row in (0, 2):
+            code = ui.of_ui_backstage_click(220, 28 + 44 + 28 * row + 12, 800, 600)
+            ui.of_ui_set_tab(1)
+            assert code == 0x400 + row
+    finally:
+        ui.of_ui_set_tab(0)

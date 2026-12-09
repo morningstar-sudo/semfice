@@ -13,6 +13,8 @@ extern ui_set_tab
 extern ui_tab
 extern ui_theme
 extern ui_profile
+extern recent_count
+extern recent_get
 extern addin_name
 extern addin_disabled
 extern store_settings
@@ -24,6 +26,7 @@ extern g_tokens
 %define ENTRIES    7
 %define PAGE_X     (PANEL_W + 24)
 %define PLUGIN_Y   (TAB_H + 56)
+%define HIT_RECENT 0x400          ; + number: a file of the recent list
 %define HIT_PLUGIN 0x200          ; + plugin number: its on/off button
 %define TOGGLE_X   (PAGE_X + 190)
 %define TOGGLE_W   88
@@ -41,6 +44,8 @@ s_light:   db "Theme: Light", 0
 s_dark:    db "Theme: Dark", 0
 s_hint:    db "Esc goes back to the document", 0
 s_tips:    db "Keyboard shortcuts", 0
+s_recent:  db "Recent files", 0
+s_nothing: db "Nothing opened yet", 0
 tips_word:
   db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
   db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
@@ -243,14 +248,81 @@ PROC backstage, 48
   cmp dword [page], 0
   jne .plugin_page
   cmp qword [B_CMDS], 0
+  je .recent_list
+  lea r15, [s_recent]
+  BTEXT PAGE_X, TAB_H + 30, r15, TK_INK
+.recent_list:
+  call recent_count
+  mov [B_NAME], eax
+  xor r12d, r12d
+.recent:
+  cmp r12d, [B_NAME]
+  jae .recents_done
+  imul r13d, r12d, 28
+  add r13d, TAB_H + 44            ; this row's top
+  xor r14d, r14d
+  mov eax, [B_MX]
+  sub eax, PAGE_X - 6
+  cmp eax, 446
+  jae .recent_draw
+  mov eax, [B_MY]
+  sub eax, r13d
+  cmp eax, 26
+  jae .recent_draw
+  mov r14d, 1
+  lea eax, [r12 + HIT_RECENT]
+  mov [B_HIT], eax
+.recent_draw:
+  cmp qword [B_CMDS], 0
+  je .recent_next
+  test r14d, r14d
+  jz .recent_text
+  BRECT PAGE_X - 6, r13d, 446, 26, [g_tokens + TK_HOVER * 4]
+.recent_text:
+  mov edi, r12d
+  call recent_get
+  mov r15, rax                    ; the name: after the last slash
+  mov rcx, rax
+.scan:
+  mov al, [rcx]
+  test al, al
+  jz .scanned
+  inc rcx
+  cmp al, '/'
+  je .slash
+  cmp al, 0x5C
+  jne .scan
+.slash:
+  mov r15, rcx
+  jmp .scan
+.scanned:
+  lea ebx, [r13 + 18]
+  BTEXT PAGE_X, ebx, r15, TK_INK
+.recent_next:
+  inc r12d
+  jmp .recent
+.recents_done:
+  mov eax, [B_NAME]
+  test eax, eax
+  jnz .rows_known
+  cmp qword [B_CMDS], 0
+  je .no_files
+  lea r15, [s_nothing]
+  BTEXT PAGE_X, TAB_H + 62, r15, TK_MUTED
+.no_files:
+  mov eax, 1
+.rows_known:
+  imul r12d, eax, 28
+  add r12d, TAB_H + 78            ; where the shortcuts begin
+  cmp qword [B_CMDS], 0
   je .done
   lea r15, [s_tips]
-  BTEXT PAGE_X, TAB_H + 30, r15, TK_INK
+  BTEXT PAGE_X, r12d, r15, TK_INK
+  add r12d, 38
   call ui_profile
   lea rcx, [tip_lists]
   movsxd rax, dword [rcx + rax * 4]   ; (the list is before the table: a negative offset)
   lea r15, [rcx + rax]
-  mov r12d, TAB_H + 68
 .tip:
   cmp byte [r15], 0
   je .tips_done
@@ -371,6 +443,8 @@ PROC ui_backstage_click
   xor dword [page], 1
   jmp .none
 .not_page:
+  cmp eax, HIT_RECENT
+  jae .recent_file
   cmp eax, HIT_PLUGIN
   jae .toggle
   test eax, eax
@@ -383,6 +457,13 @@ PROC ui_backstage_click
   call ui_set_tab
   mov eax, r12d
 .run:
+  EPILOG
+.recent_file:                    ; back to the document, and the program opens the file
+  mov r12d, eax
+  mov dword [page], 0
+  xor edi, edi
+  call ui_set_tab
+  mov eax, r12d
   EPILOG
 .toggle:
   lea edi, [rax - HIT_PLUGIN]

@@ -33,6 +33,8 @@
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
 %include "inc/addin.inc"
+extern recent_watch
+extern recent_copy
 extern g_tokens
 extern g_palette
 extern ui_ribbon
@@ -171,6 +173,7 @@ extern text_find
 %define ACT_NEW    1
 %define ACT_OPEN   2
 %define ACT_CLOSE  3
+%define ACT_RECENT 4              ; open the file in recent_path
 %define FILE_MAX   4200
 %define KIND_TYPING  1
 %define KIND_ERASING 2
@@ -395,6 +398,7 @@ history:    resq 1
 last_kind:  resd 1
 scrolled:   resd 1                ; wheel used: do not follow the cursor
 dragging:   resd 1
+recent_path: resb 4200            ; the file to open from the recent list
 has_window: resd 1
 alignb 8
 local_clip: resq 1                ; stands in for the clipboard without a window
@@ -3342,6 +3346,12 @@ ENDPROC open_dialog
 PROC proceed
   mov ebx, [pending]
   mov dword [pending], ACT_NONE
+  cmp ebx, ACT_RECENT
+  jne .not_recent
+  lea rdi, [recent_path]
+  call load
+  EPILOG
+.not_recent:
   cmp ebx, ACT_NEW
   jne .not_new
   lea rdi, [s_empty]
@@ -5141,6 +5151,19 @@ PROC click
   call ui_backstage_click
   cmp eax, -1
   je .no_backstage
+  cmp eax, UI_RECENT_BASE
+  jb .backstage_command
+  sub eax, UI_RECENT_BASE         ; a file of the recent list
+  mov edi, eax
+  lea rsi, [recent_path]
+  call recent_copy
+  test eax, eax
+  jz .backstage_done
+  mov edi, ACT_RECENT
+  call request
+.backstage_done:
+  EPILOG
+.backstage_command:
   mov edi, eax
   call ribbon_command             ; 0 does nothing
   EPILOG
@@ -6715,6 +6738,13 @@ PROC draw_pages, 16
 ENDPROC draw_pages
 
 PROC redraw
+  cmp dword [has_window], 0
+  je .not_noted
+  cmp dword [offscreen], 0
+  jne .not_noted
+  mov rdi, [filename]
+  call recent_watch
+.not_noted:
   call surface_now
   mov ecx, [rax + SF_W]
   mov [view_w], ecx
