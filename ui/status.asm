@@ -127,7 +127,7 @@ PROC ui_status, 64
 
 .ime:
   mov dword [S_X], 4
-  test dword [S_FLAGS], 2         ; compact: the button at the right, nothing else
+  test dword [S_FLAGS], 2 | 4     ; compact: the button at the right
   jz .ime_here
   mov eax, [S_W]
   sub eax, IME_W + 4
@@ -161,6 +161,8 @@ PROC ui_status, 64
   mov edx, [S_TOP]
   add edx, 17
   call status_text
+  test dword [S_FLAGS], 4         ; compact with zoom: the slider left of the button
+  jnz .zoom
   test dword [S_FLAGS], 2
   jnz .done
 
@@ -168,6 +170,10 @@ PROC ui_status, 64
   ; the percentage
   mov eax, [S_W]
   sub eax, PCT_W
+  test dword [S_FLAGS], 4
+  jz .placed
+  sub eax, IME_W + 8
+.placed:
   mov [S_X], eax
   cmp qword [S_CMDS], 0
   je .plus

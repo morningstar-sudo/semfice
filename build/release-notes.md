@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` zoom** (status bar, 75% to 200%): column widths, row heights and cell text scale together;
+the file keeps the sheet's own sizes, and printing/PDF ignore the zoom.
+
 **`excel` text size per cell** (Home tab, Larger/Smaller text): four steps (11, 14, 18, 24 px), the row grows to fit;
 wrapped text uses the cell's size. Style bits 0x600000, so such files cannot be read by earlier versions.
 

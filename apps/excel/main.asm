@@ -203,6 +203,7 @@ extern g_tokens
 %define ACT_CLOSE  3
 
 section .rodata
+zoom_steps:  dd 75, 100, 125, 150, 200
 size_px:     dd 14, 11, 18, 24      ; text sizes by CS_SIZE
 size_order:  dd 1, 0, 2, 3          ; small, usual, large, huge: value <-> place
 app_suffix:  db " - semfice excel", 0
@@ -267,6 +268,7 @@ anc_row:     resd 1               ; other corner of the selection
 anc_col:     resd 1
 top_row:     resd 1
 merge_box:   resd 4
+zoom_index:  resd 1               ; -1..3: 75% .. 200%, 0 is 100%
 frozen_rows: resd 1               ; see SROW
 frozen_cols: resd 1
 left_col:    resd 1
@@ -580,13 +582,48 @@ PROC grid_cols                    ; -> eax: slots of columns that fit, whole (>=
   EPILOG
 ENDPROC grid_cols
 
-; height_of(edi=row) -> eax
-PROC height_of
+; The zoom changes what is on the screen, never what the sheet holds: width_raw and
+; height_raw are the sheet's own numbers, width_of and height_of what is drawn.
+%macro ZOOM_PCT 0                 ; -> ecx=percent (100 when printing); clobbers rdx
+  mov ecx, 100
+  cmp dword [printing], 0
+  jne %%done
+  movsxd rdx, dword [zoom_index]
+  lea rcx, [zoom_steps]
+  mov ecx, [rcx + rdx * 4 + 4]
+%%done:
+%endmacro
+%macro ZOOMED 0                   ; eax = eax * percent / 100
+  ZOOM_PCT
+  imul eax, ecx
+  add eax, 50
+  mov ecx, 100
+  xor edx, edx
+  div ecx
+%endmacro
+PROC height_raw
   mov esi, edi
   mov rdi, [sheet]
   call sheet_height
   EPILOG
+ENDPROC height_raw
+
+; height_of(edi=row) -> eax, as drawn
+PROC height_of
+  call height_raw
+  ZOOMED
+  EPILOG
 ENDPROC height_of
+
+; unzoom_px(edi=pixels on the screen) -> eax=the same in the sheet's own numbers
+PROC unzoom_px
+  ZOOM_PCT
+  mov eax, edi
+  imul eax, eax, 100
+  cdq
+  idiv ecx
+  EPILOG
+ENDPROC unzoom_px
 
 ; row_y(edi=row >= top_row) -> eax=its top edge on screen; stops once past the
 ; window
@@ -610,11 +647,17 @@ PROC row_y
   EPILOG
 ENDPROC row_y
 
-; width_of(edi=column) -> eax
-PROC width_of
+PROC width_raw
   mov esi, edi
   mov rdi, [sheet]
   call sheet_width
+  EPILOG
+ENDPROC width_raw
+
+; width_of(edi=column) -> eax, as drawn
+PROC width_of
+  call width_raw
+  ZOOMED
   EPILOG
 ENDPROC width_of
 
@@ -2860,11 +2903,28 @@ PROC draw_ime_button
   mov esi, [view_w]
   mov edx, [view_h]
   mov ecx, [ime]
-  xor r8d, r8d
-  mov r9d, 2
+  mov r8d, [zoom_index]
+  inc r8d
+  mov r9d, 6
   call ui_status
   EPILOG
 ENDPROC draw_ime_button
+
+; status_hit(edi=x, esi=y) -> eax=what the status bar has there (see ui_status)
+PROC status_hit
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_pointer
+  xor edi, edi
+  mov esi, [view_w]
+  mov edx, [view_h]
+  mov ecx, [ime]
+  mov r8d, [zoom_index]
+  inc r8d
+  mov r9d, 6
+  call ui_status
+  EPILOG
+ENDPROC status_hit
 
 ; fit_column(edi=column): as wide as its widest text (of the first 5000 rows)
 PROC fit_column, 16
@@ -3451,6 +3511,7 @@ PROC reset_state
   mov [cur_col], eax
   mov [anc_row], eax
   mov [anc_col], eax
+  mov [zoom_index], eax
   mov [frozen_rows], eax          ; what the file froze, if it did
   mov [frozen_cols], eax
   mov rcx, [sheet]
@@ -3732,6 +3793,8 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_SORT_ZA, .sort_za
   ON CMD_THEME, .theme
   ON CMD_IME, .ime
+  ON CMD_ZOOMIN, .zoom_in
+  ON CMD_ZOOMOUT, .zoom_out
   EPILOG
 .copy:
   call commit
@@ -3892,6 +3955,17 @@ PROC command                      ; edi=CMD_* or tab
   mov edi, eax
   xor edi, 1
   call ui_set_theme
+  EPILOG
+.zoom_in:
+  cmp dword [zoom_index], 3
+  jge .zoom_done
+  inc dword [zoom_index]
+.zoom_done:
+  EPILOG
+.zoom_out:
+  cmp dword [zoom_index], -1
+  jle .zoom_done
+  dec dword [zoom_index]
   EPILOG
 .ime:
   mov eax, [ime]
@@ -4303,11 +4377,18 @@ PROC pointer_down
   sub eax, STATUS_H
   cmp r13d, eax
   jl .above_bar
-  mov eax, [view_w]
-  sub eax, IME_BUTTON_W + 4
-  cmp r12d, eax
-  jl .tabs_area
-  mov edi, CMD_IME                ; the input method button
+  mov edi, r12d
+  mov esi, r13d
+  call status_hit                 ; the input method button, the zoom
+  test eax, eax
+  jz .tabs_area
+  cmp eax, UI_ZOOM_BASE
+  jb .status_command
+  sub eax, UI_ZOOM_BASE + 1
+  mov [zoom_index], eax
+  EPILOG
+.status_command:
+  mov edi, eax
   call command
   EPILOG
 .tabs_area:
@@ -4484,8 +4565,10 @@ PROC drag_to
 .not_scroll:
   cmp dword [sizing_row], 0
   je .not_row
-  mov edx, esi
-  sub edx, [size_left]
+  mov edi, esi
+  sub edi, [size_left]
+  call unzoom_px
+  mov edx, eax
   mov rdi, [sheet]
   mov esi, [sizing_row]
   dec esi
@@ -4495,8 +4578,9 @@ PROC drag_to
 .not_row:
   cmp dword [sizing], 0
   je .selecting
-  mov edx, edi
-  sub edx, [size_left]
+  sub edi, [size_left]
+  call unzoom_px
+  mov edx, eax
   mov rdi, [sheet]
   mov esi, [sizing]
   dec esi
@@ -4775,7 +4859,7 @@ PROC wrap_fit, 64
   jz .next
   mov [LOC + 24], rax
   mov edi, r13d
-  call width_of
+  call width_raw
   mov ecx, eax
   sub ecx, 8
   lea rdi, [cell_buf]
@@ -4990,6 +5074,7 @@ PROC draw_cell, 112
 .face:
   mov edi, [DC_STYLE]
   call style_px
+  ZOOMED
   mov ecx, [DC_STYLE]
   and ecx, CS_BOLD | CS_ITALIC
   shl ecx, 16
