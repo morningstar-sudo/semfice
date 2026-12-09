@@ -133,6 +133,9 @@ ic_slide_down:
 ic_add_text:
   db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
   db 10, 3, 2, 4, 5, 8, 1, 2, 7, 6, 2, 6, 0
+ic_borders:
+  db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
+  db 10, 2, 8, 3, 1, 10, 2, 2, 7, 12, 1, 0
 ic_add_rect:
   db 1, 2, 1, 3, 14, 1, 2, 1, 12, 14, 1, 2, 1, 4, 1, 8, 2, 14, 4, 1
   db 8, 0
@@ -195,7 +198,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 89
+%define ICON_COMMANDS 90
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -286,3 +289,4 @@ icon_of:                          ; by command
   dw 0
   dw 0
   dw ic_add_round - icons
+  dw ic_borders - icons

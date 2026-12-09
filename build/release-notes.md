@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` cells:** underline and borders (Format tab). Files that use them cannot be opened by
+earlier versions.
+
 **Input method button** (`EN`, `VI - Telex`, `VI - VNI`) at the right of the status bar of
 `excel` and `slides` too.
 

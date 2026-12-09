@@ -67,6 +67,7 @@ s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
+s_borders:  db "Borders", 0
 s_picture_w: db "Picture", 0
 g_insert_w: db "Insert", 0
 s_paper:    db "Paper", 0
@@ -74,7 +75,7 @@ s_fontmenu: db "Font", 0
 s_addins:   db "Add-ins", 0
 s_margins:  db "Margins", 0
 g_page:     db "Page", 0
-s_general:  db "General", 0
+s_general:  db "Gen", 0
 s_fixed:    db "0.00", 0
 s_commas:   db "#,##0", 0
 s_percent:  db "0%", 0
@@ -192,6 +193,8 @@ sheet_home:
 sheet_format:
   ITEM R_BUTTON, CMD_BOLD, s_bold_cell
   ITEM R_BUTTON, CMD_ITALIC, s_italic_cell
+  ITEM R_BUTTON, CMD_UNDERLINE, s_under
+  ITEM R_BUTTON, CMD_BORDERS, s_borders
   ITEM R_BUTTON, CMD_LEFT, s_left
   ITEM R_BUTTON, CMD_CENTER, s_center
   ITEM R_BUTTON, CMD_RIGHT, s_right

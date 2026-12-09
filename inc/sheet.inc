@@ -64,7 +64,9 @@
 %define CS_COLOUR  0x70           ; text colour 0..7
 %define CS_FILL    0x380          ; background 0 (none)..7
 %define CS_FORMAT  0x3FC00        ; bits 10..17: see number_styled (kind, digits)
-%define CS_ALL     0x3FFFF
+%define CS_UNDER   0x40000        ; underlined text
+%define CS_BORDER  0x80000        ; a thin line round the cell
+%define CS_ALL     0xFFFFF
 
 ; formula record
 %define F_ROW      0

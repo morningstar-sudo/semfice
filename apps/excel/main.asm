@@ -3517,6 +3517,8 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_SUM, .sum
   ON CMD_BOLD, .bold
   ON CMD_ITALIC, .italic
+  ON CMD_UNDERLINE, .underline
+  ON CMD_BORDERS, .borders
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
   ON CMD_RIGHT, .right
@@ -3581,6 +3583,14 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .italic:
   mov edi, CS_ITALIC
+  call toggle_style
+  EPILOG
+.underline:
+  mov edi, CS_UNDER
+  call toggle_style
+  EPILOG
+.borders:
+  mov edi, CS_BORDER
   call toggle_style
   EPILOG
 .left:
@@ -4436,6 +4446,22 @@ PROC draw_cell, 112
   mov ebx, [rax + rbx * 4]
   RECT r14d, r15d, [DC_W], [DC_H], ebx
 .content:
+  test dword [DC_STYLE], CS_BORDER
+  jz .no_border
+  mov ebx, [g_tokens + TK_INK * 4]
+  lea eax, [r15 + 1]             ; the top and left lines lie inside: the headers
+  RECT r14d, eax, [DC_W], 1, ebx   ; are drawn over the cell's own edge
+  mov eax, r15d
+  add eax, [DC_H]
+  dec eax
+  RECT r14d, eax, [DC_W], 1, ebx
+  lea eax, [r14 + 1]
+  RECT eax, r15d, 1, [DC_H], ebx
+  mov eax, r14d
+  add eax, [DC_W]
+  dec eax
+  RECT eax, r15d, 1, [DC_H], ebx
+.no_border:
   mov rdi, [sheet]
   mov esi, r12d
   mov edx, r13d
@@ -4544,6 +4570,18 @@ PROC draw_cell, 112
   sub ecx, ROW_H - 16
   mov r8d, [DC_INK]
   call draw_str
+  test dword [DC_STYLE], CS_UNDER
+  jz .not_underlined
+  lea rdi, [cell_buf]
+  mov rsi, rbx
+  mov edx, [DC_SIZE]
+  call text_measure
+  mov ecx, eax
+  mov edx, r15d                   ; a line two pixels under the text
+  add edx, [DC_H]
+  sub edx, ROW_H - 18
+  RECT [DC_X], edx, ecx, 1, [DC_INK]
+.not_underlined:
   mov rdi, [cmds]
   mov esi, FONT
   call cmd_font_size

@@ -77,6 +77,7 @@
 %define CMD_DEC_MORE   86
 %define CMD_DEC_LESS   87
 %define CMD_ADD_ROUND  88          ; Slides: rounded rectangle
+%define CMD_BORDERS    89          ; Excel: lines round the cells
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
