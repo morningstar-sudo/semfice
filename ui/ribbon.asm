@@ -353,6 +353,9 @@ view_sheet:
   ITEM R_GROUP, 0, g_typing
   ITEM R_END, 0, s_view
 view_slides:
+  ITEM R_BUTTON, CMD_XFIND, s_find
+  ITEM R_BUTTON, CMD_XREPLACE, s_replace
+  ITEM R_GROUP, 0, g_search
   ITEM R_BUTTON, CMD_NEXT_FONT, s_next_font
   ITEM R_GROUP, 0, g_fontfam
 %assign i 0

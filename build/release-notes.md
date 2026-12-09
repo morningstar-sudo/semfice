@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` find and replace** (Ctrl+F, Ctrl+H, or the two buttons on the View tab): the bar over the left of the status bar works as in Excel. Enter goes to the
+next object (slide by slide, round to the first) whose text has the words, case ignored for A-Z; with Ctrl+H, Tab switches to the replacement,
+Enter replaces in the chosen object and goes on, Ctrl+A replaces in every object as one undo step, Esc closes.
+
 **`word` web addresses**: an address that begins with http:// or https:// is underlined in blue, and Ctrl+click opens it in the browser
 (Windows: `ShellExecuteW`; Linux: `xdg-open`). Brackets, quotes and punctuation round an address are not part of it. Only http and https
 addresses are ever opened. Nothing is stored: any address typed or pasted in the text is one.

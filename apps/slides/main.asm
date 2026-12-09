@@ -266,6 +266,15 @@ obj_clip:    resb 32              ; the copied object
 obj_clip_text: resq 1             ; its text, on the heap
 obj_clip_len: resq 1
 obj_clip_valid: resd 1
+find_bar:    resd 1               ; 0 closed, 1 find, 2 find and replace
+find_field:  resd 1               ; 0 the text to find, 1 its replacement
+find_len:    resd 1
+repl_len:    resd 1
+bar_x:       resd 1
+find_text:   resb 64
+repl_text:   resb 64
+find_msg:    resb 64
+find_dst:    resb MAX_TEXT + 64
 deck_bg:     resd 1               ; background of every slide: 0 white, else a light colour 1..7
 current:     resd 1
 selected:    resd 1               ; object index or -1
@@ -1637,6 +1646,12 @@ ENDPROC delete_text
 PROC type_char, 16
   mov r12d, edi
   call fontmenu_close
+  cmp dword [find_bar], 0
+  je .no_find_bar
+  mov edi, r12d
+  call find_char
+  EPILOG
+.no_find_bar:
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -2510,6 +2525,10 @@ PROC command
   ON CMD_THEME, .theme
   ON CMD_IME, .ime
   ON CMD_ZOOMIN, .zoom_in
+  ON CMD_FIND, .find_open
+  ON CMD_REPLACE, .replace_open
+  ON CMD_XFIND, .find_open
+  ON CMD_XREPLACE, .replace_open
   ON CMD_COPY, .copy
   ON CMD_CUT, .cut
   ON CMD_PASTE, .paste
@@ -2533,6 +2552,18 @@ PROC command
   jae .done
   mov edi, eax
   call set_colour
+  EPILOG
+.find_open:
+  call leave_text
+  mov dword [find_bar], 1
+  mov dword [find_field], 0
+  mov qword [message], 0
+  EPILOG
+.replace_open:
+  call leave_text
+  mov dword [find_bar], 2
+  mov dword [find_field], 0
+  mov qword [message], 0
   EPILOG
 .copy:
   call copy_object
@@ -2776,14 +2807,18 @@ LEAF ctrl_command
 section .rodata
 s_nofont:   db "This font is not on this computer: showing Noto Sans", 0
 s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
+s_find_label: db "Find: ", 0
+s_repl_label: db "Replace with: ", 0
+s_not_found: db "Not found", 0
+s_changed:  db " objects changed", 0
 hint_text:   db "Click to add text"
 %define HINT_LEN 17
 bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
 zoom_steps:  dd 75, 100, 125, 150, 200
-shortcut_letters:  db "MDBQLRNOSZYTEPJCXV", 0
+shortcut_letters:  db "MDBQLRNOSZYTEPJCXVFH", 0
 shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
                    db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME, CMD_EXPORT
-                   db CMD_SLIDE_DUP, CMD_COPY, CMD_CUT, CMD_PASTE
+                   db CMD_SLIDE_DUP, CMD_COPY, CMD_CUT, CMD_PASTE, CMD_FIND, CMD_REPLACE
 section .text
 
 ; key(edi=K_* or letter, esi=modifiers)
@@ -2791,6 +2826,14 @@ PROC key
   mov r12d, edi
   mov r13d, esi
   call fontmenu_close
+  cmp dword [find_bar], 0
+  je .no_find_bar
+  mov edi, r12d
+  mov esi, r13d
+  call find_key
+  test eax, eax
+  jnz .done
+.no_find_bar:
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -3719,6 +3762,514 @@ LEAF release
   mov rdi, [cmds]
   call cmd_rect
 %endmacro
+
+; match_here(rdi=text) -> eax=1 if the text starts with what is being found, ignoring
+; the case of the letters A-Z
+LEAF match_here
+  mov ecx, [find_len]
+  lea rdx, [find_text]
+  xor r8d, r8d
+.next:
+  cmp r8d, ecx
+  jae .yes
+  movzx eax, byte [rdi + r8]
+  movzx r9d, byte [rdx + r8]
+  lea r10d, [rax - 'A']
+  cmp r10d, 25
+  ja .a
+  or eax, 32
+.a:
+  lea r10d, [r9 - 'A']
+  cmp r10d, 25
+  ja .b
+  or r9d, 32
+.b:
+  cmp eax, r9d
+  jne .no
+  inc r8d
+  jmp .next
+.yes:
+  mov eax, 1
+  ret
+.no:
+  xor eax, eax
+  ret
+
+; contains_find(rdi=text, rsi=length) -> eax=1 if what is being found is in it
+PROC contains_find
+  mov r12, rdi
+  mov r13, rsi
+  mov eax, [find_len]
+  test eax, eax
+  jz .no
+  sub r13, rax
+  jb .no
+  xor r14d, r14d
+.try:
+  lea rdi, [r12 + r14]
+  call match_here
+  test eax, eax
+  jnz .yes
+  inc r14
+  cmp r14, r13
+  jbe .try
+.no:
+  xor eax, eax
+  EPILOG
+.yes:
+  mov eax, 1
+  EPILOG
+ENDPROC contains_find
+
+; replace_in(rdi=text, rsi=length) -> rax=length of the new text in find_dst, edx=replacements
+PROC replace_in
+  mov r12, rdi
+  mov r13, rsi
+  xor r14d, r14d
+  xor r15d, r15d
+  xor ebx, ebx
+.scan:
+  cmp r14, r13
+  jae .done
+  mov eax, [find_len]
+  test eax, eax
+  jz .copy
+  lea rcx, [r14 + rax]
+  cmp rcx, r13
+  ja .copy
+  lea rdi, [r12 + r14]
+  call match_here
+  test eax, eax
+  jz .copy
+  mov ecx, [repl_len]
+  lea rax, [r15 + rcx]
+  cmp rax, MAX_TEXT
+  ja .copy
+  lea rdi, [find_dst]
+  add rdi, r15
+  lea rsi, [repl_text]
+  rep movsb
+  mov eax, [repl_len]
+  add r15, rax
+  mov eax, [find_len]
+  add r14, rax
+  inc ebx
+  jmp .scan
+.copy:
+  cmp r15, MAX_TEXT
+  jae .done
+  mov al, [r12 + r14]
+  lea rcx, [find_dst]
+  mov [rcx + r15], al
+  inc r15
+  inc r14
+  jmp .scan
+.done:
+  mov rax, r15
+  mov edx, ebx
+  EPILOG
+ENDPROC replace_in
+
+; set_object_text(rdi=object, rsi=text, rdx=length): all of its text replaced
+PROC set_object_text
+  mov rbx, rdi
+  mov r12, rsi
+  mov r13, rdx
+  cmp r13, MAX_TEXT
+  ja .done
+  mov rdi, [rbx + O_TEXT]
+  call pt_length
+  test rax, rax
+  jz .insert
+  mov rdx, rax
+  mov rdi, [rbx + O_TEXT]
+  xor esi, esi
+  call pt_delete
+.insert:
+  test r13, r13
+  jz .done
+  mov rdi, [rbx + O_TEXT]
+  xor esi, esi
+  mov rdx, r12
+  mov rcx, r13
+  xor r8d, r8d
+  call pt_insert
+.done:
+  EPILOG
+ENDPROC set_object_text
+
+; find_next() -> eax=1 if it went to the next object, after the chosen one (slide by slide),
+; round to the first, whose text has what is being found
+PROC find_next, 32
+  call leave_text
+  cmp dword [find_len], 0
+  je .none
+  mov eax, [current]
+  shl eax, 10
+  add eax, [selected]             ; where it is now (the chosen object, -1 for none)
+  mov r14d, eax
+  mov dword [LOC], 0x7FFFFFFF     ; the first after it
+  mov dword [LOC + 4], 0x7FFFFFFF ; the first of all
+  xor r12d, r12d                  ; slide
+.slide:
+  cmp r12d, [deck_count]
+  jae .picked
+  lea rax, [deck]
+  mov r15, [rax + r12 * 8]
+  xor r13d, r13d                  ; object
+.object:
+  cmp r13d, [r15 + S_COUNT]
+  jae .next_slide
+  mov eax, r13d
+  shl eax, 5
+  lea rdi, [r15 + rax + S_OBJ]
+  cmp dword [rdi + O_TYPE], T_PICTURE
+  je .next_object
+  call text_of                    ; into scratch
+  lea rdi, [scratch]
+  mov rsi, rax
+  call contains_find
+  test eax, eax
+  jz .next_object
+  mov eax, r12d
+  shl eax, 10
+  add eax, r13d
+  cmp eax, [LOC + 4]
+  jge .not_first
+  mov [LOC + 4], eax
+.not_first:
+  cmp eax, r14d
+  jle .next_object
+  cmp eax, [LOC]
+  jge .next_object
+  mov [LOC], eax
+.next_object:
+  inc r13d
+  jmp .object
+.next_slide:
+  inc r12d
+  jmp .slide
+.picked:
+  mov eax, [LOC]
+  cmp eax, 0x7FFFFFFF
+  jne .go
+  mov eax, [LOC + 4]
+  cmp eax, 0x7FFFFFFF
+  je .none
+.go:
+  mov r13d, eax
+  and r13d, 1023                  ; the object
+  shr eax, 10
+  mov edi, eax
+  call show_slide
+  mov [selected], r13d
+  mov qword [message], 0
+  mov eax, 1
+  EPILOG
+.none:
+  lea rax, [s_not_found]
+  mov [message], rax
+  xor eax, eax
+  EPILOG
+ENDPROC find_next
+
+; replace_current(): in the chosen object, then on to the next
+PROC replace_current
+  call leave_text
+  cmp dword [find_len], 0
+  je .done
+  call chosen
+  test rax, rax
+  jz .next
+  mov rbx, rax
+  mov rdi, rax
+  call text_of
+  mov r12, rax
+  lea rdi, [scratch]
+  mov rsi, rax
+  call contains_find
+  test eax, eax
+  jz .next
+  mov edi, KIND_OTHER
+  call checkpoint
+  lea rdi, [scratch]
+  mov rsi, r12
+  call replace_in
+  test edx, edx
+  jz .next
+  mov rdi, rbx
+  lea rsi, [find_dst]
+  mov rdx, rax
+  call set_object_text
+.next:
+  call find_next
+.done:
+  EPILOG
+ENDPROC replace_current
+
+; replace_all(): in every object, as one undo step
+PROC replace_all
+  call leave_text
+  cmp dword [find_len], 0
+  je .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  xor r14d, r14d                  ; objects changed
+  xor r12d, r12d
+.slide:
+  cmp r12d, [deck_count]
+  jae .finished
+  lea rax, [deck]
+  mov r15, [rax + r12 * 8]
+  inc r12d
+  xor r13d, r13d
+.object:
+  cmp r13d, [r15 + S_COUNT]
+  jae .slide
+  mov eax, r13d
+  shl eax, 5
+  lea rbx, [r15 + rax + S_OBJ]
+  inc r13d
+  cmp dword [rbx + O_TYPE], T_PICTURE
+  je .object
+  mov rdi, rbx
+  call text_of
+  mov rsi, rax
+  lea rdi, [scratch]
+  call replace_in
+  test edx, edx
+  jz .object
+  mov rdi, rbx
+  lea rsi, [find_dst]
+  mov rdx, rax
+  call set_object_text
+  inc r14d
+  jmp .object
+.finished:
+  test r14d, r14d
+  jz .nothing
+  lea rdi, [find_msg]
+  mov esi, r14d
+  call fmt_dec
+  mov rdi, rax
+  lea rsi, [s_changed]
+  call str_append
+  lea rax, [find_msg]
+  mov [message], rax
+  EPILOG
+.nothing:
+  lea rax, [s_not_found]
+  mov [message], rax
+.done:
+  EPILOG
+ENDPROC replace_all
+
+; find_char(edi=codepoint): typing into the bar
+PROC find_char, 16
+  cmp edi, 9
+  jne .not_tab
+  cmp dword [find_bar], 2
+  jne .done
+  xor dword [find_field], 1
+  EPILOG
+.not_tab:
+  cmp edi, 32
+  jb .done
+  lea rsi, [LOC]
+  call utf8_encode
+  test eax, eax
+  jz .done
+  mov ecx, eax
+  lea rdx, [find_text]
+  lea r8, [find_len]
+  cmp dword [find_field], 0
+  je .field
+  lea rdx, [repl_text]
+  lea r8, [repl_len]
+.field:
+  mov eax, [r8]
+  lea r9d, [rax + rcx]
+  cmp r9d, 60
+  ja .done
+  lea rdi, [rdx + rax]
+  lea rsi, [LOC]
+  rep movsb
+  mov [r8], r9d
+  mov qword [message], 0
+.done:
+  EPILOG
+ENDPROC find_char
+
+; find_key(edi=key, esi=modifiers) -> eax=1 if the bar took it
+PROC find_key
+  cmp edi, K_ESCAPE
+  jne .not_escape
+  mov dword [find_bar], 0
+  mov qword [message], 0
+  mov eax, 1
+  EPILOG
+.not_escape:
+  cmp edi, K_BACK
+  jne .not_back
+  lea r8, [find_len]
+  lea rdx, [find_text]
+  cmp dword [find_field], 0
+  je .have
+  lea r8, [repl_len]
+  lea rdx, [repl_text]
+.have:
+  mov eax, [r8]
+.back:
+  test eax, eax
+  jz .backed
+  dec eax
+  test eax, eax
+  jz .backed
+  movzx ecx, byte [rdx + rax]
+  and ecx, 0xC0
+  cmp ecx, 0x80
+  je .back
+.backed:
+  mov [r8], eax
+  mov eax, 1
+  EPILOG
+.not_back:
+  cmp edi, K_ENTER
+  jne .not_enter
+  cmp dword [find_bar], 2
+  jne .next_one
+  cmp dword [find_field], 1
+  jne .next_one
+  call replace_current
+  mov eax, 1
+  EPILOG
+.next_one:
+  call find_next
+  mov eax, 1
+  EPILOG
+.not_enter:
+  test esi, MOD_CTRL
+  jz .no
+  cmp edi, 'A'
+  jne .no
+  cmp dword [find_bar], 2
+  jne .no
+  call replace_all
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC find_key
+
+; bar_segment(rdi=label, rsi=text, edx=its length, ecx=1 if it has the caret)
+PROC bar_segment
+  mov r12, rdi
+  mov r13, rsi
+  mov r14d, edx
+  mov r15d, ecx
+  xor ebx, ebx
+.label_length:
+  cmp byte [r12 + rbx], 0
+  je .have_label
+  inc ebx
+  jmp .label_length
+.have_label:
+  mov rdi, [cmds]
+  mov esi, [bar_x]
+  mov edx, [view_h]
+  sub edx, 7
+  mov rcx, r12
+  mov r8, rbx
+  mov r9d, [g_tokens + TK_STATUS_INK * 4]
+  call cmd_text
+  mov rdi, r12
+  mov rsi, rbx
+  mov edx, 12
+  call text_measure
+  lea eax, [rax + 4]
+  add [bar_x], eax
+  mov rdi, [cmds]
+  mov esi, [bar_x]
+  mov edx, [view_h]
+  sub edx, 7
+  mov rcx, r13
+  mov r8d, r14d
+  mov r9d, [g_tokens + TK_STATUS_INK * 4]
+  call cmd_text
+  mov rdi, r13
+  mov esi, r14d
+  mov edx, 12
+  call text_measure
+  add [bar_x], eax
+  test r15d, r15d
+  jz .gap
+  mov ebx, [view_h]
+  sub ebx, STATUS_H - 5
+  mov eax, [bar_x]
+  inc eax
+  RECT eax, ebx, 2, STATUS_H - 10, [g_tokens + TK_STATUS_INK * 4]
+.gap:
+  add dword [bar_x], 28
+  EPILOG
+ENDPROC bar_segment
+
+; draw_find_bar(): over the left of the status bar
+PROC draw_find_bar
+  cmp dword [find_bar], 0
+  je .done
+  mov ebx, [view_h]
+  sub ebx, STATUS_H
+  mov eax, [view_w]
+  sub eax, 330
+  RECT 0, ebx, eax, STATUS_H, [g_tokens + TK_STATUS * 4]
+  mov rdi, [cmds]
+  mov esi, 12
+  call cmd_font_size
+  mov dword [bar_x], 12
+  lea rdi, [s_find_label]
+  lea rsi, [find_text]
+  mov edx, [find_len]
+  xor ecx, ecx
+  cmp dword [find_field], 0
+  jne .field_one
+  mov ecx, 1
+.field_one:
+  call bar_segment
+  cmp dword [find_bar], 2
+  jne .message
+  lea rdi, [s_repl_label]
+  lea rsi, [repl_text]
+  mov edx, [repl_len]
+  xor ecx, ecx
+  cmp dword [find_field], 1
+  jne .replace_segment
+  mov ecx, 1
+.replace_segment:
+  call bar_segment
+.message:
+  mov r12, [message]
+  test r12, r12
+  jz .done
+  xor ebx, ebx
+.message_length:
+  cmp byte [r12 + rbx], 0
+  je .message_known
+  inc ebx
+  jmp .message_length
+.message_known:
+  mov rdi, [cmds]
+  mov esi, [bar_x]
+  mov edx, [view_h]
+  sub edx, 7
+  mov rcx, r12
+  mov r8, rbx
+  mov r9d, [g_tokens + TK_STATUS_INK * 4]
+  call cmd_text
+.done:
+  EPILOG
+ENDPROC draw_find_bar
+
 
 ; draw_text(rdi=params): wrapped text of one object
 ; params: length, x, y, width, px, colour, caret (-1 none)  (dwords)
@@ -4851,6 +5402,7 @@ PROC redraw
   mov esi, [view_w]
   call ui_ribbon
   call draw_status
+  call draw_find_bar
   call draw_notes
   call draw_ime_button
   mov rdi, [cmds]

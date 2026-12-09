@@ -856,3 +856,56 @@ def test_copy_and_paste_while_typing(tmp_path):
     assert [o["text"] for o in cut] == [""]
     again = edit(tmp_path, new_box + "ab" + ctrl("x") + "c" + ctrl("v"), build([[]]))[0]
     assert [o["text"] for o in again] == ["cab"]
+
+
+# ------------------------------------------------------------- find and replace
+ESC = "\x1f"
+
+
+def find_deck():
+    return build([[dict(text="Budget plan", x=50, y=50), dict(type=RECT, text="other", x=300, y=50)],
+                  [dict(text="plan B"), dict(text="Planning ahead", x=40, y=200)],
+                  [dict(text="nothing here")]])
+
+
+def test_find_goes_to_the_next_object_and_wraps(tmp_path):
+    keys = ctrl("f") + "plan" + "\n" + ESC + DEL                     # the first match is "Budget plan"
+    deck = edit(tmp_path, keys, find_deck())
+    assert [o["text"] for o in deck[0]] == ["other"]
+    keys = ctrl("f") + "PLAN" + "\n\n\n" + ESC + DEL                   # case does not matter; the third match
+    deck = edit(tmp_path, keys, find_deck())
+    assert [o["text"] for o in deck[1]] == ["plan B"]
+    keys = ctrl("f") + "plan" + "\n" * 4 + ESC + DEL                   # past the last one: round to the first
+    assert [o["text"] for o in edit(tmp_path, keys, find_deck())[0]] == ["other"]
+
+
+def test_nothing_found_changes_nothing(tmp_path):
+    keys = ctrl("f") + "zzz" + "\n" + ESC + DEL
+    assert edit(tmp_path, keys, find_deck()) == parse(find_deck())
+
+
+def test_replace_one_by_one_and_all_with_undo(tmp_path):
+    keys = ctrl("h") + "plan" + "\t" + "PLAN" + "\n\n" + ESC          # find the first, replace it
+    deck = edit(tmp_path, keys, find_deck())
+    assert [o["text"] for o in deck[0]] == ["Budget PLAN", "other"]
+    assert deck[1][0]["text"] == "plan B"
+    keys = ctrl("h") + "plan" + "\t" + "X" + ctrl("a") + ESC
+    deck = edit(tmp_path, keys, find_deck())
+    assert [[o["text"] for o in slide] for slide in deck] == [["Budget X", "other"], ["X B", "Xning ahead"], ["nothing here"]]
+    assert edit(tmp_path, keys + ctrl("z"), find_deck()) == parse(find_deck())        # one undo step
+
+
+def test_backspace_edits_the_bar_and_the_ribbon_buttons_open_it(ui, tmp_path):  # noqa: F811
+    keys = ctrl("f") + "plax" + BACK + "n" + "\n" + ESC + DEL
+    assert [o["text"] for o in edit(tmp_path, keys, find_deck())[0]] == ["other"]
+    ui.of_ui_set_profile.argtypes = [ctypes.c_int]
+    ui.of_ui_set_profile(1)
+    ui.of_ui_set_tab(0)
+    tab = [(x, 12) for x in range(0, 960, 2) if ui.of_ui_ribbon(None, 960, x, 12) == 0x102][0]
+    ui.of_ui_set_tab(2)
+    points = [(x, y) for y in range(28, 76, 4) for x in range(0, 960, 2) if ui.of_ui_ribbon(None, 960, x, y) == 114]
+    ui.of_ui_set_profile(0)
+    ui.of_ui_set_tab(0)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    find = pointer("", *tab) + RELEASE + pointer("", (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2) + RELEASE
+    assert [o["text"] for o in edit(tmp_path, find + "plan" + "\n" + ESC + DEL, find_deck())[0]] == ["other"]
