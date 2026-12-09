@@ -398,6 +398,11 @@ profile:    resd 1                ; 0 word, 1 slides, 2 spreadsheet
 
 section .text
 
+; ui_profile() -> eax=0 word, 1 slides, 2 spreadsheet
+LEAF ui_profile
+  mov eax, [profile]
+  ret
+
 ; ui_set_profile(edi=0 word, 1 slides, 2 spreadsheet)
 LEAF ui_set_profile
   mov eax, 2

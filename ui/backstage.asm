@@ -12,6 +12,7 @@ extern ui_ribbon
 extern ui_set_tab
 extern ui_tab
 extern ui_theme
+extern ui_profile
 extern addin_name
 extern addin_disabled
 extern store_settings
@@ -39,6 +40,37 @@ s_plugins: db "Plugins", 0
 s_light:   db "Theme: Light", 0
 s_dark:    db "Theme: Dark", 0
 s_hint:    db "Esc goes back to the document", 0
+s_tips:    db "Keyboard shortcuts", 0
+tips_word:
+  db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
+  db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
+  db "Ctrl+A Select all   Ctrl+F Find   Ctrl+H Replace (Tab: next field)", 0
+  db "Ctrl+B Bold   Ctrl+I Italic   Ctrl+U Underline   Ctrl+G Larger   Ctrl+K Smaller", 0
+  db "Ctrl+L Left   Ctrl+M Centre   Ctrl+R Right   Ctrl+J Justify", 0
+  db "Ctrl+Enter Page break   Tab at the start of a line: indent", 0
+  db "Tab inside a table moves to the next cell", 0
+  db "Ctrl+E Vietnamese input (Telex, VNI)   Ctrl+T Light / dark", 0
+  db 0
+tips_slides:
+  db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
+  db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
+  db "Ctrl+M New slide   Ctrl+J Duplicate slide   Ctrl+D Delete slide", 0
+  db "Ctrl+B Text box   Ctrl+Q Rectangle   Ctrl+L Ellipse", 0
+  db "Arrow keys move the chosen object   Delete removes it", 0
+  db "F5 or Ctrl+R shows the slides   Esc stops   Space or Enter: next", 0
+  db "Ctrl+E Vietnamese input (Telex, VNI)   Ctrl+T Light / dark", 0
+  db 0
+tips_excel:
+  db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
+  db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
+  db "Ctrl+A Select all   Ctrl+F Find   Ctrl+H Replace (Tab: next field)", 0
+  db "Ctrl+B Bold   Ctrl+I Italic   Ctrl+U Underline   Ctrl+D Fill down", 0
+  db "Enter or a double click edits a cell   Esc cancels   Tab, Enter: move on", 0
+  db "Click a column letter or a row number to select it", 0
+  db "Drag the corner of a selection to fill; drag a border to resize", 0
+  db "Ctrl+E Vietnamese input (Telex, VNI)   Ctrl+T Light / dark", 0
+  db 0
+tip_lists: dq tips_word, tips_slides, tips_excel
 s_head:    db "Plugins", 0
 s_later:   db "A change applies the next time a program starts.", 0
 s_on:      db "Enabled", 0
@@ -212,8 +244,27 @@ PROC backstage, 48
   jne .plugin_page
   cmp qword [B_CMDS], 0
   je .done
+  lea r15, [s_tips]
+  BTEXT PAGE_X, TAB_H + 30, r15, TK_INK
+  call ui_profile
+  lea rcx, [tip_lists]
+  mov r15, [rcx + rax * 8]
+  mov r12d, TAB_H + 68
+.tip:
+  cmp byte [r15], 0
+  je .tips_done
+  BTEXT PAGE_X, r12d, r15, TK_MUTED
+.tip_end:
+  inc r15
+  cmp byte [r15 - 1], 0
+  jne .tip_end
+  add r12d, 26
+  jmp .tip
+.tips_done:
   lea r15, [s_hint]
-  BTEXT PAGE_X, TAB_H + 30, r15, TK_MUTED
+  mov ebx, [B_H]
+  sub ebx, 40
+  BTEXT PAGE_X, ebx, r15, TK_MUTED
   jmp .done
 
 .plugin_page:

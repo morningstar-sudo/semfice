@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Keyboard shortcuts on the File page** of Word, Excel and Slides: the page that opens with the File tab lists the shortcuts of that program.
+
 **`excel` portrait or landscape pages** (View tab, Portrait / Landscape): the PDF of a sheet uses A4 either way; the choice is kept in the file
 (`.excf` record kind 13). A sheet a little too wide for the page is still scaled to fit across.
 
