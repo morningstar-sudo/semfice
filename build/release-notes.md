@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word` web addresses**: an address that begins with http:// or https:// is underlined in blue, and Ctrl+click opens it in the browser
+(Windows: `ShellExecuteW`; Linux: `xdg-open`). Brackets, quotes and punctuation round an address are not part of it. Only http and https
+addresses are ever opened. Nothing is stored: any address typed or pasted in the text is one.
+
 **`word` header and footer** (View tab, Header / Footer): a line of text over every page and under it, typed in a bar at the foot of the
 window (Enter keeps it, Esc too; an empty text takes it away). Shown in page view and in the PDF, kept in the file (`.docf` blocks `HEAD` and
 `FOOT`). With a footer the page number moves to the right. The PDF plugin gained a slot (`set_marks`). Theme and Input method are

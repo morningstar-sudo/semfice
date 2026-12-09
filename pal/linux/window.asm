@@ -48,6 +48,7 @@ s_wmdelete:  db "WM_DELETE_WINDOW"
 wmdelete_len equ $ - s_wmdelete
 
 section .bss
+mouse_mods: resd 1
 alignb 16
 global g_surface:data hidden
 global g_envp:data hidden
@@ -405,6 +406,10 @@ PROC x_dispatch
   call x_key
   jmp .done
 .down:
+  movzx eax, word [pkt + 28]      ; the state of the modifiers: ControlMask is 4
+  shr eax, 2
+  and eax, 1
+  mov [mouse_mods], eax
   mov edi, EV_MOUSEDOWN
   mov al, [pkt + 1]
   cmp al, 4                       ; buttons 4 and 5 are the wheel
@@ -1989,3 +1994,8 @@ PROC clip_get
   xor edx, edx
   EPILOG
 ENDPROC clip_get
+
+; win_mouse_mods() -> eax=1 if Ctrl was down at the last press of the mouse
+LEAF win_mouse_mods
+  mov eax, [mouse_mods]
+  ret

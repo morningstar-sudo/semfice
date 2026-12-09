@@ -136,6 +136,8 @@ extern pal_ticks
 extern pal_arg
 extern fmt_dec
 extern export_set_marks
+extern win_mouse_mods
+extern pal_open_url
 extern picture_decode
 extern picture_check
 extern cmd_image
@@ -183,6 +185,7 @@ extern text_find
 %define BAR_CLOSED  0
 %define BAR_FIND    1
 %define BAR_REPLACE 2
+%define LINK_COLOUR 0xFF0563C1
 %define BAR_HEADER  3                 ; the bar edits the text over every page
 %define BAR_FOOTER  4
 %define FIELD_MAX   200
@@ -404,6 +407,7 @@ last_kind:  resd 1
 scrolled:   resd 1                ; wheel used: do not follow the cursor
 dragging:   resd 1
 recent_path: resb 4200            ; the file to open from the recent list
+url_buf:    resb 1024             ; the address being opened
 has_window: resd 1
 alignb 8
 local_clip: resq 1                ; stands in for the clipboard without a window
@@ -6350,6 +6354,249 @@ PROC draw_marker, 16
   EPILOG
 ENDPROC draw_marker
 
+; url_trim(rdi=start, rsi=end) -> rax=start, rdx=end of the web address in text[start .. end)
+; (brackets and quotes round it, and the punctuation after it, are not part of it); rax=-1
+; if it is not an address: http:// or https:// and something after it. The text is synced.
+PROC url_trim
+  mov r8, [text]
+.lead:                            ; "(http://..." and the like
+  cmp rdi, rsi
+  jae .no
+  movzx eax, byte [r8 + rdi]
+  cmp al, '('
+  je .skip_lead
+  cmp al, '['
+  je .skip_lead
+  cmp al, '{'
+  je .skip_lead
+  cmp al, '<'
+  je .skip_lead
+  cmp al, '"'
+  je .skip_lead
+  cmp al, 0x27
+  jne .trail
+.skip_lead:
+  inc rdi
+  jmp .lead
+.trail:
+  cmp rsi, rdi
+  jbe .no
+  movzx eax, byte [r8 + rsi - 1]
+  cmp al, '.'
+  je .cut
+  cmp al, ','
+  je .cut
+  cmp al, ';'
+  je .cut
+  cmp al, ':'
+  je .cut
+  cmp al, '!'
+  je .cut
+  cmp al, '?'
+  je .cut
+  cmp al, ')'
+  je .cut
+  cmp al, ']'
+  je .cut
+  cmp al, '}'
+  je .cut
+  cmp al, '>'
+  je .cut
+  cmp al, '"'
+  je .cut
+  cmp al, 0x27
+  jne .have
+.cut:
+  dec rsi
+  jmp .trail
+.have:
+  mov rcx, rsi
+  sub rcx, rdi
+  cmp rcx, 9                      ; "http://" and at least a letter
+  jb .no
+  cmp rcx, 1000
+  ja .no
+  mov eax, [r8 + rdi]
+  or eax, 0x20202020
+  cmp eax, "http"
+  jne .no
+  cmp byte [r8 + rdi + 4], ':'
+  jne .secure
+  cmp byte [r8 + rdi + 5], '/'
+  jne .no
+  cmp byte [r8 + rdi + 6], '/'
+  jne .no
+  jmp .yes
+.secure:
+  movzx eax, byte [r8 + rdi + 4]
+  or al, 0x20
+  cmp al, 's'
+  jne .no
+  cmp byte [r8 + rdi + 5], ':'
+  jne .no
+  cmp byte [r8 + rdi + 6], '/'
+  jne .no
+  cmp byte [r8 + rdi + 7], '/'
+  jne .no
+.yes:
+  mov rax, rdi
+  mov rdx, rsi
+  EPILOG
+.no:
+  mov rax, -1
+  EPILOG
+ENDPROC url_trim
+
+; url_at(rdi=position) -> rax=start, rdx=end of the web address the position is in, or rax=-1
+PROC url_at
+  mov r12, rdi
+  mov r13, [text]
+  mov r14, [text_len]
+  cmp r12, r14
+  ja .no
+  mov rdi, r12                    ; the word round it: from the space before to the space after
+  xor ecx, ecx
+.back:
+  test rdi, rdi
+  jz .back_done
+  cmp byte [r13 + rdi - 1], ' '
+  jbe .back_done
+  dec rdi
+  inc ecx
+  cmp ecx, 1100
+  jb .back
+  jmp .no
+.back_done:
+  mov rsi, r12
+  xor ecx, ecx
+.forward:
+  cmp rsi, r14
+  jae .forward_done
+  cmp byte [r13 + rsi], ' '
+  jbe .forward_done
+  inc rsi
+  inc ecx
+  cmp ecx, 1100
+  jb .forward
+  jmp .no
+.forward_done:
+  call url_trim
+  cmp rax, -1
+  je .no
+  cmp r12, rax
+  jb .no
+  cmp r12, rdx
+  ja .no
+  EPILOG
+.no:
+  mov rax, -1
+  EPILOG
+ENDPROC url_at
+
+; link_click(edi=x, esi=y) -> eax=1 if the pointer was on a web address, now opened
+PROC link_click
+  mov r12d, edi
+  mov r13d, esi
+  call sync_text
+  mov edi, r12d
+  mov esi, r13d
+  call hit_test
+  mov rdi, rax
+  call url_at
+  cmp rax, -1
+  je .no
+  mov rcx, rdx
+  sub rcx, rax
+  mov rsi, [text]
+  add rsi, rax
+  lea rdi, [url_buf]
+  rep movsb
+  mov byte [rdi], 0
+  lea rdi, [url_buf]
+  call pal_open_url
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC link_click
+
+; draw_links(edi=line, esi=its baseline): a blue line under each web address on it
+PROC draw_links, 32
+  mov r12d, edi
+  mov [LOC], esi
+  mov rax, r12
+  LINE_PTR rbx, rax
+  mov r13d, [rbx]                 ; start of the line
+  mov r14d, [rbx + 4]             ; its end
+  mov r15, [text]
+  mov rdx, r13                    ; a web address may have begun on the line before
+.back:
+  test rdx, rdx
+  jz .scan
+  cmp byte [r15 + rdx - 1], ' '
+  jbe .scan
+  dec rdx
+  jmp .back
+.scan:
+  mov [LOC + 8], rdx              ; where the next word may start
+.word:
+  mov rdx, [LOC + 8]
+  mov r15, [text]
+.space:
+  cmp rdx, r14
+  jae .done
+  cmp byte [r15 + rdx], ' '
+  ja .start
+  inc rdx
+  jmp .space
+.start:
+  mov rdi, rdx                    ; the word: up to the next space, past the end of the line too
+  mov rsi, rdx
+  mov rcx, [text_len]
+.end:
+  cmp rsi, rcx
+  jae .word_end
+  cmp byte [r15 + rsi], ' '
+  jbe .word_end
+  inc rsi
+  jmp .end
+.word_end:
+  mov [LOC + 8], rsi
+  call url_trim
+  cmp rax, -1
+  je .word
+  cmp rax, r13                    ; only the part on this line
+  cmovb rax, r13
+  cmp rdx, r14
+  cmova rdx, r14
+  cmp rax, rdx
+  jae .word
+  mov [LOC + 16], rax
+  mov [LOC + 24], rdx
+  mov rdi, r12
+  mov rsi, rax
+  call x_of
+  mov ebx, eax
+  mov rdi, r12
+  mov rsi, [LOC + 24]
+  call x_of
+  sub eax, ebx
+  jle .word
+  add ebx, [left_x]
+  mov ecx, eax
+  mov rdi, [cmds]
+  mov esi, ebx
+  mov edx, [LOC]
+  add edx, 2
+  mov r8d, 1
+  mov r9d, LINK_COLOUR
+  call cmd_rect
+  jmp .word
+.done:
+  EPILOG
+ENDPROC draw_links
+
 ; draw_line(rdi=line, esi=top): each run in its own face and size
 PROC draw_line, 48
   mov [LOC], esi
@@ -6545,6 +6792,9 @@ PROC draw_line, 48
   mov r12, r14
   jmp .run
 .done:
+  mov rdi, [LOC + 16]            ; web addresses on the line are underlined
+  mov esi, [LOC + 4]
+  call draw_links
   EPILOG
 ENDPROC draw_line
 
@@ -7549,6 +7799,8 @@ PROC run_script
   je .mouse
   cmp eax, 0x1E
   je .mouse
+  cmp eax, 0x1A                   ; a click with Ctrl down (for the tests)
+  je .mouse
   cmp eax, 10
   je .enter
   cmp eax, 8
@@ -7646,6 +7898,19 @@ PROC run_script
   lea rcx, [r12 + 2]
   cmp rcx, r13
   ja .save
+  cmp eax, 0x1A
+  jne .normal_press
+  movzx edi, byte [r12]           ; a click with Ctrl: a web address opens, else it is a click
+  movzx esi, byte [r12 + 1]
+  shl edi, 3
+  shl esi, 2
+  add r12, 2
+  call link_click
+  test eax, eax
+  jnz .next
+  sub r12, 2
+  mov eax, 0x1D
+.normal_press:
   xor edx, edx
   cmp eax, 0x1E
   sete dl                         ; drag extends
@@ -7927,6 +8192,15 @@ PROC app_main, 48
 .not_ruler:
   cmp dword [LOC + 8], RIBBON_H
   jl .ribbon_down
+  call win_mouse_mods             ; Ctrl and a click on a web address opens it
+  test eax, eax
+  jz .no_link
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call link_click
+  test eax, eax
+  jnz .loop
+.no_link:
   mov dword [dragging], 1
   mov edi, [LOC + 4]
   mov esi, [LOC + 8]

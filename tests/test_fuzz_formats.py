@@ -53,3 +53,10 @@ def test_documents_with_tables(tmp_path):
     run_rounds(tmp_path, 26, WORD, lambda p: ["export", p, str(tmp_path / "m.pdf")], "m.docf", [marked])
     run_rounds(tmp_path, 24, WORD, lambda p: ["read", p, "--markdown"], "t.docf", [sample])
     run_rounds(tmp_path, 25, WORD, lambda p: ["export", p, str(tmp_path / "o.pdf")], "t.docf", [sample])
+
+
+def test_documents_full_of_web_addresses(tmp_path):
+    text = ("see https://example.com/a/b?c=d, (http://x.example/y) <https://z.example> and http://\n"
+            "https://" + "a" * 1200 + " https://short.example/" + "/" * 60 + "\nHTTP://UPPER.EXAMPLE/X. 'https://q.example'\n")
+    sample = adoc(text, [(text, 0)])
+    run_rounds(tmp_path, 27, WORD, lambda p: ["render", p, str(tmp_path / "w.bmp")], "w.docf", [sample])

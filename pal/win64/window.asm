@@ -21,6 +21,7 @@ bmi:  dd 40, 0, 0
       dd 0, 0, 0, 0, 0, 0
 
 section .bss
+mouse_mods: resd 1
 alignb 8
 global g_surface
 g_surface: resb SF_SIZE
@@ -107,6 +108,11 @@ PROC blit
   EPILOG
 ENDPROC blit
 
+; win_mouse_mods() -> eax=MOD_CTRL if Ctrl was down at the last press of the mouse
+LEAF win_mouse_mods
+  mov eax, [mouse_mods]
+  ret
+
 ; wndproc(rdi=hwnd, esi=msg, rdx=wparam, rcx=lparam) -> rax
 PROC wndproc
   mov rbx, rdi
@@ -151,6 +157,10 @@ PROC wndproc
   mov edi, EV_MOUSEMOVE
   jmp .mouse
 .down:
+  mov eax, r13d                   ; MK_CONTROL (8) says whether Ctrl is down
+  and eax, 8
+  shr eax, 3
+  mov [mouse_mods], eax
   mov r13d, esi
   mov rcx, rbx                    ; keep getting moves while dragging
   WCALL SetCapture
