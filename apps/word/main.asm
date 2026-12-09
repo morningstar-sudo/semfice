@@ -200,6 +200,8 @@ extern text_find
 %endmacro
 
 section .rodata
+align 16
+spaces_after: times 16 db 33
 title:      db "semfice word", 0
 font_path:  db "assets/fonts/NotoSans-Regular.ttf", 0
 table_path: db "assets/unicode/grapheme.bin", 0
@@ -256,6 +258,9 @@ v_number:   db "number", 0
 json_pt:    db 11, 15, 20, 27, 11, 11, 7, 9    ; points per size code, as the PDF
 md_escaped: db "\*_`[]<>", 0     ; always escaped in Markdown
 c_render:   db "render", 0
+c_bench:    db "bench", 0            ; how long one typed key takes
+c_words:    db "words", 0            ; as the status bar counts them
+s_per_key:  db " us per key", 10, 0
 c_plugin:   db "plugin", 0
 c_flow:     db "--flow", 0          ; no pages
 c_pages:    db "--pages", 0         ; pages at 100%
@@ -875,11 +880,35 @@ ENDPROC lines_forget
 
 ; para_hash(rdi=start, rsi=end) -> rax, never 0. The style of the newline
 ; counts too: it sets the height and alignment of an empty paragraph.
+; Four characters a step in three independent lanes (their styles two by two,
+; then their bytes), so the multiplications overlap.
 LEAF para_hash
   mov rax, 0xCBF29CE484222325
   mov r8, 0x100000001B3
   mov r9, [text]
   mov r10, [styles]
+  mov rdx, 0x9E3779B97F4A7C15
+  mov r11, 0xD6E8FEB86659FD93
+.four:
+  lea rcx, [rdi + 4]
+  cmp rcx, rsi
+  ja .join
+  xor rax, [r10 + rdi * 4]
+  xor rdx, [r10 + rdi * 4 + 8]
+  mov ecx, [r9 + rdi]
+  xor r11, rcx
+  imul rax, r8
+  imul rdx, r8
+  imul r11, r8
+  add rdi, 4
+  jmp .four
+.join:
+  rol rdx, 21
+  xor rax, rdx
+  imul rax, r8
+  rol r11, 42
+  xor rax, r11
+  imul rax, r8
 .byte:
   cmp rdi, rsi
   jae .tail
@@ -2482,6 +2511,22 @@ PROC cli
   test eax, eax
   jnz .edit
   mov rdi, r12
+  lea rsi, [c_words]
+  call str_eq
+  test eax, eax
+  jz .not_words
+  call print_words
+  EPILOG
+.not_words:
+  mov rdi, r12
+  lea rsi, [c_bench]
+  call str_eq
+  test eax, eax
+  jz .not_bench
+  call bench
+  EPILOG
+.not_bench:
+  mov rdi, r12
   lea rsi, [c_render]
   call str_eq
   test eax, eax
@@ -3223,6 +3268,74 @@ PROC extra_command
   EPILOG
 ENDPROC extra_command
 
+; word_count() -> rax: runs of bytes above the space. Sixteen at a time, by
+; comparing each byte with the one before it.
+LEAF word_count
+  mov rsi, [text]
+  mov rcx, [text_len]
+  xor eax, eax
+  xor edx, edx                    ; inside a word
+  test rcx, rcx
+  jz .done
+  cmp byte [rsi], ' '             ; the first byte has nothing before it
+  jbe .after_first
+  mov eax, 1
+  mov edx, 1
+.after_first:
+  inc rsi
+  dec rcx
+  movdqa xmm3, [spaces_after]     ; 33 in every byte
+  pxor xmm4, xmm4                 ; per-lane counts
+  pxor xmm5, xmm5                 ; their total
+  xor r8d, r8d                    ; steps since the counts were summed
+.sixteen:
+  cmp rcx, 16
+  jb .summed
+  movdqu xmm0, [rsi]
+  movdqu xmm1, [rsi - 1]
+  movdqa xmm2, xmm0
+  pmaxub xmm2, xmm3
+  pcmpeqb xmm2, xmm0              ; this byte is part of a word
+  movdqa xmm0, xmm1
+  pmaxub xmm0, xmm3
+  pcmpeqb xmm0, xmm1              ; so was the one before
+  pandn xmm0, xmm2                ; a word starts here
+  psubb xmm4, xmm0
+  add rsi, 16
+  sub rcx, 16
+  inc r8d
+  cmp r8d, 255
+  jb .sixteen
+  pxor xmm0, xmm0
+  psadbw xmm4, xmm0
+  paddq xmm5, xmm4
+  pxor xmm4, xmm4
+  xor r8d, r8d
+  jmp .sixteen
+.summed:
+  pxor xmm0, xmm0
+  psadbw xmm4, xmm0
+  paddq xmm5, xmm4
+  movq r9, xmm5
+  add rax, r9
+  pshufd xmm5, xmm5, 0xEE
+  movq r9, xmm5
+  add rax, r9
+.tail:
+  test rcx, rcx
+  jz .done
+  cmp byte [rsi], ' '
+  jbe .next
+  cmp byte [rsi - 1], ' '
+  ja .next
+  inc rax
+.next:
+  inc rsi
+  dec rcx
+  jmp .tail
+.done:
+  ret
+
 ; draw_page_number(): "Page X of Y", in page view
 PROC draw_page_number
   cmp dword [page_view], 0
@@ -3609,27 +3722,7 @@ PROC draw_scrollbar
 ENDPROC draw_scrollbar
 
 PROC draw_word_count
-  xor eax, eax                    ; words
-  xor edx, edx                    ; inside a word
-  mov rsi, [text]
-  mov rcx, [text_len]
-.next:
-  test rcx, rcx
-  jz .counted
-  cmp byte [rsi], ' '
-  jbe .space
-  test edx, edx
-  jnz .step
-  inc rax
-  mov edx, 1
-  jmp .step
-.space:
-  xor edx, edx
-.step:
-  inc rsi
-  dec rcx
-  jmp .next
-.counted:
+  call word_count
   mov rsi, rax
   lea rdi, [count_buf]
   call fmt_dec
@@ -5338,8 +5431,8 @@ PROC surface_now
 ENDPROC surface_now
 
 ; render_to(rdi=path) -> eax=0 on success
-PROC render_to
-  mov r12, rdi
+; offscreen_window() -> eax=1: an 800 x 600 picture to draw into
+PROC offscreen_window
   mov edi, 800 * 600 * 4
   call heap_alloc
   test rax, rax
@@ -5354,6 +5447,92 @@ PROC render_to
   call cmd_new
   mov [cmds], rax
   test rax, rax
+  jz .fail
+  mov eax, 1
+  EPILOG
+.fail:
+  xor eax, eax
+  EPILOG
+ENDPROC offscreen_window
+
+PROC print_words, 48              ; -> eax=0
+  call sync_text
+  call word_count
+  mov rsi, rax
+  lea rdi, [LOC]
+  call fmt_dec
+  mov byte [rax], 10
+  lea rdi, [LOC]
+  sub rax, rdi
+  lea rsi, [rax + 1]
+  call pal_print
+  xor eax, eax
+  EPILOG
+ENDPROC print_words
+
+%define BENCH_KEYS 200
+
+; bench(): type in the middle of the document, painting after every key as
+; the window does, and print the average time
+PROC bench, 48
+  call fit_pages
+  call offscreen_window
+  test eax, eax
+  jz .fail
+  call sync_text
+  mov rax, [text_len]
+  shr rax, 1
+  mov rcx, [text]
+.end_of_paragraph:
+  cmp rax, [text_len]
+  jae .there
+  cmp byte [rcx + rax], 10
+  je .there
+  inc rax
+  jmp .end_of_paragraph
+.there:
+  mov [cursor], rax
+  call redraw
+  call pal_ticks
+  mov r12, rax
+  xor ebx, ebx
+.key:
+  mov edi, 'a'
+  mov eax, ebx
+  and eax, 7
+  cmp eax, 7
+  jne .typed
+  mov edi, ' '
+.typed:
+  call type_char
+  call redraw
+  inc ebx
+  cmp ebx, BENCH_KEYS
+  jb .key
+  call pal_ticks
+  sub rax, r12
+  imul rax, rax, 1000 / BENCH_KEYS
+  mov rsi, rax
+  lea rdi, [LOC]
+  call fmt_dec
+  mov rdi, rax
+  lea rsi, [s_per_key]
+  call put_word
+  lea rdi, [LOC]
+  sub rax, rdi
+  mov rsi, rax
+  call pal_print
+  xor eax, eax
+  EPILOG
+.fail:
+  mov eax, 1
+  EPILOG
+ENDPROC bench
+
+PROC render_to
+  mov r12, rdi
+  call offscreen_window
+  test eax, eax
   jz .fail
   call redraw
   mov edi, 800 * 600 * 4 + 54
@@ -6097,6 +6276,8 @@ PROC app_main, 48
   COMMAND c_edit
   COMMAND c_export
   COMMAND c_render
+  COMMAND c_bench
+  COMMAND c_words
   mov rdi, r12
   lea rsi, [c_plugin]
   call str_eq

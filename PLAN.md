@@ -435,7 +435,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 
 | Hạng mục | Đã có | Còn thiếu |
 |---|---|---|
-| 🟡 Lõi Word | B-Tree piece table (CoW + epoch), cache dòng theo đoạn | Đo và giữ < 2 ms/phím trên 100+ trang |
+| ✅ Lõi Word | B-Tree piece table (CoW + epoch), cache dòng theo đoạn; ~1,2 ms/phím ở 113 trang (`word bench`, máy desktop) | Vẫn chép và băm toàn văn bản mỗi phím: tăng tuyến tính theo độ dài (~1,4 ms ở 169 trang) |
 | ✅ AVX2 | Pha alpha, `SUM`/`AVERAGE`, dispatch bằng CPUID | |
 | 🟡 File picker | Windows `GetOpen/SaveFileNameW` + `OFN_NOCHANGEDIR`; Linux tự vẽ (`getdents64` + `stat`) | Linux dùng `statx` |
 | 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối | Thanh trạng thái có zoom và nút bộ gõ cho Excel và Slides (Word đã có) |
@@ -448,7 +448,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%` | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền, tăng/giảm số lẻ, tiền tệ, ngày |
 | 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | Fill handle |
-| 🟡 Excel: dữ liệu | `Average | Count | Sum` trên thanh trạng thái | Sort A-Z/Z-A |
+| 🟡 Excel: dữ liệu | Average, Count, Sum trên thanh trạng thái | Sort A-Z/Z-A |
 | 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk, PDF vừa chiều ngang |
 | 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |
 | 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Widget chung, đối tượng nhúng, sandbox, Protected View |

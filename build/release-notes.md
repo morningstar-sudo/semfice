@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Faster typing in long documents:** about 1.2 ms a key at 113 pages (it was
+over twice that). New: `word words FILE` and `word bench FILE`.
+
 **Keys and statistics:** `F5` starts the slide show; in a `.adoc` document `Tab`
 at the start of a paragraph indents it (`Backspace` there goes back); selecting
 numbers in `excel` shows Average, Count and Sum.
