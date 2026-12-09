@@ -461,7 +461,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Freeze Panes (thanh cuộn, auto-fit cột, Name Box và `✕ ✓ fx` đã có) |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền |
-| 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | Fill handle |
+| 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | (đã có fill handle kéo xuống/sang phải) |
 | ✅ Excel: dữ liệu | Average, Count, Sum trên thanh trạng thái; Sort A-Z/Z-A (giữ dòng tiêu đề, tối đa 65.536 ô) | |
 | 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk, PDF vừa chiều ngang |
 | 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |

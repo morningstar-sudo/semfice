@@ -186,3 +186,61 @@ def test_one_click_on_a_border_only_starts_a_drag(tmp_path):
 def test_a_very_long_text_stops_at_the_widest_column(tmp_path):
     sheet_of(tmp_path, [["w" * 400]])
     assert widths(script(tmp_path, border(160)))[0] == 600
+
+
+# ------------------------------------------------------------ the fill handle
+def corner(rows, columns):
+    """A point on the fill handle of a selection whose last cell is (rows - 1, columns - 1),
+    in the 960 x 640 window (columns 96 wide, rows 22 high). The script takes positions in
+    steps of 8, and the handle reaches from 4 pixels before its corner to 7 after it."""
+    pick = lambda corner_at: next(v for v in range(corner_at - 4, corner_at + 8) if v % 8 == 0)
+    return pick(64 + 96 * columns), pick(130 + 22 * rows)
+
+
+def drag_fill(start, to):
+    (x, y), (u, v) = corner(*start), to
+    return at(x, y) + at(u, v, "\x1e") + "\x16"
+
+
+def cell_centre(row, column):
+    return 64 + 96 * column + 48, 130 + 22 * row + 11
+
+
+def test_fill_handle_down_repeats_and_shifts(tmp_path):
+    rows = [["1", "=A1*2", "x"], ["", "", ""], ["", "", ""], ["", "", ""]]
+    sheet_of(tmp_path, rows)
+    # select A1:C1 (the handle is at its bottom right), drag to row 4
+    keys = "\x1c\x02" * 2 + drag_fill((1, 3), cell_centre(3, 1))
+    got = table(script(tmp_path, keys))
+    assert got == [["1", "2", "x"], ["1", "2", "x"], ["1", "2", "x"], ["1", "2", "x"]]
+    # the formula moved: its reference still points at its own row
+    path = script(tmp_path, "")
+    assert excel("eval", path, "--set", "A3=5", "--get", "B3") == "10\n"
+
+
+def test_fill_handle_to_the_right_and_a_pattern(tmp_path):
+    sheet_of(tmp_path, [["a", "b"], ["1", "2"], ["", ""]])
+    # selection A1:B2 (shift+down once, shift+right once from A1), dragged to column E
+    keys = "\x1c\x04" + "\x1c\x02" + drag_fill((2, 2), cell_centre(0, 4))
+    got = table(script(tmp_path, keys))
+    assert got[0][:5] == ["a", "b", "a", "b", "a"] and got[1][:5] == ["1", "2", "1", "2", "1"]
+
+
+def test_fill_is_one_undo_step_and_small_drags_do_nothing(tmp_path):
+    sheet_of(tmp_path, [["7"], [""], [""]])
+    keys = drag_fill((1, 1), cell_centre(2, 0))
+    assert table(script(tmp_path, keys)) == [["7"], ["7"], ["7"]]
+    sheet_of(tmp_path, [["7"], [""], [""]])
+    assert table(script(tmp_path, keys + ctrl("z"))) == [["7"]]
+    sheet_of(tmp_path, [["7"], [""], [""]])
+    # dropped on the source itself, or above or left of it
+    for target in (cell_centre(0, 0), cell_centre(0, 0)):
+        assert table(script(tmp_path, drag_fill((1, 1), target))) == [["7"]]
+
+
+def test_the_handle_is_only_the_corner(tmp_path):
+    sheet_of(tmp_path, [["7"], [""], [""]])
+    (x, y) = corner(1, 1)
+    # a press well inside the cell is an ordinary click, so dragging selects instead of filling
+    inside = at(x - 40, y - 8) + at(*cell_centre(2, 0), "\x1e") + "\x16"
+    assert table(script(tmp_path, inside)) == [["7"]]

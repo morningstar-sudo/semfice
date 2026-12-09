@@ -4129,6 +4129,15 @@ PROC pointer_down
   call scroll_to
   EPILOG
 .not_bar:
+  mov edi, r12d
+  mov esi, r13d
+  call fill_hit
+  test eax, eax
+  jz .not_handle
+  call commit
+  call fill_start
+  EPILOG
+.not_handle:
   cmp r13d, GRID_Y
   jge .cells
   mov edi, r12d                   ; the header: drag a border to resize
@@ -4202,6 +4211,11 @@ PROC pointer_down
 ENDPROC pointer_down
 
 PROC drag_to
+  cmp dword [fill_drag], 0
+  je .not_fill
+  call fill_to
+  EPILOG
+.not_fill:
   cmp dword [scroll_drag], 0
   je .not_scroll
   mov r12d, edi
@@ -4250,12 +4264,14 @@ PROC drag_to
   EPILOG
 ENDPROC drag_to
 
-LEAF release
+PROC release
   mov dword [scroll_drag], 0
   mov dword [sizing_row], 0
   mov dword [sizing], 0
   mov dword [dragging], 0
-  ret
+  call fill_finish
+  EPILOG
+ENDPROC release
 
 ; first_tab() -> eax: the first sheet tab shown
 LEAF first_tab
@@ -4334,6 +4350,7 @@ ENDPROC tab_click
   mov rdi, [cmds]
   call cmd_rect
 %endmacro
+%include "apps/excel/fill.inc"
 
 ; draw_str(rdi=bytes, rsi=length, edx=x, ecx=baseline, r8d=colour)
 PROC draw_str
@@ -5065,6 +5082,7 @@ PROC redraw
   mov rdi, [cmds]
   call cmd_reset
   call draw_grid
+  call draw_fill_handle
   call draw_scrollbars
   call draw_bar
   call draw_status
