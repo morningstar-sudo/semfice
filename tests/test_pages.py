@@ -21,7 +21,7 @@ def marked_line(content):
 
 
 def picture(tmp_path, content, *options):
-    path = tmp_path / "v.adoc"
+    path = tmp_path / "v.docf"
     path.write_bytes(build(content, [(content, 0)]))
     subprocess.run([EXE, "render", str(path), str(tmp_path / "v.bmp"), *options], check=True)
     data = (tmp_path / "v.bmp").read_bytes()
@@ -77,7 +77,7 @@ def setup_of(data):
 
 
 def saved(tmp_path, keys, start=None):
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     if start is not None:
         path.write_bytes(start)
     (tmp_path / "k").write_bytes(keys.encode())
@@ -97,7 +97,7 @@ def test_paper_and_margins_are_saved_with_the_document(tmp_path, ribbon):  # noq
 
 
 def test_a_damaged_page_setup_is_refused(tmp_path):
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     for tail in (b"PAGE" + struct.pack("<I", 6), b"PIGE" + struct.pack("<I", 1), b"PAGE"):
         path.write_bytes(build("x", [("x", 0)]) + tail)
         done = subprocess.run([EXE, "read", str(path)], capture_output=True)
@@ -106,7 +106,7 @@ def test_a_damaged_page_setup_is_refused(tmp_path):
 
 def pdf_with(tmp_path, setup):
     import pypdf
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(build(WORDS, [(WORDS, 0)]) + (b"PAGE" + struct.pack("<I", setup) if setup else b""))
     subprocess.run([EXE, "export", str(path), str(tmp_path / "p.pdf")], check=True)
     page = pypdf.PdfReader(str(tmp_path / "p.pdf"), strict=True).pages[0]
@@ -127,7 +127,7 @@ def test_the_pdf_follows_the_page_setup(tmp_path):
 
 def test_the_page_view_follows_the_margins(tmp_path):
     def first_ink(setup):
-        path = tmp_path / "v.adoc"
+        path = tmp_path / "v.docf"
         path.write_bytes(build("chữ", [("chữ", 0)]) + (b"PAGE" + struct.pack("<I", setup) if setup else b""))
         subprocess.run([EXE, "render", str(path), str(tmp_path / "v.bmp"), "--pages"], check=True)
         data = (tmp_path / "v.bmp").read_bytes()

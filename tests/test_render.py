@@ -11,7 +11,7 @@ PALETTE = [None, 0xC00000, 0xE36C09, 0x00803C, 0x1F6FC4, 0x7030A0, 0x7F7F7F, 0xB
 TOP, BOTTOM = 80, 576                       # document area of the 800x600 window
 
 
-def render(tmp_path, runs, name="r.adoc", view=("--flow",)):
+def render(tmp_path, runs, name="r.docf", view=("--flow",)):
     source = tmp_path / name
     source.write_bytes(build("".join(t for t, _ in runs), runs))
     p = cli(tmp_path, "render", source, tmp_path / "r.bmp", *view)

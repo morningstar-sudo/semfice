@@ -29,7 +29,7 @@ def test_text_colour(tmp_path, ribbon):
     keys = shift(RIGHT) * 3 + ribbon(COLOUR + 1)
     assert doc(tmp_path, keys, base)[1] == [("red", 1 << 8), (" and blue", 0)]
     assert doc(tmp_path, keys + ribbon(COLOUR), base)[1] == [("red and blue", 0)]
-    (tmp_path / "d.adoc").unlink()
+    (tmp_path / "d.docf").unlink()
     assert doc(tmp_path, ribbon(COLOUR + 4) + "xanh") == ("xanh", [("xanh", 4 << 8)])
 
 
@@ -42,7 +42,7 @@ def test_lists_toggle_on_paragraphs(tmp_path, ribbon):
 
 
 def test_enter_continues_a_list_and_an_empty_item_ends_it(tmp_path, ribbon):
-    (tmp_path / "d.adoc").unlink(missing_ok=True)
+    (tmp_path / "d.docf").unlink(missing_ok=True)
     keys = ribbon(BULLETS) + "one" + ENTER + "two" + ENTER + ENTER + "after"
     assert doc(tmp_path, keys) == ("one\ntwo\nafter", [("one\ntwo\n", BULLET), ("after", 0)])
 
@@ -102,10 +102,10 @@ def test_indent_and_outdent_whole_paragraphs(tmp_path, ribbon):
 
 
 def test_clicks_follow_the_indent(tmp_path):
-    (tmp_path / "d.adoc").write_bytes(build("ab", [("ab", 3 * STEP)]))
+    (tmp_path / "d.docf").write_bytes(build("ab", [("ab", 3 * STEP)]))
     # the text starts 120 pixels in: a click left of it lands at its start
     assert doc(tmp_path, click(100, 24) + "|")[0] == "|ab"
-    (tmp_path / "d.adoc").write_bytes(build("ab", [("ab", 3 * STEP)]))
+    (tmp_path / "d.docf").write_bytes(build("ab", [("ab", 3 * STEP)]))
     assert doc(tmp_path, click(600, 24) + "|")[0] == "ab|"
 
 

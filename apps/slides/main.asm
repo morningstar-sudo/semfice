@@ -185,7 +185,7 @@ s_saved:     db "Saved", 0
 s_failed:    db "Could not save the file", 0
 s_cannot:    db "Cannot open that file (not a presentation, or damaged)", 0
 s_empty:     db 0
-ext_asld:    db ".asld", 0
+ext_asld:    db ".pptf", 0              ; (files called .asld before 0.62 open as before)
 font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
 font_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
 font_italic: db "assets/fonts/NotoSans-Italic.ttf", 0

@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**File names:** native files are now `.docf` (word), `.pptf` (slides) and `.excf` (excel). The old
+`.adoc`, `.asld` and `.asht` still open, and word saves a `.adoc` with its formatting as before.
+
 **`slides` speaker notes:** an area below the slide (click it and type; up to 1000 bytes a slide;
 no Telex in it yet). Saved at the end of the `.asld`, copied when a slide is duplicated, shown by
 `slides outline`. Decks with notes cannot be opened by earlier versions.

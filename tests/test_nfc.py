@@ -121,12 +121,12 @@ def test_excel_stores_form_c(tmp_path):
     source.write_text(NFD + ",=A1\n", encoding="utf-8")
     done = subprocess.run([EXCEL, "query", str(source)], capture_output=True, check=True)
     assert done.stdout.decode("utf-8") == f"{NFC},{NFC}\n"
-    path = keys(tmp_path, EXCEL, NFD + "\n" + f'=A1="{NFC}"' + "\n", "s.asht")
+    path = keys(tmp_path, EXCEL, NFD + "\n" + f'=A1="{NFC}"' + "\n", "s.excf")
     done = subprocess.run([EXCEL, "query", str(path)], capture_output=True, check=True)
     assert done.stdout.decode("utf-8") == f"{NFC}\nTRUE\n"
 
 
 def test_slides_store_form_c(tmp_path):
-    path = keys(tmp_path, SLIDES, "\x1bb" + NFD, "p.asld")
+    path = keys(tmp_path, SLIDES, "\x1bb" + NFD, "p.pptf")
     done = subprocess.run([SLIDES, "outline", str(path)], capture_output=True, check=True)
     assert NFC.encode() in done.stdout or NFD.encode() in done.stdout

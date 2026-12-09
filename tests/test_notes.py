@@ -1,4 +1,4 @@
-"""Speaker notes of a slide: the area below it, and the NOTE block of the .asld file."""
+"""Speaker notes of a slide: the area below it, and the NOTE block of the .pptf file."""
 import struct
 import subprocess
 
@@ -11,7 +11,7 @@ BACK = "\x08"
 
 
 def notes_of(data):
-    """The notes of every slide, from the end of an .asld, or None without a NOTE block."""
+    """The notes of every slide, from the end of an .pptf, or None without a NOTE block."""
     at = data.rfind(b"NOTE")
     if at < 0:
         return None
@@ -26,7 +26,7 @@ def notes_of(data):
 
 
 def run(tmp_path, keys, deck):
-    path = tmp_path / "n.asld"
+    path = tmp_path / "n.pptf"
     path.write_bytes(deck)
     (tmp_path / "k").write_bytes(keys.encode())
     subprocess.run([EXE, "--script", str(tmp_path / "k"), str(path)], check=True, timeout=60)
@@ -70,14 +70,14 @@ def test_the_limit(tmp_path):
 def test_saved_notes_load_again_and_are_drawn(tmp_path):
     data = run(tmp_path, AREA + "Nhớ nói chậm", TWO)
     assert run(tmp_path, "", data) == data
-    path = tmp_path / "s.asld"
+    path = tmp_path / "s.pptf"
     path.write_bytes(data)
     out = subprocess.run([EXE, "outline", str(path)], capture_output=True, check=True).stdout.decode()
     assert "Notes: Nhớ nói chậm" in out
     # the picture of the window has text in the notes area, and the slide fits above it
     with_notes = tmp_path / "w1.bmp"
     without = tmp_path / "w2.bmp"
-    plain = tmp_path / "p.asld"
+    plain = tmp_path / "p.pptf"
     plain.write_bytes(TWO)
     subprocess.run([EXE, "render", str(path), str(with_notes), "--window"], check=True, timeout=60)
     subprocess.run([EXE, "render", str(plain), str(without), "--window"], check=True, timeout=60)
@@ -97,7 +97,7 @@ def test_saved_notes_load_again_and_are_drawn(tmp_path):
 ])
 def test_damaged_note_blocks_are_refused(tmp_path, damage):
     data = run(tmp_path, AREA + "abc", TWO)
-    path = tmp_path / "bad.asld"
+    path = tmp_path / "bad.pptf"
     path.write_bytes(damage(data))
     assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
 
@@ -108,6 +108,6 @@ def test_too_long_or_broken_text_in_notes_is_refused(tmp_path):
     long_notes = base + b"NOTE" + struct.pack("<I", len(block)) + block
     broken = base + b"NOTE" + struct.pack("<II", 5, 1) + b"\xff"
     for data in (long_notes, broken):
-        path = tmp_path / "bad.asld"
+        path = tmp_path / "bad.pptf"
         path.write_bytes(data)
         assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0

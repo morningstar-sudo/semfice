@@ -25,7 +25,7 @@ def test_alignment_applies_to_whole_paragraphs(tmp_path):
 
 
 def test_new_text_takes_the_alignment(tmp_path):
-    (tmp_path / "d.adoc").unlink(missing_ok=True)
+    (tmp_path / "d.docf").unlink(missing_ok=True)
     assert doc(tmp_path, ctrl("r") + "ab\ncd") == ("ab\ncd", [("ab\ncd", RIGHTA)])
 
 
@@ -35,7 +35,7 @@ def test_new_text_takes_the_alignment(tmp_path):
     (CENTRE, 100, 0), (CENTRE, 560, 2),
 ])
 def test_clicks_follow_the_alignment(tmp_path, style, x, where):
-    (tmp_path / "d.adoc").write_bytes(build("ab", [("ab", style)]))
+    (tmp_path / "d.docf").write_bytes(build("ab", [("ab", style)]))
     content, _ = doc(tmp_path, click(x, 24) + "|")
     assert content.index("|") == where
 

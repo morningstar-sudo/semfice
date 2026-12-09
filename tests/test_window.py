@@ -153,7 +153,7 @@ def test_excel_window_types_asks_and_saves(tmp_path):
     user32.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
     enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     excel = os.path.join(OUT, "excel.exe")
-    path = tmp_path / "w.asht"
+    path = tmp_path / "w.excf"
     app = subprocess.Popen([excel, str(path)], cwd=tmp_path)
     try:
         found = []

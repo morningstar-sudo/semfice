@@ -56,7 +56,7 @@ def test_dragging_a_margin_on_the_ruler(tmp_path, ribbon):  # noqa: F811
     ready = ribbon(PAGES) + press(MINUS)
 
     def drag(handle, to):
-        code, data = run(tmp_path, ready + press((handle, 88)) + drag_to(to, 88), base, name="m.adoc")
+        code, data = run(tmp_path, ready + press((handle, 88)) + drag_to(to, 88), base, name="m.docf")
         assert code == 0
         return setup_of(data)
 

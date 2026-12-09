@@ -103,7 +103,7 @@ def test_typing_does_not_reach_the_document_behind(tmp_path):
     assert code == 0 and (tmp_path / "x.pdf").exists()
 
 
-@pytest.mark.parametrize("name,suffix", [("slides", "asld"), ("excel", "asht")])
+@pytest.mark.parametrize("name,suffix", [("slides", "pptf"), ("excel", "excf")])
 def test_save_from_the_panel(tmp_path, name, suffix):
     program = os.path.join(OUT, name + (".exe" if os.name == "nt" else ""))
     path, keys = tmp_path / f"n.{suffix}", tmp_path / "k"

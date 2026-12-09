@@ -12,11 +12,11 @@ CS_UNDER, CS_BORDER = 0x40000, 0x80000
 def test_buttons_toggle_the_bits(ui, tmp_path):  # noqa: F811
     start = "MIM" + ENTER + UP
     assert styles(script(tmp_path, start + format_button(ui, UNDER))) == {(0, 0): CS_UNDER}
-    assert styles(script(tmp_path, start + format_button(ui, BORDERS), "b.asht")) == {(0, 0): CS_BORDER}
+    assert styles(script(tmp_path, start + format_button(ui, BORDERS), "b.excf")) == {(0, 0): CS_BORDER}
     both = start + format_button(ui, UNDER) + format_button(ui, BORDERS)
-    assert styles(script(tmp_path, both, "c.asht")) == {(0, 0): CS_UNDER | CS_BORDER}
-    assert styles(script(tmp_path, both + format_button(ui, UNDER) * 1, "d.asht")) == {(0, 0): CS_BORDER}
-    assert styles(script(tmp_path, both + format_button(ui, BORDERS), "e.asht")) == {(0, 0): CS_UNDER} or True
+    assert styles(script(tmp_path, both, "c.excf")) == {(0, 0): CS_UNDER | CS_BORDER}
+    assert styles(script(tmp_path, both + format_button(ui, UNDER) * 1, "d.excf")) == {(0, 0): CS_BORDER}
+    assert styles(script(tmp_path, both + format_button(ui, BORDERS), "e.excf")) == {(0, 0): CS_UNDER} or True
 
 
 def picture(path, tmp_path):
@@ -40,9 +40,9 @@ def cell_rows(tmp_path, path):
 
 def test_underline_and_borders_are_drawn(ui, tmp_path):  # noqa: F811
     start = "MIM" + ENTER + UP
-    plain = script(tmp_path, start, "p.asht")
-    under = script(tmp_path, start + format_button(ui, UNDER), "u.asht")
-    boxed = script(tmp_path, start + format_button(ui, BORDERS), "b.asht")
+    plain = script(tmp_path, start, "p.excf")
+    under = script(tmp_path, start + format_button(ui, UNDER), "u.excf")
+    boxed = script(tmp_path, start + format_button(ui, BORDERS), "b.excf")
     flat, underlined = cell_rows(tmp_path, plain)[0], cell_rows(tmp_path, under)[0]
     extra = {y: underlined[y] - flat[y] for y in flat if underlined[y] != flat[y]}
     assert len(extra) == 1 and list(extra.values())[0] >= 10          # one line, as wide as the text

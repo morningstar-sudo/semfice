@@ -52,16 +52,16 @@ def test_save_as_for_an_untitled_document(tmp_path):
 
 def test_save_as_adds_the_native_extension(tmp_path):
     assert session(tmp_path, "x" + SAVE + "báo cáo" + ENTER) == 0
-    assert (tmp_path / "báo cáo.adoc").read_bytes().startswith(b"SFDOC1")
+    assert (tmp_path / "báo cáo.docf").read_bytes().startswith(b"SFDOC1")
 
 
 def test_save_as_keeps_the_original_and_changes_format(tmp_path):
     put(tmp_path, "a.txt", "one")
-    assert session(tmp_path, END + "!" + SAVEAS + BACK * 10 + "b.adoc" + ENTER, "a.txt") == 0
+    assert session(tmp_path, END + "!" + SAVEAS + BACK * 10 + "b.docf" + ENTER, "a.txt") == 0
     assert get(tmp_path, "a.txt") == "one"
-    assert (tmp_path / "b.adoc").read_bytes().startswith(b"SFDOC1")
-    # from .adoc back to plain text: the new name decides
-    assert session(tmp_path, SAVEAS + BACK * 10 + "c.txt" + ENTER, "b.adoc") == 0
+    assert (tmp_path / "b.docf").read_bytes().startswith(b"SFDOC1")
+    # from .docf back to plain text: the new name decides
+    assert session(tmp_path, SAVEAS + BACK * 10 + "c.txt" + ENTER, "b.docf") == 0
     assert get(tmp_path, "c.txt") == "one!"
 
 

@@ -2,7 +2,7 @@
 ;   word [file]                  edit (Ctrl+S save, Ctrl+P export PDF,
 ;                                Ctrl+E input method, Ctrl+T theme)
 ; Formatting: Ctrl+B bold, Ctrl+I italic, Ctrl+U underline, Ctrl+G larger,
-; Ctrl+K smaller. It is kept only in .adoc files.
+; Ctrl+K smaller. It is kept only in .docf files.
 ; Paragraphs: Ctrl+L left, Ctrl+M centre, Ctrl+R right, Ctrl+J justify.
 ; Files: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as.
 ; Headless (no window; result on stdout, errors on stderr, non-zero exit):
@@ -332,11 +332,12 @@ face_serif:  db "assets/fonts/NotoSerif-Regular.ttf", 0
 face_serifb: db "assets/fonts/NotoSerif-Bold.ttf", 0
 face_serifi: db "assets/fonts/NotoSerif-Italic.ttf", 0
 face_serifz: db "assets/fonts/NotoSerif-BoldItalic.ttf", 0
-ext_adoc:   db ".adoc", 0
+ext_adoc:   db ".docf", 0              ; the native document: kept formatting
+ext_adoc_old: db ".adoc", 0          ; what versions before 0.62 called it
 ext_bmp:    db ".bmp", 0              ; selects the picture filter of the OS dialog
 s_nopicture: db "Not a picture that can be inserted (BMP 24 or 32 bit, PNG or JPEG)", 0
 magic_doc:  db "SFDOC1", 0, 0
-s_plain:    db "Saved as plain text: formatting is kept only in .adoc files", 0
+s_plain:    db "Saved as plain text: formatting is kept only in .docf files", 0
 s_pdffail:  db "Could not export the PDF", 0
 e_open:     db "word: cannot read that file (missing, unreadable or not UTF-8)", 10, 0
 e_write:    db "word: cannot write the file", 10, 0
@@ -4938,7 +4939,7 @@ PROC click
   EPILOG
 ENDPROC click
 
-; is_adoc() -> eax=1 if the file name ends in .adoc (any case)
+; is_adoc() -> eax=1 if the file name ends in .docf (or the old .adoc), any case
 PROC is_adoc
   mov rdi, [filename]
   call cstr_len
@@ -4947,6 +4948,28 @@ PROC is_adoc
   mov rsi, [filename]
   lea rsi, [rsi + rax - 5]
   lea rdi, [ext_adoc]
+  call ends_with
+  test eax, eax
+  jnz .yes
+  mov rdi, [filename]
+  call cstr_len
+  mov rsi, [filename]
+  lea rsi, [rsi + rax - 5]
+  lea rdi, [ext_adoc_old]
+  call ends_with
+  test eax, eax
+  jz .no
+.yes:
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC is_adoc
+
+; ends_with(rsi=the last 5 bytes of a name, rdi=a 5 byte extension in lower case)
+; -> eax=1 if they are equal, ignoring case
+LEAF ends_with
   mov ecx, 5
 .compare:
   mov al, [rsi]
@@ -4963,11 +4986,10 @@ PROC is_adoc
   dec ecx
   jnz .compare
   mov eax, 1
-  EPILOG
+  ret
 .no:
   xor eax, eax
-  EPILOG
-ENDPROC is_adoc
+  ret
 
 ; has_formatting() -> eax=1 if any character has a style (text synced)
 LEAF has_formatting

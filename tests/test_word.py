@@ -416,7 +416,7 @@ def hundred_pages(path):
 def test_t2_4_hundred_pages_open_and_save_quickly(tmp_path):
     import time
 
-    source = tmp_path / "long.adoc"
+    source = tmp_path / "long.docf"
     body = hundred_pages(source)
     best = 10.0
     for round_ in range(5):                    # the best of five: CI is noisy
@@ -437,7 +437,7 @@ def test_t2_4_read_as_markdown(tmp_path):
             ("Chữ ", 0), ("đậm ", 1), ("và ", 0), ("nghiêng", 2), (", ", 0), ("cả hai", 3), (".\n", 0),
             ("táo\ncam\n", 1 << 11), ("một\nhai\n", 2 << 11),
             ("# không phải tiêu đề * [x] <b>_\n", 0), ("cuối", 4 | (1 << 8))]
-    source = tmp_path / "m.adoc"
+    source = tmp_path / "m.docf"
     source.write_bytes(build("".join(t for t, _ in runs), runs))
     p = subprocess.run([EXE, "read", str(source), "--markdown"], cwd=tmp_path, capture_output=True, timeout=30)
     assert p.returncode == 0

@@ -35,7 +35,7 @@ A ribbon offers the same commands; `Ctrl+T` switches light/dark.
 `word read FILE --markdown`, `word edit FILE FIND REPLACE`,
 `word export FILE OUT.pdf`.
 
-Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.adoc`
+Bold, italic, underline and sizes (`Ctrl+B/I/U/G/K`) are kept in `.docf`
 files.
 
 Paragraphs can be indented (Layout tab) and the View tab shows pages and sets the
@@ -50,7 +50,7 @@ The bundled fonts are Noto Sans and Noto Serif, under the SIL Open Font License
 
 ## Spreadsheet
 
-    out/win64/excel.exe budget.asht      # Linux: out/linux/excel budget.asht
+    out/win64/excel.exe budget.excf      # Linux: out/linux/excel budget.excf
 
 Type to replace a cell, `Ctrl+U` or double click to edit it, `Enter` / `Tab`
 to commit, `Ctrl+C` `Ctrl+X` `Ctrl+V` (copied formulas follow their new
@@ -63,19 +63,19 @@ Sheet tabs are at the bottom (`+` adds, `-` removes). `=Sheet2!A1` and
 follow (`='Doanh thu'!A1`). CSV holds one sheet. `excel eval FILE --sheet 2 ...`
 picks a sheet. Formulas: `+ - * / ^ & % = <> < > <= >=`,
 `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, relative and `$` absolute
-references. Files: `.asht`, `.csv`, `.tsv` (CSV keeps only shown values).
+references. Files: `.excf`, `.csv`, `.tsv` (CSV keeps only shown values).
 
 Headless:
 
     excel eval FILE --set B2=500 --get C10    # recalculates, does not save
     excel query FILE A1:C10                   # CSV on standard output
-    excel convert in.csv out.asht
+    excel convert in.csv out.excf
     excel render FILE OUT.bmp
     excel export FILE OUT.pdf                 # A4 landscape
 
 ## Slides
 
-    out/win64/slides.exe talk.asld       # Linux: out/linux/slides talk.asld
+    out/win64/slides.exe talk.pptf       # Linux: out/linux/slides talk.pptf
 
 `Ctrl+M` new slide, `Ctrl+B` text box, `Ctrl+Q` rectangle, `Ctrl+L` ellipse,
 `Ctrl+R` present (`Esc` ends). Lines, arrows and BMP

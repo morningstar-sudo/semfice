@@ -20,7 +20,7 @@ BACK = "\x08"
 
 def export(tmp_path, data):
     pypdf = pytest.importorskip("pypdf")
-    path = tmp_path / "e.adoc"
+    path = tmp_path / "e.docf"
     path.write_bytes(data)
     subprocess.run([EXE, "export", str(path), str(tmp_path / "e.pdf")], check=True, timeout=60)
     return pypdf.PdfReader(str(tmp_path / "e.pdf"), strict=True).pages
@@ -49,7 +49,7 @@ def test_the_pdf_breaks_there(tmp_path):
 
 
 def picture(tmp_path, data, *options):
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(data)
     subprocess.run([EXE, "render", str(path), str(tmp_path / "p.bmp"), *options], check=True, timeout=60)
     raw = (tmp_path / "p.bmp").read_bytes()
@@ -91,7 +91,7 @@ def test_highlight_is_drawn_and_exported(tmp_path):
     content = lambda data: export(tmp_path, data)[0].get_contents().get_data()
     assert b"1 0.93 0.35 rg" in content(marked) and b"1 0.93 0.35 rg" not in content(plain("abc def"))
     assert export(tmp_path, marked)[0].extract_text().split() == ["abc", "def"]
-    out = subprocess.run([EXE, "read", str(tmp_path / "e.adoc"), "--json"], capture_output=True, check=True).stdout
+    out = subprocess.run([EXE, "read", str(tmp_path / "e.docf"), "--json"], capture_output=True, check=True).stdout
     assert [r for r in json.dumps(json.loads(out)).split("{") if '"highlight": true' in r]
 
 

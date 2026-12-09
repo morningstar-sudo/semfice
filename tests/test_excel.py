@@ -348,7 +348,7 @@ def excel(*args, code=0):
     return done.stdout.decode()
 
 
-def script(tmp_path, keys, name="s.asht"):
+def script(tmp_path, keys, name="s.excf"):
     path = tmp_path / name
     (tmp_path / "keys").write_bytes(keys.encode())
     excel("--script", tmp_path / "keys", path)
@@ -364,7 +364,7 @@ def test_t4_6_headless_eval_and_csv(tmp_path):
     source = tmp_path / "big.csv"
     rows = [f"{i},{i * 2},=A{i}+B{i}" for i in range(1, 100_001)]
     source.write_text("\n".join(rows) + "\n", encoding="utf-8")
-    native = tmp_path / "big.asht"
+    native = tmp_path / "big.excf"
     start = time.perf_counter()
     excel("convert", source, native)
     assert native.read_bytes()[:8] == b"SFSHT1\0\0"
@@ -380,14 +380,14 @@ def test_csv_quoting_and_round_trip(tmp_path):
     rows = [["tên", "ghi chú", "số"], ["a,b", 'he said "x"', "1.5"], ["", "hai\ndòng", "007"], [], ["cuối"]]
     with open(source, "w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f).writerows(rows)                    # BOM and CRLF
-    excel("convert", source, tmp_path / "a.asht")
-    excel("convert", tmp_path / "a.asht", tmp_path / "out.csv")
+    excel("convert", source, tmp_path / "a.excf")
+    excel("convert", tmp_path / "a.excf", tmp_path / "out.csv")
     with open(tmp_path / "out.csv", encoding="utf-8", newline="") as f:
         got = list(csv.reader(f))
     want = [r for r in rows]
     want[2] = ["", "hai\ndòng", "7"]
     assert got == want
-    assert table(tmp_path / "a.asht", "B2:C3") == [['he said "x"', "1.5"], ["hai\ndòng", "7"]]
+    assert table(tmp_path / "a.excf", "B2:C3") == [['he said "x"', "1.5"], ["hai\ndòng", "7"]]
     excel("convert", source, tmp_path / "t.tsv")
     assert (tmp_path / "t.tsv").read_bytes().startswith("tên\tghi chú\tsố\n".encode())
 
@@ -404,14 +404,14 @@ def test_native_file_keeps_types_and_formulas(tmp_path):
 def test_command_line_errors(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("1\n")
-    excel("eval", tmp_path / "none.asht", "--get", "A1", code=1)
+    excel("eval", tmp_path / "none.excf", "--get", "A1", code=1)
     excel("eval", path, "--get", "11", code=1)
     excel("eval", path, "--set", "A1", code=1)
     excel("eval", path, "--bogus", code=1)
     excel("query", path, "B2:A1", code=1)
     excel("convert", path, code=1)
-    (tmp_path / "bad.asht").write_bytes(b"SFSHT1\0\0" + b"\xff" * 20)
-    excel("query", tmp_path / "bad.asht", code=1)
+    (tmp_path / "bad.excf").write_bytes(b"SFSHT1\0\0" + b"\xff" * 20)
+    excel("query", tmp_path / "bad.excf", code=1)
     (tmp_path / "bad.csv").write_bytes(b"\xff\xfe\n")
     excel("query", tmp_path / "bad.csv", code=1)
     assert excel("eval", path, "--set", "B1==A1*3", "--get", "b1") == "3\n"
@@ -438,13 +438,13 @@ def test_typing_moving_and_editing(tmp_path):
 def test_delete_undo_redo(tmp_path):
     base = "1" + TAB + "2" + ENTER + HOME + UP
     assert table(script(tmp_path, base + shift(RIGHT) + DEL)) == []
-    assert table(script(tmp_path, ctrl("a") + DEL + ctrl("z"), "t.asht")) == []
-    (tmp_path / "s.asht").unlink()
+    assert table(script(tmp_path, ctrl("a") + DEL + ctrl("z"), "t.excf")) == []
+    (tmp_path / "s.excf").unlink()
     assert table(script(tmp_path, base + shift(RIGHT) + DEL + ctrl("z"))) == [["1", "2"]]
-    (tmp_path / "s.asht").unlink()
+    (tmp_path / "s.excf").unlink()
     keys = "5" + ENTER + "6" + ENTER + ctrl("z") + ctrl("z") + ctrl("y")
     assert table(script(tmp_path, keys)) == [["5"]]
-    (tmp_path / "s.asht").unlink()
+    (tmp_path / "s.excf").unlink()
     keys = "5" + ENTER + ctrl("z") + "7" + ENTER + ctrl("y")   # a new edit drops redo
     assert table(script(tmp_path, keys)) == [["7"]]
 
@@ -484,7 +484,7 @@ def test_save_as_through_the_dialog(tmp_path):
     (tmp_path / "keys").write_bytes(("5" + ENTER + "\x12" + "tên khác" + ENTER).encode())
     done = subprocess.run([EXE, "--script", str(tmp_path / "keys")], cwd=tmp_path, capture_output=True)
     assert done.returncode == 0
-    assert table(tmp_path / "tên khác.asht") == [["5"]]
+    assert table(tmp_path / "tên khác.excf") == [["5"]]
 
 
 def test_render_draws_the_grid(tmp_path):
@@ -565,7 +565,7 @@ def test_an_empty_or_huge_sheet_and_ctrl_p(tmp_path):
     empty = tmp_path / "e.csv"
     empty.write_text("")
     assert len(export(tmp_path, empty).pages) == 1
-    huge = script(tmp_path, "", "h.asht")
+    huge = script(tmp_path, "", "h.excf")
     excel("eval", huge, "--get", "A1")
     (tmp_path / "far.csv").write_text("x\n" * 60_000)
     excel("export", tmp_path / "far.csv", tmp_path / "far.pdf", code=1)
@@ -787,8 +787,8 @@ def test_tall_rows_take_more_pages(tmp_path):
     pypdf = pytest.importorskip("pypdf")
     source = tmp_path / "r.csv"
     source.write_text("".join(f"r{i}\n" for i in range(20)))
-    excel("convert", source, tmp_path / "s.asht")
-    assert len(export(tmp_path, tmp_path / "s.asht").pages) == 1
+    excel("convert", source, tmp_path / "s.excf")
+    assert len(export(tmp_path, tmp_path / "s.excf").pages) == 1
     path = script(tmp_path, drag_row(152, 552))                                  # row 1: 400 high
     assert heights(path) == {0: 400}
     pages = [p.extract_text().split() for p in export(tmp_path, path).pages]
@@ -844,7 +844,7 @@ def test_undo_works_across_sheets(tmp_path):
     keys = "a" + ENTER + plus(1) + "b" + ENTER + tab(0) + ctrl("z") + ctrl("z") + ctrl("z")
     path = script(tmp_path, keys)                                 # typed b, added sheet, typed a
     assert path.read_bytes()[:8] == b"SFSHT1\0\0" and table(path) == []
-    path = script(tmp_path, keys + ctrl("y") * 3, "r.asht")
+    path = script(tmp_path, keys + ctrl("y") * 3, "r.excf")
     assert sheets_of(path) == ["a", "b"]
 
 
@@ -871,7 +871,7 @@ def test_many_sheets_and_pdf(tmp_path):
 ])
 def test_damaged_workbooks_are_refused(tmp_path, damage):
     good = script(tmp_path, "a" + ENTER + plus(1) + "b" + ENTER).read_bytes()
-    bad = tmp_path / "bad.asht"
+    bad = tmp_path / "bad.excf"
     bad.write_bytes(damage(good))
     excel("query", bad, code=1)
     excel("eval", bad, "--sheet", 3, "--get", "A1", code=1)
@@ -994,7 +994,7 @@ def test_an_old_workbook_gets_numbers_by_position(tmp_path):
     number = struct.pack("<IIIII", 0, 0, 6, 4, 2)
     assert number in image
     image = image[:8] + struct.pack("<Q", count - 1) + image[16:].replace(number, b"")
-    old = tmp_path / "old.asht"
+    old = tmp_path / "old.excf"
     old.write_bytes(bytes(data[:at]) + struct.pack("<Q", len(image)) + image)
     assert excel("eval", old, "--set", "B1==Sheet2!A1", "--get", "B1") == "2\n"
 

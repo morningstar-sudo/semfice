@@ -1,5 +1,5 @@
-; Sheet files: the native .asht and CSV.
-; .asht: "SFSHT1\0\0", u64 cells, then per cell
+; Sheet files: the native .excf (called .asht before 0.62) and CSV.
+; .excf: "SFSHT1\0\0", u64 cells, then per cell
 ;        u32 row, u32 column, u32 kind, u32 length, payload
 ;        kind 1: a double; kind 2: the text as typed;
 ;        kind 3: u32 width of a column (row 0); kind 4: u32 style of a cell;

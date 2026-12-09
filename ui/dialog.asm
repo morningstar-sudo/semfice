@@ -47,12 +47,12 @@ t_name:    db "File name:", 0
 m_missing: db "No file with that name", 0
 m_baddir:  db "This folder cannot be read", 0
 slash_sfx: db "/", 0
-ext_adoc:  db ".adoc", 0
+ext_adoc:  db ".docf", 0
 dotdot:    db "..", 0
 
 section .bss
 alignb 8
-extension: resq 1                 ; 5 characters, ".adoc" when unset
+extension: resq 1                 ; 5 characters, ".docf" when unset
 kind:      resd 1                 ; DLG_*
 view_w:    resd 1
 view_h:    resd 1
@@ -91,12 +91,13 @@ PROC dlg_native
   mov edx, 3
   jmp .kind_known
 .office:
-  cmp word [rax + 1], "as"        ; ".asld" slides, ".asht" spreadsheet
-  jne .kind_known
-  mov edx, 1
-  cmp byte [rax + 3], 'h'
-  jne .kind_known
-  mov edx, 2
+  mov edx, 1                      ; ".pptf" slides
+  cmp word [rax + 1], "pp"
+  je .kind_known
+  mov edx, 2                      ; ".excf" spreadsheet
+  cmp word [rax + 1], "ex"
+  je .kind_known
+  xor edx, edx
 .kind_known:
   lea rcx, [path]
   mov r8d, PATH_MAX

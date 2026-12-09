@@ -25,10 +25,10 @@ def excel(tmp_path):
 
 
 def slides(tmp_path):
-    (tmp_path / "d.asld").write_bytes(build([[
+    (tmp_path / "d.pptf").write_bytes(build([[
         dict(type=TEXT, x=60, y=40, w=700, h=90, colour=0, text="Đề cương quý 1"),
         dict(type=RECT, x=80, y=200, w=220, h=130, text="Bắt đầu")], []]))
-    return ["slides", "render", str(tmp_path / "d.asld"), str(tmp_path / "o.bmp"), "--window"]
+    return ["slides", "render", str(tmp_path / "d.pptf"), str(tmp_path / "o.bmp"), "--window"]
 
 
 @pytest.mark.parametrize("make", [excel, slides])

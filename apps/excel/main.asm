@@ -1,5 +1,5 @@
 ; semfice excel - first slice of the spreadsheet.
-;   excel [file]                       edit (.asht, .csv, .tsv)
+;   excel [file]                       edit (.excf, .csv, .tsv)
 ;   excel eval FILE [--set A1=VALUE]... [--get A1]...
 ;                                      apply, recalculate, print (no save)
 ;   excel query FILE [A1:C10] [--json]  values as CSV or JSON (first sheet)
@@ -193,7 +193,7 @@ s_average:   db "Average: ", 0
 s_gap:       db "   ", 0
 s_empty:     db 0
 s_sumopen:   db "=SUM(", 0
-ext_asht:    db ".asht", 0
+ext_asht:    db ".excf", 0              ; (files called .asht before 0.62 open as before)
 font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
 face_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
 face_italic: db "assets/fonts/NotoSans-Italic.ttf", 0

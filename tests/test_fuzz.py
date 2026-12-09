@@ -65,7 +65,7 @@ def workbook(tmp_path):
     keys = ("12" + ENTER + "chữ" + ENTER + "=SUM(A1:A2)*2" + ENTER + plus(1) + "=Sheet1!A1+1" + ENTER
             + tab(1) + tab(1) + "\x08" * 31 + "Kho hàng" + ENTER + tab(0) + "='Kho hàng'!A1" + ENTER + "\x1bb")
     (tmp_path / "keys").write_bytes(keys.encode())
-    path = tmp_path / "seed.asht"
+    path = tmp_path / "seed.excf"
     subprocess.run([EXCEL, "--script", str(tmp_path / "keys"), str(path)], check=True, timeout=30)
     return path.read_bytes()
 
@@ -74,7 +74,7 @@ def test_spreadsheets(tmp_path):
     book = workbook(tmp_path)
     assert book[:8] == b"SFBOOK1\0"
     first = book[20:20 + struct.unpack_from("<Q", book, 12)[0]]
-    run_rounds(tmp_path, 1, EXCEL, lambda p: ["query", p], "f.asht", [book, first])
+    run_rounds(tmp_path, 1, EXCEL, lambda p: ["query", p], "f.excf", [book, first])
 
 
 def test_csv_with_formulas(tmp_path):
@@ -98,12 +98,12 @@ def test_documents(tmp_path):
     text = "Tiêu đề\nmột đoạn văn có định dạng\nmục một\nmục hai"
     sample = adoc(text, [(text[:8], 1 | (2 << 3)), (text[8:], (1 << 11) | (3 << 15) | (1 << 18))])
     samples = [sample, sample + b"PAGE" + struct.pack("<I", 3), adoc("", [])]
-    run_rounds(tmp_path, 4, WORD, lambda p: ["read", p], "f.adoc", samples)
+    run_rounds(tmp_path, 4, WORD, lambda p: ["read", p], "f.docf", samples)
 
 
 def test_documents_through_pdf_export(tmp_path):
     text = "xuất ra PDF\n" * 30
-    run_rounds(tmp_path, 5, WORD, lambda p: ["export", p, str(tmp_path / "o.pdf")], "e.adoc",
+    run_rounds(tmp_path, 5, WORD, lambda p: ["export", p, str(tmp_path / "o.pdf")], "e.docf",
                [adoc(text, [(text, 0)])])
 
 
@@ -111,7 +111,7 @@ def test_presentations_and_pictures(tmp_path):
     shapes = asld([[dict(text="chữ"), dict(type=4, w=100, h=0), dict(type=3, text="tròn")], []])
     picture = with_picture(bmp(9, 7, 24))
     deep = with_picture(bmp(5, 5, 32, True, True))
-    run_rounds(tmp_path, 6, SLIDES, lambda p: ["render", p, str(tmp_path / "o.bmp")], "f.asld",
+    run_rounds(tmp_path, 6, SLIDES, lambda p: ["render", p, str(tmp_path / "o.bmp")], "f.pptf",
                [shapes, picture, deep])
 
 
@@ -166,9 +166,9 @@ def mash(tmp_path, program, extension, seed, rounds, **view):
 
 
 @pytest.mark.parametrize("program,extension,view", [
-    (WORD, ".adoc", {}),                                      # each program's script view
-    (EXCEL, ".asht", dict(width=960, height=640, step=8)),
-    (SLIDES, ".asld", dict(width=960, height=640, step=8)),
+    (WORD, ".docf", {}),                                      # each program's script view
+    (EXCEL, ".excf", dict(width=960, height=640, step=8)),
+    (SLIDES, ".pptf", dict(width=960, height=640, step=8)),
 ], ids=["word", "excel", "slides"])
 def test_random_hands(tmp_path, program, extension, view):
     mash(tmp_path, program, extension, 20, max(ROUNDS // 2, 1), **view)

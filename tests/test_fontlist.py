@@ -100,7 +100,7 @@ def test_a_collection_looks_like_the_loose_files(tmp_path):
     collection(packed / "serif.ttc", *names)
     word = os.path.join(OUT, "word.exe" if os.name == "nt" else "word")
     text = "Chữ thường và đậm"
-    path = tmp_path / "d.adoc"
+    path = tmp_path / "d.docf"
     from test_format import build
     raw = "Noto Serif".encode()
     path.write_bytes(build(text, [(text[:11], 0), (text[11:], 1)]) + b"FONT" + len(raw).to_bytes(4, "little") + raw)
@@ -151,7 +151,7 @@ def tail(name):
 
 
 def word(tmp_path, fonts, keys, start):
-    path = tmp_path / "d.adoc"
+    path = tmp_path / "d.docf"
     path.write_bytes(start)
     (tmp_path / "k").write_bytes(keys.encode())
     env = dict(os.environ, SEMFICE_FONT_DIR=str(fonts))
@@ -180,7 +180,7 @@ def test_choosing_a_family_is_saved_with_the_document(tmp_path, fonts, ribbon): 
 
 
 def picture(tmp_path, fonts, data):
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(data)
     env = dict(os.environ, SEMFICE_FONT_DIR=str(fonts))
     subprocess.run([EXE, "render", str(path), str(tmp_path / "p.bmp")], env=env, check=True, timeout=60)
@@ -205,7 +205,7 @@ def test_the_screen_uses_the_family(tmp_path, fonts):
 
 def pdf_fonts(tmp_path, fonts, data):
     pypdf = pytest.importorskip("pypdf")
-    path = tmp_path / "e.adoc"
+    path = tmp_path / "e.docf"
     path.write_bytes(data)
     env = dict(os.environ, SEMFICE_FONT_DIR=str(fonts))
     subprocess.run([EXE, "export", str(path), str(tmp_path / "e.pdf")], env=env, check=True, timeout=60)
@@ -223,7 +223,7 @@ def test_the_pdf_embeds_it_only_when_allowed(tmp_path, fonts):
 
 
 def test_damaged_font_blocks_are_refused(tmp_path):
-    path = tmp_path / "x.adoc"
+    path = tmp_path / "x.docf"
     plain = build("x", [("x", 0)])
     for bad in (b"FONT" + (0).to_bytes(4, "little"), b"FONT" + (64).to_bytes(4, "little") + b"a" * 64,
                 b"FONT" + (9).to_bytes(4, "little") + b"short", b"ABCD" + bytes(4)):
@@ -236,7 +236,7 @@ def test_damaged_font_blocks_are_refused(tmp_path):
 
 
 def test_the_list_is_drawn(tmp_path, fonts):
-    path = tmp_path / "m.adoc"
+    path = tmp_path / "m.docf"
     path.write_bytes(build(TEXT, [(TEXT, 0)]))
     env = dict(os.environ, SEMFICE_FONT_DIR=str(fonts))
     shots = []

@@ -1,4 +1,4 @@
-"""Pictures in Word: one on a line of its own, kept in the .adoc file."""
+"""Pictures in Word: one on a line of its own, kept in the .docf file."""
 import io
 import os
 import struct
@@ -31,7 +31,7 @@ def with_pictures(text, runs, files):
 
 
 def read(data):
-    """(text, [(piece, style)], [files]) of an .adoc with an optional IMGS block."""
+    """(text, [(piece, style)], [files]) of an .docf with an optional IMGS block."""
     assert data[:8] == b"SFDOC1\0\0"
     size = struct.unpack_from("<Q", data, 8)[0]
     text = data[16:16 + size].decode()
@@ -74,20 +74,20 @@ def put(tmp_path, name, data):
 def test_a_picture_is_inserted_kept_and_found_again(tmp_path, insert):
     source = red()
     put(tmp_path, "ảnh.png", source)
-    code, data = run(tmp_path, "trước" + insert("ảnh.png") + "sau", initial=EMPTY, name="d.adoc")
+    code, data = run(tmp_path, "trước" + insert("ảnh.png") + "sau", initial=EMPTY, name="d.docf")
     assert code == 0
     text, runs, files = read(data)
     assert text == "trước\n" + MARK + "\nsau" and files == [source]
     assert [s >> SHIFT for _, s in runs if MARK in _] == [1]
     assert all(s >> SHIFT == 0 for t, s in runs if MARK not in t)      # typing carries no number
     # saved again unchanged
-    code, again = run(tmp_path, "", data, name="d.adoc")
+    code, again = run(tmp_path, "", data, name="d.docf")
     assert read(again) == (text, runs, files)
 
 
 def test_the_picture_is_drawn_in_the_document(tmp_path):
     data = with_pictures(MARK + "\nchữ", [(MARK, 1 << SHIFT), ("\nchữ", 0)], [red(40, 30, (255, 0, 0))])
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(data)
     subprocess.run([EXE, "render", str(path), str(tmp_path / "p.bmp"), "--flow"], check=True, timeout=60)
     raw = (tmp_path / "p.bmp").read_bytes()
@@ -102,17 +102,17 @@ def test_the_picture_is_drawn_in_the_document(tmp_path):
 def test_undo_redo_and_deleting_it(tmp_path, insert):
     put(tmp_path, "a.png", red())
     base = "x" + insert("a.png")
-    assert read(run(tmp_path, base, initial=EMPTY, name="d.adoc")[1])[0] == "x\n" + MARK + "\n"
-    assert read(run(tmp_path, base + ctrl("z"), initial=EMPTY, name="d.adoc")[1])[0] == "x"
-    assert read(run(tmp_path, base + ctrl("z") + ctrl("y"), initial=EMPTY, name="d.adoc")[1])[0] == "x\n" + MARK + "\n"
+    assert read(run(tmp_path, base, initial=EMPTY, name="d.docf")[1])[0] == "x\n" + MARK + "\n"
+    assert read(run(tmp_path, base + ctrl("z"), initial=EMPTY, name="d.docf")[1])[0] == "x"
+    assert read(run(tmp_path, base + ctrl("z") + ctrl("y"), initial=EMPTY, name="d.docf")[1])[0] == "x\n" + MARK + "\n"
     # Backspace on the empty line after it, then on the picture itself
-    text, _, _ = read(run(tmp_path, base + BACK + BACK, initial=EMPTY, name="d.adoc")[1])
+    text, _, _ = read(run(tmp_path, base + BACK + BACK, initial=EMPTY, name="d.docf")[1])
     assert text == "x\n"
 
 
 def test_it_stays_alone_on_its_line_when_typing_next_to_it(tmp_path):
     data = with_pictures("a" + MARK + "b", [("a", 0), (MARK, 1 << SHIFT), ("b", 0)], [red()])
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(data)
     subprocess.run([EXE, "render", str(path), str(tmp_path / "p.bmp"), "--flow"], check=True, timeout=60)
     raw = (tmp_path / "p.bmp").read_bytes()
@@ -134,7 +134,7 @@ def test_jpeg_and_bmp_too(tmp_path, insert):
     out = io.BytesIO()
     PIL.new("RGB", (50, 20), (10, 120, 200)).save(out, "JPEG", quality=90)
     put(tmp_path, "b.jpg", out.getvalue())
-    code, data = run(tmp_path, insert("b.jpg") + insert("b.jpg"), initial=EMPTY, name="d.adoc")
+    code, data = run(tmp_path, insert("b.jpg") + insert("b.jpg"), initial=EMPTY, name="d.docf")
     assert code == 0
     text, runs, files = read(data)
     assert files == [out.getvalue()] * 2
@@ -145,7 +145,7 @@ def test_not_pictures_change_nothing(tmp_path, insert):
     put(tmp_path, "x.png", b"not a picture")
     put(tmp_path, "empty.png", b"")
     for name in ("x.png", "empty.png", "missing.png"):
-        code, data = run(tmp_path, "ab" + insert(name), initial=EMPTY, name="d.adoc")
+        code, data = run(tmp_path, "ab" + insert(name), initial=EMPTY, name="d.docf")
         assert code == 0 and read(data)[0] == "ab" and read(data)[2] == [], name
 
 
@@ -157,14 +157,14 @@ def test_not_pictures_change_nothing(tmp_path, insert):
 ])
 def test_damaged_picture_blocks_are_refused(tmp_path, damage):
     data = with_pictures(MARK, [(MARK, 1 << SHIFT)], [red()])
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(damage(data))
     done = subprocess.run([EXE, "read", str(path)], capture_output=True, timeout=60)
     assert done.returncode != 0
 
 
 def test_a_picture_number_the_file_does_not_have_is_refused(tmp_path):
-    path = tmp_path / "p.adoc"
+    path = tmp_path / "p.docf"
     path.write_bytes(with_pictures(MARK, [(MARK, 2 << SHIFT)], [red()]))
     assert subprocess.run([EXE, "read", str(path)], capture_output=True, timeout=60).returncode != 0
     path.write_bytes(with_pictures(MARK, [(MARK, 1 << SHIFT)], [red()]))
@@ -174,7 +174,7 @@ def test_a_picture_number_the_file_does_not_have_is_refused(tmp_path):
 # ------------------------------------------------------------------ the PDF
 def export(tmp_path, data, name="e"):
     pypdf = pytest.importorskip("pypdf")
-    path = tmp_path / (name + ".adoc")
+    path = tmp_path / (name + ".docf")
     path.write_bytes(data)
     subprocess.run([EXE, "export", str(path), str(tmp_path / (name + ".pdf"))], check=True, timeout=60)
     return pypdf.PdfReader(str(tmp_path / (name + ".pdf")), strict=True)

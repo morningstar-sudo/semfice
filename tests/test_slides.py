@@ -75,7 +75,7 @@ def build(slides):
     return out
 
 
-def run(tmp_path, keys, initial=None, name="deck.asld"):
+def run(tmp_path, keys, initial=None, name="deck.pptf"):
     deck = tmp_path / name
     if initial is not None:
         deck.write_bytes(initial)
@@ -212,7 +212,7 @@ def test_presentation_mode(tmp_path):
 def test_save_as_uses_the_presentation_extension(tmp_path):
     code, _ = run(tmp_path, ctrl("b") + "x" + ESC + SAVEAS + BACK * 20 + "bài nói" + ENTER)
     assert code == 0
-    assert parse((tmp_path / "bài nói.asld").read_bytes())[0][0]["text"] == "x"
+    assert parse((tmp_path / "bài nói.pptf").read_bytes())[0][0]["text"] == "x"
 
 
 @pytest.mark.parametrize("damage", [
@@ -229,17 +229,17 @@ def test_damaged_presentations_are_refused(tmp_path, damage):
 
 
 def test_t3_2_outline(tmp_path):
-    deck = tmp_path / "d.asld"
+    deck = tmp_path / "d.pptf"
     deck.write_bytes(build([[dict(text="Tiêu đề"), dict(text="dòng 1\ndòng 2")], [], [dict(text="Hết")]]))
     p = subprocess.run([EXE, "outline", str(deck)], capture_output=True, timeout=30)
     assert p.returncode == 0
     assert p.stdout.decode() == "## Slide 1\n- Tiêu đề\n- dòng 1\n- dòng 2\n\n## Slide 2\n\n## Slide 3\n- Hết\n"
-    missing = subprocess.run([EXE, "outline", str(tmp_path / "no.asld")], capture_output=True, timeout=30)
+    missing = subprocess.run([EXE, "outline", str(tmp_path / "no.pptf")], capture_output=True, timeout=30)
     assert missing.returncode != 0 and missing.stderr and not missing.stdout
 
 
 def render(tmp_path, slides, number=1):
-    deck, out = tmp_path / "r.asld", tmp_path / "r.bmp"
+    deck, out = tmp_path / "r.pptf", tmp_path / "r.bmp"
     deck.write_bytes(build(slides))
     p = subprocess.run([EXE, "render", str(deck), str(out), str(number)], cwd=tmp_path, timeout=30)
     assert p.returncode == 0
@@ -360,7 +360,7 @@ def test_damaged_pictures_are_refused(tmp_path, damage):
 
 
 def rendered(tmp_path, data):
-    deck = tmp_path / "r.asld"
+    deck = tmp_path / "r.pptf"
     deck.write_bytes(data)
     subprocess.run([EXE, "render", str(deck), str(tmp_path / "r.bmp")], check=True)
     out = (tmp_path / "r.bmp").read_bytes()
@@ -390,7 +390,7 @@ def test_pictures_are_exported_to_pdf(tmp_path):
     pypdf = pytest.importorskip("pypdf")
     source = bmp(13, 7)
     one = struct.pack("<IiiiiII", PICTURE, 10, 20, 130, 70, 0, len(source)) + source
-    deck, out = tmp_path / "d.asld", tmp_path / "d.pdf"
+    deck, out = tmp_path / "d.pptf", tmp_path / "d.pdf"
     deck.write_bytes(b"SFSLD1\0\0" + struct.pack("<II", 2, 2) + one + one + struct.pack("<I", 0))
     subprocess.run([EXE, "export", str(deck), str(out)], check=True, timeout=30)
     reader = pypdf.PdfReader(str(out), strict=True)
@@ -459,7 +459,7 @@ def test_line_colour_bits_are_only_valid_for_lines(tmp_path):
 
 
 def test_lines_are_drawn(tmp_path):
-    deck = tmp_path / "l.asld"
+    deck = tmp_path / "l.pptf"
     pictures = []
     for kind in (LINE, ARROW):
         deck.write_bytes(build([[dict(type=kind, x=100, y=270, w=760, h=0, colour=1)]]))
@@ -490,7 +490,7 @@ def pdf_deck():
 
 def test_t3_2_export_to_pdf(tmp_path):
     pypdf = pytest.importorskip("pypdf")
-    deck, out = tmp_path / "d.asld", tmp_path / "d.pdf"
+    deck, out = tmp_path / "d.pptf", tmp_path / "d.pdf"
     deck.write_bytes(pdf_deck())
     subprocess.run([EXE, "export", str(deck), str(out)], check=True, timeout=30)
     reader = pypdf.PdfReader(str(out), strict=True)
@@ -514,10 +514,10 @@ def test_t3_2_ctrl_p_writes_beside_the_file(tmp_path):
 
 
 def test_export_errors(tmp_path):
-    missing = subprocess.run([EXE, "export", str(tmp_path / "no.asld"), str(tmp_path / "o.pdf")],
+    missing = subprocess.run([EXE, "export", str(tmp_path / "no.pptf"), str(tmp_path / "o.pdf")],
                              capture_output=True)
     assert missing.returncode == 1 and not (tmp_path / "o.pdf").exists()
-    deck = tmp_path / "d.asld"
+    deck = tmp_path / "d.pptf"
     deck.write_bytes(build([[]]))
     assert subprocess.run([EXE, "export", str(deck)], capture_output=True).returncode == 1
     bad = subprocess.run([EXE, "export", str(deck), str(tmp_path / "no" / "o.pdf")], capture_output=True)
@@ -571,7 +571,7 @@ def test_png_and_jpeg_pictures(ui, tmp_path):  # noqa: F811
     PIL.new("RGB", (40, 30), (200, 30, 30)).save(out, "JPEG", quality=90)
     for name, source in (("a.png", as_png), ("b.jpg", out.getvalue())):
         (tmp_path / name).write_bytes(source)
-        code, data = run(tmp_path, ribbon_button(ui, 54) + name + ENTER, name=name + ".asld")
+        code, data = run(tmp_path, ribbon_button(ui, 54) + name + ENTER, name=name + ".pptf")
         assert code == 0
         assert pictures_in(data) == [(PICTURE, (460, 255, 40, 30), source)], name
         # and it shows, when the file is opened again
@@ -586,7 +586,7 @@ def test_png_pictures_reach_the_pdf(tmp_path):
     from test_pictures import png
     source = png(5, 3, 6, 8, [[255, 0, 0, 255] * 5, [0, 255, 0, 128] * 5, [0, 0, 255, 0] * 5])
     one = struct.pack("<IiiiiII", PICTURE, 10, 20, 130, 70, 0, len(source)) + source
-    deck, out = tmp_path / "d.asld", tmp_path / "d.pdf"
+    deck, out = tmp_path / "d.pptf", tmp_path / "d.pdf"
     deck.write_bytes(b"SFSLD1\0\0" + struct.pack("<II", 1, 1) + one)
     subprocess.run([EXE, "export", str(deck), str(out)], check=True, timeout=30)
     image = pypdf.PdfReader(str(out), strict=True).pages[0]["/Resources"]["/XObject"]["/Im0"]
@@ -610,7 +610,7 @@ def test_rounded_rectangles(ui, tmp_path):  # noqa: F811
     assert [(o["type"], o["colour"] & ROUND, o["colour"] & 7) for o in added[0]] == [(RECT, ROUND, 4)]
     # damaged colour fields are refused
     bad = build([[dict(type=RECT, colour=1 << 14)]])
-    path = tmp_path / "bad.asld"
+    path = tmp_path / "bad.pptf"
     path.write_bytes(bad)
     assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
 
@@ -627,7 +627,7 @@ def test_the_corners_are_cut_on_screen(tmp_path):
 
 def test_rounded_rectangles_reach_the_pdf(tmp_path):
     pypdf = pytest.importorskip("pypdf")
-    deck = tmp_path / "r.asld"
+    deck = tmp_path / "r.pptf"
     deck.write_bytes(build([[dict(type=RECT, x=100, y=100, w=300, h=150, colour=ROUND | 3, text="bo góc")]]))
     subprocess.run([EXE, "export", str(deck), str(tmp_path / "r.pdf")], check=True, timeout=30)
     page = pypdf.PdfReader(str(tmp_path / "r.pdf"), strict=True).pages[0]
@@ -699,7 +699,7 @@ def test_text_style_buttons(ui, tmp_path):  # noqa: F811
 
 def shape_pixels(tmp_path, colour, text="Hamburgefons"):
     """The pixels of the shape's box that are not its fill: its text."""
-    deck = tmp_path / "r.asld"
+    deck = tmp_path / "r.pptf"
     deck.write_bytes(one_shape(colour, text))
     subprocess.run([EXE, "render", str(deck), str(tmp_path / "r.bmp")], check=True)
     raw = (tmp_path / "r.bmp").read_bytes()
@@ -728,7 +728,7 @@ def test_text_style_is_drawn(tmp_path):
 
 def test_text_style_in_the_pdf(tmp_path):
     pypdf = pytest.importorskip("pypdf")
-    deck = tmp_path / "t.asld"
+    deck = tmp_path / "t.pptf"
     deck.write_bytes(one_shape(4 | TS_BOLD | TS_ITALIC | (1 << 9), "Chữ đậm nghiêng"))
     subprocess.run([EXE, "export", str(deck), str(tmp_path / "t.pdf")], check=True, timeout=30)
     page = pypdf.PdfReader(str(tmp_path / "t.pdf"), strict=True).pages[0]

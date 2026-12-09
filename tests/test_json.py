@@ -20,7 +20,7 @@ def run(*args, code=0):
 
 
 def test_a_document(tmp_path):
-    path = tmp_path / "d.adoc"
+    path = tmp_path / "d.docf"
     parts = [("Tiêu đề\n", 1 | (2 << 3) | (1 << 6)), ("mục ", 1 << 11), ("đỏ nghiêng\n", (1 << 11) | 2 | (1 << 8)),
              ("\n", 0), (AWKWARD, 4 | (1 << 18) | (3 << 15))]
     path.write_bytes(adoc("".join(p for p, _ in parts), parts) + b"PAGE" + struct.pack("<I", 3))
@@ -61,7 +61,7 @@ def test_a_sheet_keeps_the_types(tmp_path):
 
 
 def test_a_presentation(tmp_path):
-    path = tmp_path / "p.asld"
+    path = tmp_path / "p.pptf"
     path.write_bytes(asld([[dict(type=1, x=5, y=6, w=70, h=80, text="một\n" + AWKWARD),
                             dict(type=5, x=-10, y=0, w=100, h=0)], []]))
     got = run(SLIDES, "outline", path, "--json")

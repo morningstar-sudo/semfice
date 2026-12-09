@@ -30,13 +30,13 @@ def test_cached_layout_matches_a_fresh_one(tmp_path, seed):
     base = start_document(rng)
     edits = "".join(rng.choice(EDITS + MOVES * 3) for _ in range(60))
     probe = "".join(rng.choice(MOVES + [DOWN] * 4) for _ in range(40)) + "|"
-    code, saved = run(tmp_path, edits, base, name="a.adoc")
+    code, saved = run(tmp_path, edits, base, name="a.docf")
     assert code == 0
     # one process edits, then walks around with a warm cache ...
-    code, warm = run(tmp_path, edits + TOP + probe, base, name="warm.adoc")
+    code, warm = run(tmp_path, edits + TOP + probe, base, name="warm.docf")
     assert code == 0
     # ... another loads the saved result and walks the same way from nothing
-    code, cold = run(tmp_path, TOP + probe, saved, name="cold.adoc")
+    code, cold = run(tmp_path, TOP + probe, saved, name="cold.docf")
     assert code == 0
     assert parse(warm) == parse(cold)
 

@@ -1,4 +1,4 @@
-"""Character formatting and the native .adoc file."""
+"""Character formatting and the native .docf file."""
 import struct
 
 import pytest
@@ -32,7 +32,7 @@ def build(text, runs):
 
 
 def doc(tmp_path, keys, initial=None):
-    code, data = run(tmp_path, keys, initial, name="d.adoc")
+    code, data = run(tmp_path, keys, initial, name="d.docf")
     assert code == 0
     return parse(data)
 
@@ -43,7 +43,7 @@ def select(n):
 
 def test_new_adoc_file_is_native(tmp_path):
     assert doc(tmp_path, "hello") == ("hello", [("hello", 0)])
-    (tmp_path / "d.adoc").unlink()
+    (tmp_path / "d.docf").unlink()
     assert doc(tmp_path, "") == ("", [])
 
 
@@ -67,7 +67,7 @@ def test_size_up_and_down(tmp_path):
 
 
 def test_typing_style(tmp_path):
-    (tmp_path / "d.adoc").unlink(missing_ok=True)
+    (tmp_path / "d.docf").unlink(missing_ok=True)
     keys = "a" + ctrl("b") + "bc" + ctrl("b") + "d"
     assert doc(tmp_path, keys) == ("abcd", [("a", 0), ("bc", BOLD), ("d", 0)])
     base = build("xy", [("x", ITALIC), ("y", 0)])
@@ -79,13 +79,13 @@ def test_typing_style(tmp_path):
 
 
 def test_vietnamese_input_in_bold(tmp_path):
-    (tmp_path / "d.adoc").unlink(missing_ok=True)
+    (tmp_path / "d.docf").unlink(missing_ok=True)
     assert doc(tmp_path, "\x10" + ctrl("b") + "Tieengs") == ("Tiếng", [("Tiếng", BOLD)])
 
 
 def test_find_replace_keeps_formatting(tmp_path):
     base = build("cat dog cat", [("cat", BOLD), (" dog ", 0), ("cat", HUGE)])
-    p = tmp_path / "d.adoc"
+    p = tmp_path / "d.docf"
     p.write_bytes(base)
     assert cli(tmp_path, "edit", p, "cat", "ox").returncode == 0
     assert parse(p.read_bytes()) == ("ox dog ox", [("ox", BOLD), (" dog ", 0), ("ox", HUGE)])
@@ -106,7 +106,7 @@ def test_plain_text_file_stays_plain(tmp_path):
 ])
 def test_damaged_adoc_is_refused_and_untouched(tmp_path, damage):
     bad = damage(build("abc", [("abc", BOLD)]))
-    code, after = run(tmp_path, "x", bad, name="bad.adoc")
+    code, after = run(tmp_path, "x", bad, name="bad.docf")
     assert code != 0 and after == bad
 
 
@@ -119,7 +119,7 @@ def test_clicking_and_wrapping_with_large_text(tmp_path):
 
 def pdf_of(tmp_path, runs):
     pypdf = pytest.importorskip("pypdf")
-    source = tmp_path / "f.adoc"
+    source = tmp_path / "f.docf"
     source.write_bytes(build("".join(t for t, _ in runs), runs))
     assert cli(tmp_path, "export", source, tmp_path / "f.pdf").returncode == 0
     return pypdf.PdfReader(str(tmp_path / "f.pdf"), strict=True)

@@ -109,18 +109,18 @@ def test_currency_date_and_digit_buttons(ui, tmp_path):  # noqa: F811
     one = start + format_button(ui, CURRENCY_BUTTON)
     assert styles(script(tmp_path, one)) == {(0, 0): code(CURRENCY) << 10}
     two = start + shift(RIGHT) + format_button(ui, DATE_BUTTON)
-    assert styles(script(tmp_path, two, "b.asht")) == {(0, 0): code(DATE) << 10, (0, 1): code(DATE) << 10}
+    assert styles(script(tmp_path, two, "b.excf")) == {(0, 0): code(DATE) << 10, (0, 1): code(DATE) << 10}
     # from general one digit more is fixed with one; again, two
     more = start + format_button(ui, MORE)
-    assert styles(script(tmp_path, more, "c.asht")) == {(0, 0): code(FIXED, 1) << 10}
-    assert styles(script(tmp_path, more + format_button(ui, MORE), "c2.asht")) == {(0, 0): code(FIXED, 2) << 10}
+    assert styles(script(tmp_path, more, "c.excf")) == {(0, 0): code(FIXED, 1) << 10}
+    assert styles(script(tmp_path, more + format_button(ui, MORE), "c2.excf")) == {(0, 0): code(FIXED, 2) << 10}
     # fewer: down to none, and no lower
     fewer = start + format_button(ui, CURRENCY_BUTTON) + format_button(ui, LESS) * 3
-    assert styles(script(tmp_path, fewer, "d.asht")) == {(0, 0): code(CURRENCY, 0) << 10}
+    assert styles(script(tmp_path, fewer, "d.excf")) == {(0, 0): code(CURRENCY, 0) << 10}
     # percent starts from none; the most is eight
     p = start + format_button(ui, 62) + format_button(ui, MORE) * 12
-    assert styles(script(tmp_path, p, "e.asht")) == {(0, 0): code(PERCENT, 8) << 10}
+    assert styles(script(tmp_path, p, "e.excf")) == {(0, 0): code(PERCENT, 8) << 10}
     # dates have no digits, and nothing happens to the data
     d = start + format_button(ui, DATE_BUTTON) + format_button(ui, MORE)
-    assert styles(script(tmp_path, d, "f.asht")) == {(0, 0): code(DATE) << 10}
-    assert table(script(tmp_path, d, "f.asht")) == [["1234.5", "45000"]]
+    assert styles(script(tmp_path, d, "f.excf")) == {(0, 0): code(DATE) << 10}
+    assert table(script(tmp_path, d, "f.excf")) == [["1234.5", "45000"]]

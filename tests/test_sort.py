@@ -22,10 +22,10 @@ def press(ui):  # noqa: F811
 
 
 def sheet_of(tmp_path, rows):
-    """A .asht with these rows, made through the CSV import."""
+    """A .excf with these rows, made through the CSV import."""
     source = tmp_path / "in.csv"
     source.write_text("".join(",".join(r) + "\n" for r in rows), encoding="utf-8", newline="\n")
-    path = tmp_path / "s.asht"
+    path = tmp_path / "s.excf"
     excel("convert", source, path)
     return path
 
@@ -94,13 +94,13 @@ CANCEL, ACCEPT, FX, FIELD = bar(76), bar(100), bar(124), bar(300)
 
 def test_accept_cancel_and_fx(tmp_path):
     assert table(script(tmp_path, "12" + ACCEPT)) == [["12"]]
-    assert table(script(tmp_path, "12" + CANCEL, name="b.asht")) == []
-    assert table(script(tmp_path, "7\n" + "UP".replace("UP", "\x03") + "12" + CANCEL, name="c.asht")) == [["7"]]
-    assert table(script(tmp_path, FX + "1+2\n", name="d.asht")) == [["3"]]
+    assert table(script(tmp_path, "12" + CANCEL, name="b.excf")) == []
+    assert table(script(tmp_path, "7\n" + "UP".replace("UP", "\x03") + "12" + CANCEL, name="c.excf")) == [["7"]]
+    assert table(script(tmp_path, FX + "1+2\n", name="d.excf")) == [["3"]]
     # on a cell that has something, fx edits what is there
-    assert table(script(tmp_path, "=4*5\n\x03" + FX + "+1\n", name="e.asht")) == [["21"]]
+    assert table(script(tmp_path, "=4*5\n\x03" + FX + "+1\n", name="e.excf")) == [["21"]]
     # the field below the buttons still starts editing
-    assert table(script(tmp_path, "9\n\x03" + FIELD + "\x08" + "8\n", name="f.asht")) == [["8"]]
+    assert table(script(tmp_path, "9\n\x03" + FIELD + "\x08" + "8\n", name="f.excf")) == [["8"]]
 
 
 # ------------------------------------------------------------- scrollbars
@@ -140,7 +140,7 @@ def test_the_horizontal_scrollbar(tmp_path):
     first = next(i for i, c in enumerate(cells[0]) if c == "X") if "X" in cells[0] else None
     assert first is None or first > 20
     # no horizontal scrolling: X is in column A
-    plain = table(script(tmp_path, at(100, 138) + "X\n", name="p.asht"))
+    plain = table(script(tmp_path, at(100, 138) + "X\n", name="p.excf"))
     assert plain[0][0] == "X"
 
 
@@ -168,7 +168,7 @@ def test_double_clicking_a_border_fits_the_column(tmp_path):
     assert 250 < wide < 500
     # a short column shrinks to its text, never below the least width
     sheet_of(tmp_path, [["a", "b"]])
-    narrow = widths(script(tmp_path, border(160), name="n.asht"))[0]
+    narrow = widths(script(tmp_path, border(160), name="n.excf"))[0]
     assert 24 <= narrow < 60
     # once one is fitted, the next border has moved by the difference
     sheet_of(tmp_path, [["x" * 3, "y" * 40]])

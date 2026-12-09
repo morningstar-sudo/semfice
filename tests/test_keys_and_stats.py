@@ -36,7 +36,7 @@ def test_text_files_keep_real_tabs(tmp_path):
 
 
 def test_f5_starts_the_show_and_escape_ends_it(tmp_path):
-    keys, path = tmp_path / "k", tmp_path / "p.asld"
+    keys, path = tmp_path / "k", tmp_path / "p.pptf"
 
     def run(script):
         if path.exists():

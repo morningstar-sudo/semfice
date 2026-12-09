@@ -292,6 +292,18 @@ Mặc định tự viết bằng asm; chỉ nhúng mã ngoài khi tự viết qu
 
 **Không làm:** video (ngoài phạm vi). **Hoãn sau mốc production:** sandbox, Protected View, đối tượng nhúng; hiện chỉ nạp plugin đi kèm bản phát hành.
 
+### 3.10 Định dạng native (quyết định ngày 2026-12-09)
+
+Tên: **`.docf`** (Word), **`.pptf`** (Slides), **`.excf`** (Excel). Các đuôi cũ `.adoc`, `.asld`, `.asht` vẫn mở và lưu như cũ (nội dung không đổi).
+
+Nguyên tắc: file giống ảnh chụp bộ nhớ, để mở file ít bước dịch nhất.
+
+- Số nguyên little-endian, bản ghi kích thước cố định, tham chiếu bằng offset thay vì văn bản cần phân tích.
+- Mở file = kiểm tra một lần rồi dùng tại chỗ (mmap), không đọc từng phần tử ra cấu trúc khác.
+- Cấu trúc trong file là cấu trúc đang chạy: đối tượng slide 32 byte, từ style 32 bit của Word, chunk 64×64 của Excel.
+
+Hiện trạng: `.docf` và `.pptf` đã gần đúng (chữ UTF-8 liền một khối được piece table dùng thẳng không chép; đối tượng slide chép nguyên cấu trúc 28 byte; từ style ghi đúng như trong bộ nhớ). `.excf` còn ghi từng ô (bản ghi `{row, col, kind, len, data}`) nên khi mở phải dựng lại chunk: bước kế tiếp là ghi chunk đúng dạng trong bộ nhớ (căn 8 byte, mỗi chunk một offset trong bảng) để mở lazy bằng mmap. Cần giữ đọc được bản cũ.
+
 ## 4. Thiết kế text engine (dùng chung cho Word và textbox PPT)
 
 - **Hai vùng nhớ tuyến tính:**

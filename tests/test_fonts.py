@@ -24,12 +24,12 @@ def test_toggling_serif_on_a_selection_and_while_typing(tmp_path, serif):
     assert doc(tmp_path, keys, base)[1] == [("chữ", SERIF), (" có chân", 0)]
     assert doc(tmp_path, keys + serif, base)[1] == [("chữ có chân", 0)]
     assert doc(tmp_path, keys + ctrl("z"), base)[1] == [("chữ có chân", 0)]
-    (tmp_path / "d.adoc").unlink()
+    (tmp_path / "d.docf").unlink()
     assert doc(tmp_path, serif + "serif" + serif + " sans") == ("serif sans", [("serif", SERIF), (" sans", 0)])
 
 
 def render(tmp_path, style):
-    path = tmp_path / "f.adoc"
+    path = tmp_path / "f.docf"
     text = "Hamburgefonstiv Việt ngữ"
     path.write_bytes(build(text, [(text, style)]))
     subprocess.run([EXE, "render", str(path), str(tmp_path / "f.bmp")], check=True)

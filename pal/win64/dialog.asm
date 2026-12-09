@@ -9,21 +9,21 @@ extern hwnd
 section .rodata
 ; filter pairs: label, pattern, ..., and an extra NUL
 filter_doc:
-  dw __utf16__("Documents (*.adoc, *.txt)"), 0, __utf16__("*.adoc;*.txt"), 0
+  dw __utf16__("Documents (*.docf, *.txt)"), 0, __utf16__("*.docf;*.adoc;*.txt"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
 filter_deck:
-  dw __utf16__("Presentations (*.asld)"), 0, __utf16__("*.asld"), 0
+  dw __utf16__("Presentations (*.pptf)"), 0, __utf16__("*.pptf;*.asld"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
 filter_sheet:
-  dw __utf16__("Spreadsheets (*.asht, *.csv)"), 0, __utf16__("*.asht;*.csv"), 0
+  dw __utf16__("Spreadsheets (*.excf, *.csv)"), 0, __utf16__("*.excf;*.asht;*.csv"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
-ext_sheet: dw __utf16__("asht"), 0
+ext_sheet: dw __utf16__("excf"), 0
 filter_picture:
   dw __utf16__("Pictures (*.bmp, *.png, *.jpg)"), 0, __utf16__("*.bmp;*.png;*.jpg;*.jpeg"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
 ext_picture: dw __utf16__("bmp"), 0
-ext_doc:  dw __utf16__("adoc"), 0
-ext_deck: dw __utf16__("asld"), 0
+ext_doc:  dw __utf16__("docf"), 0
+ext_deck: dw __utf16__("pptf"), 0
 
 section .bss
 alignb 8
