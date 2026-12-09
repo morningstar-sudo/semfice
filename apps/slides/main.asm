@@ -2842,6 +2842,7 @@ s_find_label: db "Find: ", 0
 s_repl_label: db "Replace with: ", 0
 s_not_found: db "Not found", 0
 s_changed:  db " objects changed", 0
+s_in_notes: db "Found in the speaker notes of this slide", 0
 hint_text:   db "Click to add text"
 %define HINT_LEN 17
 bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
@@ -3980,6 +3981,12 @@ PROC find_next, 32
   mov eax, [current]
   shl eax, 10
   add eax, [selected]             ; where it is now (the chosen object, -1 for none)
+  cmp dword [notes_focus], 0
+  je .position
+  mov eax, [current]              ; or in the notes of the slide, which come after its objects
+  shl eax, 10
+  add eax, 1023
+.position:
   mov r14d, eax
   mov dword [LOC], 0x7FFFFFFF     ; the first after it
   mov dword [LOC + 4], 0x7FFFFFFF ; the first of all
@@ -4020,6 +4027,24 @@ PROC find_next, 32
   inc r13d
   jmp .object
 .next_slide:
+  lea rdi, [r15 + S_NOTE]         ; the speaker notes of the slide: the last place on it
+  mov esi, [r15 + S_NLEN]
+  call contains_find
+  test eax, eax
+  jz .no_notes
+  mov eax, r12d
+  shl eax, 10
+  add eax, 1023
+  cmp eax, [LOC + 4]
+  jge .notes_not_first
+  mov [LOC + 4], eax
+.notes_not_first:
+  cmp eax, r14d
+  jle .no_notes
+  cmp eax, [LOC]
+  jge .no_notes
+  mov [LOC], eax
+.no_notes:
   inc r12d
   jmp .slide
 .picked:
@@ -4031,12 +4056,21 @@ PROC find_next, 32
   je .none
 .go:
   mov r13d, eax
-  and r13d, 1023                  ; the object
+  and r13d, 1023                  ; the object, or 1023 for the notes
   shr eax, 10
   mov edi, eax
   call show_slide
+  cmp r13d, 1023
+  je .in_notes
   mov [selected], r13d
+  mov dword [notes_focus], 0
   mov qword [message], 0
+  mov eax, 1
+  EPILOG
+.in_notes:
+  mov dword [notes_focus], 1
+  lea rax, [s_in_notes]
+  mov [message], rax
   mov eax, 1
   EPILOG
 .none:
@@ -4046,11 +4080,42 @@ PROC find_next, 32
   EPILOG
 ENDPROC find_next
 
+; replace_notes(rdi=slide) -> eax=1 if the words were replaced in its speaker notes
+PROC replace_notes
+  mov rbx, rdi
+  lea rdi, [rbx + S_NOTE]
+  mov esi, [rbx + S_NLEN]
+  call replace_in
+  test edx, edx
+  jz .no
+  cmp rax, NOTE_MAX
+  ja .no
+  mov [rbx + S_NLEN], eax
+  lea rsi, [find_dst]
+  lea rdi, [rbx + S_NOTE]
+  mov rcx, rax
+  rep movsb
+  mov eax, 1
+  EPILOG
+.no:
+  xor eax, eax
+  EPILOG
+ENDPROC replace_notes
+
 ; replace_current(): in the chosen object, then on to the next
 PROC replace_current
   call leave_text
   cmp dword [find_len], 0
   je .done
+  cmp dword [notes_focus], 0
+  je .object
+  mov edi, KIND_OTHER             ; the notes have the focus: here
+  call checkpoint
+  call cur_slide
+  mov rdi, rax
+  call replace_notes
+  jmp .next
+.object:
   call chosen
   test rax, rax
   jz .next
@@ -4095,6 +4160,9 @@ PROC replace_all
   lea rax, [deck]
   mov r15, [rax + r12 * 8]
   inc r12d
+  mov rdi, r15                    ; the speaker notes of the slide
+  call replace_notes
+  add r14d, eax
   xor r13d, r13d
 .object:
   cmp r13d, [r15 + S_COUNT]

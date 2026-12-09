@@ -111,3 +111,23 @@ def test_too_long_or_broken_text_in_notes_is_refused(tmp_path):
         path = tmp_path / "bad.pptf"
         path.write_bytes(data)
         assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
+
+
+# --------------------------------------------------------------- find in the notes
+def noted(slides, notes):
+    block = b"".join(len(n.encode()).to_bytes(4, "little") + n.encode() for n in notes)
+    return build(slides) + b"NOTE" + (len(block)).to_bytes(4, "little") + block
+
+
+def test_find_and_replace_reach_the_speaker_notes(tmp_path):
+    deck = noted([[dict(text="Budget")], [dict(text="Other")]], ["remember the plan", "no match"])
+    # the words are only in the notes of slide 1: found there, and typing goes to the notes
+    data = run(tmp_path, ctrl("f") + "plan" + ENTER + ESC + "!", deck)
+    assert notes_of(data)[0] == "remember the plan!"
+    # replace all: the notes change too, as one undo step
+    keys = ctrl("h") + "plan" + "	" + "idea" + ctrl("a") + ESC
+    assert notes_of(run(tmp_path, keys, deck)) == ["remember the idea", "no match"]
+    assert notes_of(run(tmp_path, keys + ctrl("z"), deck)) == ["remember the plan", "no match"]
+    # one by one: the first Enter finds, the second replaces in the notes
+    keys = ctrl("h") + "plan" + "	" + "idea" + ENTER + ENTER + ESC
+    assert notes_of(run(tmp_path, keys, deck))[0] == "remember the idea"

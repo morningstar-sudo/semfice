@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` find and replace in the speaker notes**: the notes of each slide come after its objects; a match there takes you to the slide and
+puts the cursor in the notes (typing goes on there); replace changes them too, in the same undo step.
+
 **`excel` filter undo**: Filter by cell and Show all rows are undo steps now (Ctrl+Z shows or hides the rows again, Ctrl+Y redoes).
 
 **Right click menus** in Word (Cut, Copy, Paste, Find, Replace), Excel (Cut, Copy, Paste, insert and delete rows and columns, merge, filter) and
