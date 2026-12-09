@@ -70,3 +70,17 @@ def test_a_table_reaches_the_pdf(tmp_path):
     subprocess.run([EXE, "export", str(source), str(tmp_path / "t.pdf")], check=True, timeout=30)
     text = pypdf.PdfReader(str(tmp_path / "t.pdf"), strict=True).pages[0].extract_text().split()
     assert text == ["one", "two", "three", "four", "five", "six"]
+
+
+def test_markdown_shows_rows_as_a_table(tmp_path):
+    from test_format import build
+    body = "Head\n\nA\tB\n1\t2\n\nend\n"
+    source = tmp_path / "m.docf"
+    source.write_bytes(build(body, [(body, 0)]))
+    done = subprocess.run([EXE, "read", str(source), "--markdown"], capture_output=True, timeout=30)
+    assert done.returncode == 0
+    assert done.stdout.decode().replace("\r\n", "\n") == "Head\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nend\n"
+    body = "\t\n"                                               # a table of empty cells
+    source.write_bytes(build(body, [(body, 0)]))
+    done = subprocess.run([EXE, "read", str(source), "--markdown"], capture_output=True, timeout=30)
+    assert done.returncode == 0 and done.stdout.decode().startswith("|")

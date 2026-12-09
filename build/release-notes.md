@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word read --markdown`** writes the rows of a table as a Markdown table (the first row is the header).
+
 **`word` tables** (Home tab, Table; Tab and Enter): a paragraph with tabs in it is a row, drawn as cells 120 px wide with
 borders; Tab goes to the next cell (the last one adds a row), Enter adds a row, Enter on an empty row leaves the table.
 Rows are one line high and are not wrapped; the text stays plain tab-separated text in `.docf`, `.txt` and the PDF.

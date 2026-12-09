@@ -4609,6 +4609,7 @@ PROC print_markdown, 32
   test rax, rax
   jz .fail
   mov [LOC], rax                  ; buffer
+  mov dword [LOC + 24], 0         ; 1 while the paragraphs are rows of a table
   mov rdi, rax
   xor r12d, r12d                  ; paragraph start
   xor r13d, r13d                  ; list kind of the previous paragraph
@@ -4627,7 +4628,18 @@ PROC print_markdown, 32
   jmp .find
 .found:
   cmp r14, r12
-  je .skip                        ; empty paragraphs only separate
+  je .empty_paragraph             ; empty paragraphs only separate
+  mov rax, [text]                 ; a row of a table becomes a row of a Markdown table
+  mov rcx, r12
+.is_row:
+  cmp rcx, r14
+  jae .not_row
+  cmp byte [rax + rcx], 9
+  je .md_row
+  inc rcx
+  jmp .is_row
+.not_row:
+  mov dword [LOC + 24], 0
   mov rax, [styles]
   mov ebx, [rax + r12 * 4]
   mov eax, ebx
@@ -4686,9 +4698,66 @@ PROC print_markdown, 32
   call md_paragraph
   mov byte [rdi], 10
   inc rdi
+.empty_paragraph:
+  mov dword [LOC + 24], 0
 .skip:
   lea r12, [r14 + 1]
   jmp .paragraph
+.md_row:
+  cmp dword [LOC + 24], 0
+  jne .md_start                   ; the table goes on
+  cmp rdi, [LOC]
+  je .md_start
+  mov byte [rdi], 10              ; a blank line before it
+  inc rdi
+.md_start:
+  mov byte [rdi], '|'
+  inc rdi
+  mov dword [LOC + 28], 0
+.md_cell:
+  mov rax, [text]
+  mov rbx, r12
+.md_cell_end:
+  cmp rbx, r14
+  jae .md_cell_known
+  cmp byte [rax + rbx], 9
+  je .md_cell_known
+  inc rbx
+  jmp .md_cell_end
+.md_cell_known:
+  mov byte [rdi], ' '
+  inc rdi
+  mov rsi, r12
+  mov rdx, rbx
+  call md_paragraph
+  mov word [rdi], " |"
+  add rdi, 2
+  inc dword [LOC + 28]
+  cmp rbx, r14
+  jae .md_cells_done
+  lea r12, [rbx + 1]
+  jmp .md_cell
+.md_cells_done:
+  mov byte [rdi], 10
+  inc rdi
+  cmp dword [LOC + 24], 0
+  jne .md_row_done
+  mov byte [rdi], '|'             ; the first row is the header: its rule
+  inc rdi
+  mov ecx, [LOC + 28]
+.md_rule:
+  mov dword [rdi], " ---"
+  mov word [rdi + 4], " |"
+  add rdi, 6
+  dec ecx
+  jnz .md_rule
+  mov byte [rdi], 10
+  inc rdi
+.md_row_done:
+  mov dword [LOC + 24], 1
+  xor r13d, r13d
+  xor r15d, r15d
+  jmp .skip
 .done:
   mov rsi, rdi
   mov rdi, [LOC]
