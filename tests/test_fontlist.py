@@ -248,3 +248,25 @@ def test_the_list_is_drawn(tmp_path, fonts):
     assert any(row(shots[0], y) != row(shots[1], y) for y in range(86, 100))      # the first name
     assert row(shots[0], 176) != row(shots[1], 176)
     assert all(row(shots[0], y) == row(shots[1], y) for y in range(180, 300))
+
+
+def test_an_opentype_cff_family(tmp_path):
+    """.otf with CFF outlines: listed, drawn, and embedded whole in the PDF."""
+    pypdf = pytest.importorskip("pypdf")
+    from test_cff import noto_as_cff
+    folder = tmp_path / "fonts"
+    folder.mkdir()
+    data = noto_as_cff("Chữ CFF", extra=TEXT)
+    (folder / "chu.OTF").write_bytes(data)
+    assert scan(folder) == [("Chữ CFF", "yes", ["chu.OTF"] * 4)]
+
+    plain = build(TEXT, [(TEXT, 0)])
+    chosen = plain + tail("Chữ CFF")
+    assert picture(tmp_path, folder, chosen) != picture(tmp_path, folder, plain)
+    assert pdf_fonts(tmp_path, folder, chosen) == ["/ThuCFF"]
+    page = pypdf.PdfReader(str(tmp_path / "e.pdf"), strict=True).pages[0]
+    outer = next(iter(page["/Resources"]["/Font"].values())).get_object()
+    inner = outer["/DescendantFonts"][0].get_object()
+    assert inner["/Subtype"] == "/CIDFontType0" and "/CIDToGIDMap" not in inner
+    embedded = inner["/FontDescriptor"]["/FontFile3"]
+    assert embedded["/Subtype"] == "/OpenType" and embedded.get_data() == data

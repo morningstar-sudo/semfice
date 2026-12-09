@@ -134,6 +134,8 @@ PROC entry, 1040
   or eax, 0x20202000
   cmp eax, ".ttf"
   je .a_font
+  cmp eax, ".otf"
+  je .a_font
   cmp eax, ".ttc"
   jne .done
 .a_font:

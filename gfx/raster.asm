@@ -4,6 +4,8 @@
 extern heap_alloc
 extern heap_free
 extern font_glyph_data
+extern cff_bounds
+extern cff_draw
 
 ; raster context
 %define R_ACC    0                ; float[w*h + spare]
@@ -750,6 +752,7 @@ PROC font_render, 128
   %define FR_W   LOC + 84
   %define FR_H   LOC + 88
   %define FR_OUT LOC + 96
+  %define FR_BOX LOC + 104         ; CFF: 10 bytes like a glyf header
   mov rbx, rdi
   mov [FR_GID], esi
   mov r12d, edx
@@ -768,7 +771,16 @@ PROC font_render, 128
   mov [FR_W], eax
   mov [FR_H], eax
   mov rdi, rbx
+  cmp qword [rbx + F_CFF], 0
+  je .glyf_bounds
+  mov esi, [FR_GID]
+  lea rdx, [FR_BOX]
+  call cff_bounds
+  jmp .bounds
+.glyf_bounds:
+  mov esi, [FR_GID]
   call font_glyph_data
+.bounds:
   test rax, rax
   jz .alloc
   BOUND 2, 0, r12d                ; left
@@ -843,9 +855,15 @@ PROC font_render, 128
   mov [FR_MAT + M_F], eax
   lea rdi, [FR_CTX]
   mov esi, [FR_GID]
+  cmp qword [rbx + F_CFF], 0
+  je .glyf_outline
+  call cff_draw
+  jmp .sum
+.glyf_outline:
   lea rdx, [FR_MAT]
   xor ecx, ecx
   call outline
+.sum:
 
   ; running sum per row gives the coverage
   mov rsi, [FR_CTX + R_ACC]

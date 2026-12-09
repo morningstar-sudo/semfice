@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Fonts:** installed OpenType fonts with CFF outlines (`.otf`) can now be
+chosen; they are embedded whole in exported PDFs. CID-keyed fonts (mostly CJK)
+and CFF2 are not supported.
+
 **Under the hood:** text is now held in a copy-on-write B-tree, so editing
 and undo stay fast in large documents.
 

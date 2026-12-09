@@ -17,7 +17,13 @@
 %define F_DESCENT   76            ; negative
 %define F_LINEGAP   80
 %define F_CMAPLEN   84
-%define F_SIZE      88
+; OpenType with CFF outlines (F_CFF = 0 for TrueType)
+%define F_CFF       88
+%define F_CFFEND    96
+%define F_CHARSTRINGS 104
+%define F_GSUBRS    112
+%define F_LSUBRS    120
+%define F_SIZE      128
 
 ; Glyph bitmap: header then w*h coverage bytes
 %define GB_W        0

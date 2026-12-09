@@ -55,9 +55,9 @@ Chọn được Noto Sans hoặc Noto Serif (nút Serif), nhúng subset vào PDF
 
 Chọn được khổ A4 / Letter và lề hẹp / thường / rộng, lưu trong `.adoc`.
 
-Đọc font TrueType của hệ thống: chọn font cho cả tài liệu (View → Font), `word fonts` liệt kê.
+Đọc font TrueType và OpenType/CFF (`.otf`) của hệ thống (chưa hỗ trợ CFF kiểu CID-keyed và CFF2; font CFF được nhúng nguyên file vào PDF): chọn font cho cả tài liệu (View → Font), `word fonts` liệt kê.
 
-Chức năng còn thiếu: font riêng cho từng đoạn chữ, font OpenType/CFF (`.otf`).
+Chức năng còn thiếu: font riêng cho từng đoạn chữ.
 
 CLI có `--json`: `word read`, `excel query`, `slides outline`.
 

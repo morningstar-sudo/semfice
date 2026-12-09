@@ -1,9 +1,10 @@
-; TrueType reader: table directory, metrics, character map, glyph data.
+; TrueType and OpenType/CFF reader: table directory, metrics, character map, glyph data.
 ; Every offset is checked against the file, so a damaged font fails cleanly.
 %include "inc/abi.inc"
 %include "inc/font.inc"
 extern heap_alloc
 extern heap_free
+extern cff_open
 
 %define TAG(a,b,c,d) ((a) | ((b) << 8) | ((c) << 16) | ((d) << 24))
 
@@ -63,6 +64,8 @@ PROC font_open
   cmp eax, 0x00000100             ; version 1.0
   je .ok_magic
   cmp eax, TAG('t','r','u','e')
+  je .ok_magic
+  cmp eax, TAG('O','T','T','O')
   jne .bad
 .ok_magic:
   mov edi, F_SIZE
@@ -120,6 +123,16 @@ PROC font_open
   jb .fail
   mov [rbx + F_HMTX], rax
 
+  cmp dword [r12], TAG('O','T','T','O')
+  jne .truetype
+  TABLE 'C','F','F',' ', 4
+  mov rdi, rbx
+  mov rsi, rax
+  call cff_open
+  test eax, eax
+  jz .fail
+  jmp .outlines_done
+.truetype:
   TABLE 'l','o','c','a', 4
   mov ecx, [rbx + F_NGLYPHS]
   inc ecx
@@ -135,6 +148,7 @@ PROC font_open
   TABLE 'g','l','y','f', 0
   mov [rbx + F_GLYF], rax
   mov [rbx + F_GLYFLEN], edx
+.outlines_done:
 
   TABLE 'c','m','a','p', 4
   mov r12, rax                    ; table
@@ -303,6 +317,8 @@ LEAF font_glyph_data
   cmp esi, [rdi + F_NGLYPHS]
   jae .none
   mov r8, [rdi + F_LOCA]
+  test r8, r8
+  jz .none                        ; CFF outlines
   mov eax, esi
   cmp dword [rdi + F_LOCAFMT], 0
   jne .long

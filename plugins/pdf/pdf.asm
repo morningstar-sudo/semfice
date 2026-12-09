@@ -41,6 +41,20 @@ extern subset_font
 %define B_CAP  16
 %define B_SIZE 24
 
+; CFF_TEXT truetype, cff: the text that fits the face in [LOC]
+%macro CFF_TEXT 2
+  mov eax, [LOC]
+  lea rcx, [fonts]
+  mov rax, [rcx + rax * 8]
+  cmp qword [rax + F_CFF], 0
+  jne %%cff
+  PUT out, %1
+  jmp %%done
+%%cff:
+  PUT out, %2
+%%done:
+%endmacro
+
 section .rodata
 ; point size for each size code (screen 18 px = 11 pt)
 size_pt:    db 11, 15, 20, 27, 11, 11, 7, 9
@@ -72,6 +86,12 @@ t_cid_a:    db "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /", 0
 t_cid_b:    db " /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>"
             db " /CIDToGIDMap /Identity /FontDescriptor ", 0
 t_cid_c:    db " 0 R /W [", 0
+; CFF outlines are embedded whole, as an OpenType file
+t_cff_a:    db "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /", 0
+t_cff_b:    db " /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>"
+            db " /FontDescriptor ", 0
+t_cff_d:    db " /FontFile3 ", 0
+t_cff_file: db " /Subtype /OpenType", 0
 t_open:     db " [", 0
 t_close:    db "]", 0
 t_cid_d:    db " ] >>", 0
@@ -397,12 +417,19 @@ PROC name_of                      ; "SEMFIC+" and the font's own PostScript name
   mov byte [rdi - 8], 0
 .done:
   lea rsi, [ps_name]
-  EPILOG
+  jmp .subset_mark
 .builtin:
   lea rsi, [face_names]
   movsxd rsi, dword [rsi + rbx * 4]
   lea rax, [t_name0]
   add rsi, rax
+.subset_mark:
+  lea rcx, [fonts]
+  mov rax, [rcx + rbx * 8]
+  cmp qword [rax + F_CFF], 0
+  je .named
+  add rsi, 7                      ; embedded whole: no subset prefix
+.named:
   EPILOG
 ENDPROC name_of
 
@@ -1102,12 +1129,12 @@ PROC write_face, 32
 
   lea eax, [r15 + 1]
   OBJECT eax
-  PUT out, t_cid_a
+  CFF_TEXT t_cid_a, t_cff_a
   mov eax, [LOC]
   call name_of
   lea rdi, [out]
   call puts
-  PUT out, t_cid_b
+  CFF_TEXT t_cid_b, t_cff_b
   lea eax, [r15 + 2]
   NUM out, rax
   PUT out, t_cid_c
@@ -1169,7 +1196,7 @@ PROC write_face, 32
   call milli_em
   mov eax, eax
   NUM out, rax
-  PUT out, t_desc_d
+  CFF_TEXT t_desc_d, t_cff_d
   lea eax, [r15 + 3]
   NUM out, rax
   PUT out, t_end_ref
@@ -1186,6 +1213,8 @@ PROC write_face, 32
   mov eax, [LOC]
   lea rcx, [fonts]
   mov rdi, [rcx + rax * 8]
+  cmp qword [rdi + F_CFF], 0
+  jne .embed
   lea rcx, [used]
   mov rsi, [rcx + rax * 8]
   call subset_font
@@ -1197,8 +1226,17 @@ PROC write_face, 32
 .embed:
   PUT out, t_file_a
   NUM out, r14
+  mov eax, [LOC]
+  lea rcx, [fonts]
+  mov rax, [rcx + rax * 8]
+  cmp qword [rax + F_CFF], 0
+  jne .opentype
   PUT out, t_file_b
   NUM out, r14
+  jmp .file_data
+.opentype:
+  PUT out, t_cff_file
+.file_data:
   PUT out, t_stream
   lea rdi, [out]
   mov rsi, r13

@@ -40,7 +40,7 @@ files.
 Paragraphs can be indented (Layout tab) and the View tab shows pages and sets the
 paper (A4, Letter) and margins.
 The Serif button switches between Noto Sans and Noto Serif. View, Font picks
-an installed TrueType family for the whole document (`word fonts` lists them);
+an installed TrueType or OpenType (`.otf`) family for the whole document (`word fonts` lists them);
 it is embedded in the PDF only if the font allows it. A file that is not
 valid UTF-8 is not opened and is never overwritten.
 
