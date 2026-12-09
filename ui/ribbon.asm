@@ -69,6 +69,9 @@ s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
+s_layout_title: db "Title", 0
+s_layout_body: db "Title + body", 0
+g_layouts:  db "Layout", 0
 g_family:   db "Font", 0
 g_outline:  db "Outline", 0
 s_merge:    db "Merge", 0
@@ -253,6 +256,9 @@ slide_home:
   ITEM R_BUTTON, CMD_SLIDE_UP, s_up
   ITEM R_BUTTON, CMD_SLIDE_DOWN, s_down
   ITEM R_GROUP, 0, g_slides
+  ITEM R_BUTTON, CMD_LAYOUT_TITLE, s_layout_title
+  ITEM R_BUTTON, CMD_LAYOUT_BODY, s_layout_body
+  ITEM R_GROUP, 0, g_layouts
   ITEM R_BUTTON, CMD_ADD_TEXT, s_textbox
   ITEM R_BUTTON, CMD_ADD_RECT, s_rect
   ITEM R_BUTTON, CMD_ADD_ROUND, s_round

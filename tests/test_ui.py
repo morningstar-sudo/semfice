@@ -140,3 +140,17 @@ def test_the_quick_toolbar_is_on_every_tab_and_names_itself(ui, gfx):  # noqa: F
     changed = [(k % 800, k // 800) for k in range(len(calm)) if calm[k] != over[k]]
     assert all(y < 26 for _, y in changed)
     assert min(x for x, _ in changed) < save - 30         # its name, beside the toolbar
+
+
+def test_the_slide_tabs_fit_the_default_window(ui):
+    ui.of_ui_set_profile.argtypes = [ctypes.c_int]
+    ui.of_ui_set_profile(1)
+    try:
+        for tab in range(4):                              # slides open 800 wide
+            ui.of_ui_set_tab(tab)
+            hits = buttons(ui, 2000)
+            right = max(x for hit, (x, _) in hits.items() if hit not in (SAVE, UNDO, REDO))
+            assert right < 790, tab
+    finally:
+        ui.of_ui_set_profile(0)
+        ui.of_ui_set_tab(0)

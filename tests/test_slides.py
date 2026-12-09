@@ -807,3 +807,22 @@ def test_serif_button_and_the_family_reaches_screen_and_pdf(ui, tmp_path):  # no
         subprocess.run([EXE, "export", str(source), str(tmp_path / (name + ".pdf"))], check=True, timeout=30)
     assert b"NotoSerif" in (tmp_path / "b.pdf").read_bytes()
     assert b"NotoSerif" not in (tmp_path / "a.pdf").read_bytes()
+
+
+def test_layout_buttons_and_the_hint_of_an_empty_box(ui, tmp_path):  # noqa: F811
+    title, body = ribbon_button(ui, 111), ribbon_button(ui, 112)
+    [[t]] = edit(tmp_path, title + "Hello", build([[]]))
+    assert (t["type"], t["text"], t["colour"]) == (TEXT, "Hello", TS_BOLD | (1 << 9) | (5 << 11))
+    assert (t["x"], t["y"], t["w"]) == (60, 40, 840)
+    [[content, t]] = edit(tmp_path, body + "Head", build([[]]))
+    assert (t["text"], t["colour"] & TS_BOLD) == ("Head", TS_BOLD)
+    assert content["colour"] == 0x40000 | (1 << 11) and content["text"] == ""
+    # the empty boxes say "Click to add text" in the editor, and nowhere else
+    start = build([[dict(type=TEXT, x=100, y=100, w=400, h=100, colour=0, text="")]])
+    path = tmp_path / "h.pptf"
+    path.write_bytes(start)
+    grey = bytes([0xA6, 0xA0, 0x9A])
+    subprocess.run([EXE, "render", str(path), str(tmp_path / "w.bmp"), "--window"], check=True, timeout=30)
+    subprocess.run([EXE, "render", str(path), str(tmp_path / "s.bmp")], check=True, timeout=30)
+    assert (tmp_path / "w.bmp").read_bytes().count(grey) > 20
+    assert (tmp_path / "s.bmp").read_bytes().count(grey) == 0

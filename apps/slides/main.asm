@@ -1963,6 +1963,40 @@ PROC set_colour
   EPILOG
 ENDPROC set_colour
 
+; apply_layout(edi=0 a title, 1 a title and a bulleted body): empty text boxes in
+; the usual places; the title is the one left ready for typing
+PROC apply_layout
+  mov ebx, edi
+  call cur_slide
+  cmp dword [rax + S_COUNT], MAX_OBJECTS - 2
+  jae .done
+  test ebx, ebx
+  jz .title
+  mov edi, T_TEXT
+  call add_object
+  call chosen
+  test rax, rax
+  jz .done
+  mov dword [rax + O_X], 60
+  mov dword [rax + O_Y], 170
+  mov dword [rax + O_W], 840
+  mov dword [rax + O_H], 320
+  mov dword [rax + O_COLOR], TS_BULLET | (1 << 11)
+.title:
+  mov edi, T_TEXT
+  call add_object
+  call chosen
+  test rax, rax
+  jz .done
+  mov dword [rax + O_X], 60
+  mov dword [rax + O_Y], 40
+  mov dword [rax + O_W], 840
+  mov dword [rax + O_H], 110
+  mov dword [rax + O_COLOR], TS_BOLD | (1 << 9) | (5 << 11)
+.done:
+  EPILOG
+ENDPROC apply_layout
+
 ; set_outline(edi=palette colour 0..7, or -1 for none): of the selected shape
 PROC set_outline
   mov ebx, edi
@@ -2092,6 +2126,8 @@ PROC command
   ON CMD_ZOOMIN, .zoom_in
   ON CMD_BULLETS, .bullets
   ON CMD_SERIF, .serif
+  ON CMD_LAYOUT_TITLE, .layout_title
+  ON CMD_LAYOUT_BODY, .layout_body
   ON CMD_ZOOMOUT, .zoom_out
   lea eax, [rbx - CMD_LINECOL]
   cmp eax, 8
@@ -2104,6 +2140,14 @@ PROC command
   jae .done
   mov edi, eax
   call set_colour
+  EPILOG
+.layout_title:
+  xor edi, edi
+  call apply_layout
+  EPILOG
+.layout_body:
+  mov edi, 1
+  call apply_layout
   EPILOG
 .serif:
   mov edi, TS_SERIF
@@ -2321,6 +2365,8 @@ LEAF ctrl_command
   ret
 
 section .rodata
+hint_text:   db "Click to add text"
+%define HINT_LEN 17
 bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
 zoom_steps:  dd 75, 100, 125, 150, 200
 shortcut_letters:  db "MDBQLRNOSZYTEPJ", 0
@@ -3759,6 +3805,24 @@ PROC draw_slide, 112
   mov eax, 0xFF1E1E1E
 .have_ink:
   mov [DS_P + P_COLOUR], eax
+  cmp dword [DS_P + P_LEN], 0     ; an empty text box says what it is for, in the editor only
+  jne .no_hint
+  cmp dword [DS_DECOR], 0
+  je .no_hint
+  cmp dword [r14 + O_TYPE], T_TEXT
+  jne .no_hint
+  cmp r13d, [selected]
+  jne .hint
+  cmp dword [editing], 0
+  jne .no_hint
+.hint:
+  lea rsi, [hint_text]
+  lea rdi, [scratch]
+  mov ecx, HINT_LEN
+  rep movsb
+  mov dword [DS_P + P_LEN], HINT_LEN
+  mov dword [DS_P + P_COLOUR], 0xFF9AA0A6
+.no_hint:
   mov dword [DS_P + P_CARET], -1
   cmp dword [DS_DECOR], 0
   je .draw_text

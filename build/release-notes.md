@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` layouts** (Home tab, Layout): one button adds a centred bold title, the other a title and a bulleted body, as empty
+text boxes that say "Click to add text" in the editor (never in the PDF, the show or the thumbnails).
+
 **`excel` serif text** (Home tab): a cell can use the serif family; also in the PDF. Style bit 0x2000000, so such files cannot be
 opened by earlier versions.
 
