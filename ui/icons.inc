@@ -136,6 +136,10 @@ ic_add_text:
 ic_add_rect:
   db 1, 2, 1, 3, 14, 1, 2, 1, 12, 14, 1, 2, 1, 4, 1, 8, 2, 14, 4, 1
   db 8, 0
+ic_add_round:
+  db 1, 2, 4, 3, 8, 1, 2, 4, 12, 8, 1, 2, 1, 6, 1, 4, 2, 14, 6, 1
+  db 4, 1, 2, 6, 4, 3, 1, 13, 6, 11, 3, 1, 2, 10, 4, 13, 1, 13, 10, 11
+  db 13, 0
 ic_add_ellipse:
   db 1, 1, 5, 3, 11, 3, 1, 11, 3, 14, 6, 1, 14, 6, 14, 10, 1, 14, 10, 11
   db 13, 1, 11, 13, 5, 13, 1, 5, 13, 2, 10, 1, 2, 10, 2, 6, 1, 2, 6, 5
@@ -191,7 +195,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 84
+%define ICON_COMMANDS 89
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -277,3 +281,8 @@ icon_of:                          ; by command
   dw ic_picture - icons
   dw ic_cancel_edit - icons
   dw ic_accept_edit - icons
+  dw 0
+  dw 0
+  dw 0
+  dw 0
+  dw ic_add_round - icons

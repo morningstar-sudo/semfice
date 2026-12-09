@@ -51,6 +51,7 @@ extern cmd_new
 extern cmd_reset
 extern cmd_rect
 extern cmd_ellipse
+extern cmd_round_rect
 extern cmd_text
 extern cmd_font_size
 extern cmd_line
@@ -129,6 +130,7 @@ extern g_palette
 %define T_ARROW   5
 %define FLIP_H    8               ; in O_COLOR: the line starts on the right
 %define FLIP_V    16              ; ... at the bottom
+%define ROUND     32              ; in O_COLOR of a rectangle: with rounded corners
 %define LINE_UNITS 5
 
 ; object (32 bytes)
@@ -746,7 +748,9 @@ PROC check_image, 16
   jae .a_line
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
-  RANGE 20, 0, 7
+  mov eax, [rbx + 20]             ; a palette number, and perhaps rounded corners
+  and eax, ~(7 | ROUND)
+  jnz .bad
   jmp .sized
 .a_picture:
   RANGE 12, MIN_SIZE, 4000
@@ -1733,7 +1737,7 @@ PROC set_colour
   call chosen
   cmp dword [rax + O_TYPE], T_PICTURE
   je .done
-  and dword [rax + O_COLOR], FLIP_H | FLIP_V
+  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND
   or [rax + O_COLOR], ebx
 .done:
   EPILOG
@@ -1819,6 +1823,7 @@ PROC command
   ON CMD_ADD_TEXT, .add_text
   ON CMD_ADD_RECT, .add_rect
   ON CMD_ADD_ELLIPSE, .add_ellipse
+  ON CMD_ADD_ROUND, .add_round
   ON CMD_ADD_LINE, .add_line
   ON CMD_ADD_ARROW, .add_arrow
   ON CMD_ADD_PICTURE, .add_picture
@@ -1865,6 +1870,14 @@ PROC command
 .add_rect:
   mov edi, T_RECT
   call add_object
+  EPILOG
+.add_round:
+  mov edi, T_RECT
+  call add_object
+  call chosen
+  test rax, rax
+  jz .done
+  or dword [rax + O_COLOR], ROUND
   EPILOG
 .add_ellipse:
   mov edi, T_ELLIPSE
@@ -3118,6 +3131,21 @@ PROC draw_slide, 96
 .not_line:
   cmp dword [r14 + O_TYPE], T_RECT
   jne .not_rect
+  test dword [r14 + O_COLOR], ROUND
+  jz .square
+  mov eax, [DS_BOX + 8]           ; a sixth of the shorter side
+  cmp eax, [DS_BOX + 12]
+  cmovg eax, [DS_BOX + 12]
+  xor edx, edx
+  mov ecx, 6
+  div ecx
+  mov ecx, eax
+  mov edx, r15d
+  mov rdi, [cmds]
+  lea rsi, [DS_BOX]
+  call cmd_round_rect
+  jmp .text
+.square:
   RECT [DS_BOX], [DS_BOX + 4], [DS_BOX + 8], [DS_BOX + 12], r15d
   jmp .text
 .not_rect:

@@ -457,7 +457,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font/cỡ |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, ảnh BMP/PNG/JPEG trên dòng riêng (lưu trong `.adoc`, có trong PDF), `.adoc`, `.txt`, PDF | Bảng |
 | 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder, ghi chú diễn giả |
-| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Rounded rect, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
+| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font/cỡ/B/I/U/căn lề/bullet, màu nền và viền (đã có hình chữ nhật bo góc) |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Freeze Panes (thanh cuộn, auto-fit cột, Name Box và `✕ ✓ fx` đã có) |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền |

@@ -97,6 +97,7 @@ s_up:       db "Up", 0
 s_down:     db "Down", 0
 s_textbox:  db "Text", 0
 s_rect:     db "Rect", 0
+s_round:    db "Rounded", 0
 s_ellipse:  db "Ellipse", 0
 s_front:    db "Front", 0
 s_backward: db "Back", 0
@@ -224,6 +225,7 @@ slide_home:
   ITEM R_GROUP, 0, g_slides
   ITEM R_BUTTON, CMD_ADD_TEXT, s_textbox
   ITEM R_BUTTON, CMD_ADD_RECT, s_rect
+  ITEM R_BUTTON, CMD_ADD_ROUND, s_round
   ITEM R_BUTTON, CMD_ADD_ELLIPSE, s_ellipse
   ITEM R_BUTTON, CMD_ADD_LINE, s_line
   ITEM R_BUTTON, CMD_ADD_ARROW, s_arrow

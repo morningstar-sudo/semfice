@@ -594,3 +594,43 @@ def test_png_pictures_reach_the_pdf(tmp_path):
     assert (image["/Width"], image["/Height"]) == (5, 3)
     # the half-transparent green and the clear blue are laid over white
     assert rgb[:3] == bytes((255, 0, 0)) and rgb[15:18] == bytes((127, 255, 127)) and rgb[30:33] == bytes((255, 255, 255))
+
+
+ROUND = 32                       # in the colour field of a rectangle
+
+
+def test_rounded_rectangles(ui, tmp_path):  # noqa: F811
+    deck = build([[dict(type=RECT, x=100, y=100, w=300, h=150, colour=ROUND | 3, text="bo góc")]])
+    # kept as it is, and the colour button leaves the rounding alone
+    assert edit(tmp_path, "", deck)[0][0]["colour"] == ROUND | 3
+    again = edit(tmp_path, ribbon_button(ui, 32 + 1), deck)
+    assert again[0][0]["colour"] == ROUND | 1 or again[0][0]["colour"] & ROUND
+    # the Rounded button adds one, with the same default size as a rectangle
+    added = edit(tmp_path, ribbon_button(ui, 88), build([[]]))
+    assert [(o["type"], o["colour"] & ROUND, o["colour"] & 7) for o in added[0]] == [(RECT, ROUND, 4)]
+    # damaged colour fields are refused
+    bad = build([[dict(type=RECT, colour=ROUND << 1)]])
+    path = tmp_path / "bad.asld"
+    path.write_bytes(bad)
+    assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
+
+
+def test_the_corners_are_cut_on_screen(tmp_path):
+    def corner(colour):
+        deck = build([[dict(type=RECT, x=100, y=100, w=300, h=150, colour=colour)]])
+        width, height, pixel = rendered(tmp_path, deck)
+        return pixel(101, 101), pixel(250, 175), pixel(399, 249)
+    square, rounded = corner(4), corner(ROUND | 4)
+    assert square[0] == square[1] == square[2] != (255, 255, 255)
+    assert rounded[0] == (255, 255, 255) and rounded[2] == (255, 255, 255) and rounded[1] == square[1]
+
+
+def test_rounded_rectangles_reach_the_pdf(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    deck = tmp_path / "r.asld"
+    deck.write_bytes(build([[dict(type=RECT, x=100, y=100, w=300, h=150, colour=ROUND | 3, text="bo góc")]]))
+    subprocess.run([EXE, "export", str(deck), str(tmp_path / "r.pdf")], check=True, timeout=30)
+    page = pypdf.PdfReader(str(tmp_path / "r.pdf"), strict=True).pages[0]
+    content = page.get_contents().get_data().decode()
+    assert content.count(" c\n") + content.count(" c ") >= 4 and " re f" not in content.split("W n")[-1].split("BT")[0].replace(" re W n", "")
+    assert page.extract_text().split() == ["bo", "góc"]

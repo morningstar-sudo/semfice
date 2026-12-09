@@ -134,6 +134,7 @@ op_m:       db " m", 0
 op_l:       db " l S", 10, 0
 op_c:       db " c", 0
 op_f:       db " f", 10, 0
+op_lf:      db " l", 0               ; a line of a path that is filled
 op_ref:     db " re f", 10, 0
 op_q:       db "q", 0
 op_Q:       db "Q", 10, 0
@@ -2020,6 +2021,95 @@ PROC draw_box
 ENDPROC draw_box
 
 ; draw_ellipse(rdi=record): four Bezier quarters
+; draw_round(rdi=record): a filled rectangle with rounded corners; x y w h at +8,
+; the radius at +24, the colour at +4
+PROC draw_round, 48
+  %define Q_X0 LOC
+  %define Q_X1 LOC + 4
+  %define Q_Y0 LOC + 8
+  %define Q_Y1 LOC + 12
+  %define Q_R  LOC + 16
+  %define Q_K  LOC + 20
+  mov rbx, rdi
+  mov edi, [rbx + 4]
+  lea rsi, [op_rg]
+  call put_rgb
+  imul eax, dword [rbx + 8], 1000
+  mov [Q_X0], eax
+  imul ecx, dword [rbx + 16], 1000
+  add eax, ecx
+  mov [Q_X1], eax
+  mov eax, [rbx + 12]
+  add eax, [rbx + 20]
+  call flip
+  mov [Q_Y0], eax                 ; the bottom edge
+  imul ecx, dword [rbx + 20], 1000
+  add eax, ecx
+  mov [Q_Y1], eax
+  imul eax, dword [rbx + 24], 1000
+  mov [Q_R], eax
+  imul rax, rax, 448              ; control points lie 0.448 of the radius short
+  mov ecx, 1000
+  cqo
+  idiv rcx
+  mov [Q_K], eax
+; PT x-base, +r or -r from it, y-base, +r or -r, then 'k' short of the corner
+%macro PT 6                       ; xbase, xr, xk, ybase, yr, yk (each -1, 0, 1)
+  mov eax, [%1]
+  %if %2 > 0
+    add eax, [Q_R]
+  %elif %2 < 0
+    sub eax, [Q_R]
+  %endif
+  %if %3 > 0
+    add eax, [Q_K]
+  %elif %3 < 0
+    sub eax, [Q_K]
+  %endif
+  NUMBER eax
+  mov eax, [%4]
+  %if %5 > 0
+    add eax, [Q_R]
+  %elif %5 < 0
+    sub eax, [Q_R]
+  %endif
+  %if %6 > 0
+    add eax, [Q_K]
+  %elif %6 < 0
+    sub eax, [Q_K]
+  %endif
+  NUMBER eax
+%endmacro
+  PT Q_X0, 1, 0, Q_Y0, 0, 0
+  PUT body, op_m
+  PT Q_X1, -1, 0, Q_Y0, 0, 0
+  PUT body, op_lf
+  PT Q_X1, 0, -1, Q_Y0, 0, 0      ; bottom right corner
+  PT Q_X1, 0, 0, Q_Y0, 0, 1
+  PT Q_X1, 0, 0, Q_Y0, 1, 0
+  PUT body, op_c
+  PT Q_X1, 0, 0, Q_Y1, -1, 0
+  PUT body, op_lf
+  PT Q_X1, 0, 0, Q_Y1, 0, -1      ; top right
+  PT Q_X1, 0, -1, Q_Y1, 0, 0
+  PT Q_X1, -1, 0, Q_Y1, 0, 0
+  PUT body, op_c
+  PT Q_X0, 1, 0, Q_Y1, 0, 0
+  PUT body, op_lf
+  PT Q_X0, 0, 1, Q_Y1, 0, 0       ; top left
+  PT Q_X0, 0, 0, Q_Y1, 0, -1
+  PT Q_X0, 0, 0, Q_Y1, -1, 0
+  PUT body, op_c
+  PT Q_X0, 0, 0, Q_Y0, 1, 0
+  PUT body, op_lf
+  PT Q_X0, 0, 0, Q_Y0, 0, 1       ; bottom left
+  PT Q_X0, 0, 1, Q_Y0, 0, 0
+  PT Q_X0, 1, 0, Q_Y0, 0, 0
+  PUT body, op_c
+  PUT body, op_f
+  EPILOG
+ENDPROC draw_round
+
 PROC draw_ellipse, 32
   mov rbx, rdi
   mov edi, [rbx + 4]
@@ -2233,6 +2323,8 @@ PROC draw_record
   je .rect
   cmp eax, CMD_ELLIPSE
   je .ellipse
+  cmp eax, CMD_ROUND
+  je .round
   cmp eax, CMD_LINE
   je .line
   cmp eax, CMD_IMAGE
@@ -2262,6 +2354,10 @@ PROC draw_record
 .ellipse:
   mov rdi, rbx
   call draw_ellipse
+  EPILOG
+.round:
+  mov rdi, rbx
+  call draw_round
   EPILOG
 .line:
   mov rdi, rbx

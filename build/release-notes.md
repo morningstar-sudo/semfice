@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides`:** rounded rectangle (Home, Insert). A deck that has one cannot be opened by
+earlier versions.
+
 **`excel`:** fill handle: drag the small square at the corner of the selection down or to
 the right to copy it (relative references move; one undo step).
 
