@@ -283,6 +283,7 @@ caret_off:   resd 1
 dragging:    resd 1
 scroll_drag: resd 1               ; 1 dragging the vertical bar, 2 the horizontal
 printing:    resd 1               ; drawing for paper: no selection
+print_pct:   resd 1               ; paper: the scale that fits the columns across a page
 sizing_row:  resd 1               ; row being resized + 1
 sizing:      resd 1               ; column being resized + 1
 size_left:   resd 1               ; its left edge
@@ -584,8 +585,8 @@ ENDPROC grid_cols
 
 ; The zoom changes what is on the screen, never what the sheet holds: width_raw and
 ; height_raw are the sheet's own numbers, width_of and height_of what is drawn.
-%macro ZOOM_PCT 0                 ; -> ecx=percent (100 when printing); clobbers rdx
-  mov ecx, 100
+%macro ZOOM_PCT 0                 ; -> ecx=percent (print_pct when printing); clobbers rdx
+  mov ecx, [print_pct]
   cmp dword [printing], 0
   jne %%done
   movsxd rdx, dword [zoom_index]
@@ -5886,6 +5887,7 @@ PROC export_to, 64
   %define X_ROWS  LOC + 24
   %define X_BACK  LOC + 28
   mov [X_PATH], rdi
+  mov dword [print_pct], 100
   call keep_view
   mov eax, [cur_sheet]
   mov [X_BACK], eax
@@ -5905,6 +5907,29 @@ PROC export_to, 64
   mov rdi, [sheet]
   lea rsi, [X_LAST]
   call used_bounds
+  mov dword [print_pct], 100      ; a sheet a little too wide is scaled to fit across
+  cmp dword [X_LAST + 4], 0
+  jl .scaled
+  xor r12d, r12d
+  xor ebx, ebx
+.measure:
+  mov edi, r12d
+  call width_raw
+  add ebx, eax
+  inc r12d
+  cmp r12d, [X_LAST + 4]
+  jbe .measure
+  mov eax, PAGE_W - 2 * MARGIN
+  cmp ebx, eax
+  jle .scaled
+  sub eax, r12d                   ; a pixel of rounding for every column
+  imul eax, eax, 100
+  xor edx, edx
+  div ebx
+  cmp eax, 60                     ; much wider: pages side by side stay more readable
+  jl .scaled
+  mov [print_pct], eax
+.scaled:
   xor r12d, r12d                  ; first column of the strip
 .strip:
   mov r13d, r12d                  ; its end

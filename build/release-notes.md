@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` PDF fits the width**: a sheet up to about 1.7 times the page width is scaled (down to 60%) so its columns
+share one page across; wider sheets still continue on further pages as before.
+
 **`slides` zoom** (status bar, 75% to 200% of the fitted slide): zoomed in, the wheel scrolls the slide
 up and down and the view follows the chosen object sideways; at 100% or less the wheel changes slides as before.
 

@@ -1097,3 +1097,14 @@ def test_a_refused_or_cancelled_name_changes_nothing(tmp_path):
     assert script(tmp_path, tab(1) + tab(1) + BACK * 31 + ENTER).read_bytes() == start
     path = script(tmp_path, tab(1) + tab(1) + BACK * 31 + "Nửa" + tab(0))       # clicking away takes it
     assert names(path) == ["", "Nửa"]
+
+
+def test_a_slightly_wide_sheet_is_scaled_to_one_page_across(tmp_path):
+    source = tmp_path / "wide.csv"
+    source.write_text("".join(",".join(f"r{r}c{c}" for c in range(10)) + "\n" for r in range(30)))
+    reader = export(tmp_path, source)
+    # ten columns of 96 are 960 points: scaled to 80% they fit the 842 point page, and
+    # the smaller rows let all 30 rows share it
+    assert len(reader.pages) == 1
+    words = reader.pages[0].extract_text().split()
+    assert sorted(words) == sorted(f"r{r}c{c}" for r in range(30) for c in range(10))
