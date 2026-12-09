@@ -101,3 +101,50 @@ def test_accept_cancel_and_fx(tmp_path):
     assert table(script(tmp_path, "=4*5\n\x03" + FX + "+1\n", name="e.asht")) == [["21"]]
     # the field below the buttons still starts editing
     assert table(script(tmp_path, "9\n\x03" + FIELD + "\x08" + "8\n", name="f.asht")) == [["8"]]
+
+
+# ------------------------------------------------------------- scrollbars
+def at(x, y, code="\x1d"):
+    return code + chr(x // 8) + chr(y // 8)
+
+
+def where_x_lands(tmp_path, keys):
+    """Scroll, then type X in the cell at the top left of the grid."""
+    sheet_of(tmp_path, [[str(i), "b"] for i in range(300)] + [["end"]])
+    path = script(tmp_path, keys + at(100, 138) + "X\n")
+    cells = table(path)
+    return next((i, r.index("X")) for i, r in enumerate(cells) if "X" in r)
+
+
+def test_the_vertical_scrollbar(tmp_path):
+    top = where_x_lands(tmp_path, "")
+    assert top == (0, 0)
+    middle = where_x_lands(tmp_path, at(954, 367) + "\x16")             # a click on the track
+    assert 100 < middle[0] < 250
+    near_end = where_x_lands(tmp_path, at(954, 590) + "\x16")
+    assert near_end[0] > middle[0] and near_end[0] < 330
+    # the thumb follows the pointer while it is held, and lets go
+    dragged = where_x_lands(tmp_path, at(954, 140) + at(634, 287, "\x1e") + "\x16")
+    assert dragged[0] > 50
+    assert where_x_lands(tmp_path, at(954, 367) + at(634, 440, "\x1e") + "\x16")[0] > middle[0]
+    # up again
+    assert where_x_lands(tmp_path, at(954, 590) + "\x16" + at(954, 140) + "\x16")[0] < 5
+
+
+def test_the_horizontal_scrollbar(tmp_path):
+    rows = [[str(c) for c in range(150)] for _ in range(3)]
+    sheet_of(tmp_path, rows)
+    path = script(tmp_path, at(500, 610) + "\x16" + at(100, 138) + "X\n")        # the middle of the bar
+    cells = table(path)
+    assert cells[0].index("X") > 20 or cells[1:] and any("X" in r for r in cells)
+    first = next(i for i, c in enumerate(cells[0]) if c == "X") if "X" in cells[0] else None
+    assert first is None or first > 20
+    # no horizontal scrolling: X is in column A
+    plain = table(script(tmp_path, at(100, 138) + "X\n", name="p.asht"))
+    assert plain[0][0] == "X"
+
+
+def test_a_click_on_the_scrollbar_does_not_select_a_cell(tmp_path):
+    sheet_of(tmp_path, [["a"], ["b"]])
+    path = script(tmp_path, at(954, 300) + "\x16" + "Z\n")                       # nothing selected? typing goes to A1
+    assert table(path)[0][0] == "Z"

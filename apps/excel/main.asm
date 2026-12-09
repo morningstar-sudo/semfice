@@ -60,6 +60,7 @@ extern sheet_display
 extern sheet_copy
 extern sort_rows
 extern ui_icon
+extern extent
 extern draw_icon
 extern load_cell
 extern shift_formula
@@ -133,6 +134,8 @@ extern g_tokens
 %define HEAD_W    64              ; row numbers
 %define FIELD_X   150             ; where the formula's text starts, after the buttons
 %define BAR_BTN   24
+%define SB        12              ; width of a scrollbar
+%define SB_SPARE  20              ; rows or columns beyond the last used one
 %define PAGE_W    842             ; A4 landscape, one point per pixel
 %define PAGE_H    595
 %define MARGIN    36
@@ -245,6 +248,7 @@ view_h:      resd 1
 offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
+scroll_drag: resd 1               ; 1 dragging the vertical bar, 2 the horizontal
 printing:    resd 1               ; drawing for paper: no selection
 sizing_row:  resd 1               ; row being resized + 1
 sizing:      resd 1               ; column being resized + 1
@@ -2700,6 +2704,231 @@ ENDPROC paste
 ; fill_down(): the first selected row into the rows below it
 %include "apps/excel/sort.inc"
 
+; ----------------------------------------------------------------- scrollbars
+; scroll_metrics(edi=0 rows, 1 columns) -> eax=how many there are (the used
+; ones and some spare), edx=how many show, ecx=the first shown
+PROC scroll_metrics
+  mov ebx, edi
+  mov rdi, [sheet]
+  call extent                     ; eax=last row, edx=last column, -1 if empty
+  mov r12d, eax
+  test ebx, ebx
+  jz .rows
+  mov r12d, edx
+  call grid_cols
+  mov r13d, eax
+  mov r14d, [left_col]
+  jmp .sum
+.rows:
+  call grid_rows
+  mov r13d, eax
+  mov r14d, [top_row]
+.sum:
+  mov eax, r12d
+  inc eax                         ; -1 becomes 0
+  lea ecx, [r14 + r13]
+  cmp eax, ecx
+  cmovb eax, ecx
+  add eax, SB_SPARE
+  mov edx, r13d
+  mov ecx, r14d
+  EPILOG
+ENDPROC scroll_metrics
+
+; scroll_track(edi=0 vertical, 1 horizontal) -> eax=start, edx=length
+LEAF scroll_track
+  test edi, edi
+  jnz .across
+  mov eax, GRID_Y
+  mov edx, [view_h]
+  sub edx, STATUS_H + SB + GRID_Y
+  ret
+.across:
+  mov eax, HEAD_W
+  mov edx, [view_w]
+  sub edx, SB + HEAD_W
+  ret
+
+; thumb(edi=axis) -> eax=start, edx=length of the thumb on screen
+PROC thumb
+  mov ebx, edi
+  call scroll_metrics             ; eax=total, edx=visible, ecx=first
+  mov r12d, eax
+  mov r13d, edx
+  mov r14d, ecx
+  mov edi, ebx
+  call scroll_track
+  mov r15d, eax                   ; start
+  mov ecx, edx                    ; length of the track
+  mov eax, r13d
+  imul rax, rcx
+  xor edx, edx
+  div r12                         ; thumb length
+  cmp eax, 24
+  jae .long
+  mov eax, 24
+.long:
+  cmp eax, ecx
+  cmova eax, ecx
+  mov r13d, eax
+  mov eax, r14d
+  imul rax, rcx
+  xor edx, edx
+  div r12
+  mov edx, ecx
+  sub edx, r13d
+  cmp eax, edx
+  cmova eax, edx
+  add eax, r15d
+  mov edx, r13d
+  EPILOG
+ENDPROC thumb
+
+PROC draw_scrollbars, 16
+  xor r12d, r12d                  ; vertical, then horizontal
+.bar:
+  mov edi, r12d
+  call scroll_track
+  mov r13d, eax
+  mov r14d, edx
+  test r12d, r12d
+  jnz .horizontal
+  mov esi, [view_w]
+  sub esi, SB
+  mov edx, r13d
+  mov ecx, SB
+  mov r8d, r14d
+  jmp .track
+.horizontal:
+  mov esi, r13d
+  mov edx, [view_h]
+  sub edx, STATUS_H + SB
+  mov ecx, r14d
+  mov r8d, SB
+.track:
+  mov [LOC], esi
+  mov [LOC + 4], edx
+  mov rdi, [cmds]
+  mov r9d, [g_tokens + TK_RIBBON * 4]
+  call cmd_rect
+  mov edi, r12d
+  call thumb
+  mov r13d, eax
+  mov r14d, edx
+  test r12d, r12d
+  jnz .thumb_across
+  mov esi, [LOC]
+  add esi, 2
+  mov edx, r13d
+  mov ecx, SB - 4
+  mov r8d, r14d
+  jmp .thumb
+.thumb_across:
+  mov esi, r13d
+  mov edx, [LOC + 4]
+  add edx, 2
+  mov ecx, r14d
+  mov r8d, SB - 4
+.thumb:
+  mov rdi, [cmds]
+  mov r9d, [g_tokens + TK_BORDER * 4]
+  call cmd_rect
+  inc r12d
+  cmp r12d, 2
+  jb .bar
+  mov rdi, [cmds]                 ; the corner where they meet
+  mov esi, [view_w]
+  sub esi, SB
+  mov edx, [view_h]
+  sub edx, STATUS_H + SB
+  mov ecx, SB
+  mov r8d, SB
+  mov r9d, [g_tokens + TK_RIBBON * 4]
+  call cmd_rect
+  EPILOG
+ENDPROC draw_scrollbars
+
+; scroll_hit(edi=x, esi=y) -> eax=1 on the vertical bar, 2 on the horizontal
+PROC scroll_hit
+  mov r12d, edi
+  mov r13d, esi
+  mov eax, [view_w]
+  sub eax, SB
+  cmp r12d, eax
+  jl .not_vertical
+  xor edi, edi
+  call scroll_track
+  cmp r13d, eax
+  jl .none
+  add eax, edx
+  cmp r13d, eax
+  jge .none
+  mov eax, 1
+  EPILOG
+.not_vertical:
+  mov eax, [view_h]
+  sub eax, STATUS_H + SB
+  cmp r13d, eax
+  jl .none
+  mov edi, 1
+  call scroll_track
+  cmp r12d, eax
+  jl .none
+  add eax, edx
+  cmp r12d, eax
+  jge .none
+  mov eax, 2
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC scroll_hit
+
+; scroll_to(edi=0 vertical / 1 horizontal, esi=pointer position): the thumb's
+; middle goes to the pointer
+PROC scroll_to
+  mov ebx, edi
+  mov r12d, esi
+  call scroll_metrics
+  mov r13d, eax                   ; total
+  mov edi, ebx
+  call thumb
+  mov r14d, edx                   ; thumb length
+  mov edi, ebx
+  call scroll_track
+  mov ecx, r12d
+  sub ecx, eax
+  mov eax, r14d
+  shr eax, 1
+  sub ecx, eax                    ; where the thumb's start would be
+  jns .positive
+  xor ecx, ecx
+.positive:
+  mov eax, ecx
+  imul rax, r13
+  mov edi, ebx
+  push rax
+  call scroll_track
+  pop rax
+  sub edx, 1
+  jns .track
+  mov edx, 1
+.track:
+  mov r8, rdx
+  xor edx, edx
+  div r8                          ; first row or column
+  mov ecx, 0x7FFFFFFF
+  cmp rax, rcx
+  cmova eax, ecx
+  test ebx, ebx
+  jnz .column
+  mov [top_row], eax
+  EPILOG
+.column:
+  mov [left_col], eax
+  EPILOG
+ENDPROC scroll_to
+
 ; more_decimals(edi=+1 or -1): one digit more or fewer after the point in the
 ; format of the cursor's cell, for the whole selection
 PROC more_decimals
@@ -3834,6 +4063,22 @@ PROC pointer_down
   call start_edit
   EPILOG
 .grid:
+  mov edi, r12d
+  mov esi, r13d
+  call scroll_hit
+  test eax, eax
+  jz .not_bar
+  mov [scroll_drag], eax
+  dec eax
+  mov edi, eax
+  mov esi, r12d
+  test eax, eax
+  jnz .bar_x
+  mov esi, r13d
+.bar_x:
+  call scroll_to
+  EPILOG
+.not_bar:
   cmp r13d, GRID_Y
   jge .cells
   mov edi, r12d                   ; the header: drag a border to resize
@@ -3891,6 +4136,21 @@ PROC pointer_down
 ENDPROC pointer_down
 
 PROC drag_to
+  cmp dword [scroll_drag], 0
+  je .not_scroll
+  mov r12d, edi
+  mov r13d, esi
+  mov eax, [scroll_drag]
+  dec eax
+  mov edi, eax
+  mov esi, r12d
+  cmp eax, 0
+  jne .across
+  mov esi, r13d
+.across:
+  call scroll_to
+  EPILOG
+.not_scroll:
   cmp dword [sizing_row], 0
   je .not_row
   mov edx, esi
@@ -3925,6 +4185,7 @@ PROC drag_to
 ENDPROC drag_to
 
 LEAF release
+  mov dword [scroll_drag], 0
   mov dword [sizing_row], 0
   mov dword [sizing], 0
   mov dword [dragging], 0
@@ -4738,6 +4999,7 @@ PROC redraw
   mov rdi, [cmds]
   call cmd_reset
   call draw_grid
+  call draw_scrollbars
   call draw_bar
   call draw_status
   call ui_pointer_at
