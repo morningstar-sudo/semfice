@@ -290,6 +290,8 @@ syl_start:   resq 1
 syl_len:     resq 1
 click_time:  resq 1
 click_cell:  resq 1
+edge_time:   resq 1               ; a column border was clicked at this time ...
+edge_col:    resd 1               ; ... this one
 copy_text:   resq 1
 copy_len:    resq 1
 changes:     resq 1               ; undo records
@@ -2704,6 +2706,54 @@ ENDPROC paste
 ; fill_down(): the first selected row into the rows below it
 %include "apps/excel/sort.inc"
 
+; fit_column(edi=column): as wide as its widest text (of the first 5000 rows)
+PROC fit_column, 16
+  mov r12d, edi
+  call commit
+  mov rdi, [sheet]
+  call extent                     ; eax=last row
+  inc eax                         ; -1: no cells
+  cmp eax, 5000
+  jbe .rows
+  mov eax, 5000
+.rows:
+  mov r13d, eax
+  mov r15d, MIN_WIDTH             ; the widest so far
+  xor r14d, r14d
+.row:
+  cmp r14d, r13d
+  jae .done_rows
+  mov rdi, [sheet]
+  mov esi, r14d
+  mov edx, r12d
+  lea rcx, [out_buf]
+  mov r8d, 400
+  call sheet_display
+  test rax, rax
+  jz .next
+  lea rdi, [out_buf]
+  mov rsi, rax
+  mov edx, FONT
+  call text_measure
+  add eax, 14                     ; a margin each side
+  cmp eax, r15d
+  cmova r15d, eax
+.next:
+  inc r14d
+  jmp .row
+.done_rows:
+  cmp r15d, MAX_WIDTH_PX
+  jbe .set
+  mov r15d, MAX_WIDTH_PX
+.set:
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r15d
+  call sheet_set_width
+  mov dword [dirty], 1
+  EPILOG
+ENDPROC fit_column
+
 ; ----------------------------------------------------------------- scrollbars
 ; scroll_metrics(edi=0 rows, 1 columns) -> eax=how many there are (the used
 ; ones and some spare), edx=how many show, ecx=the first shown
@@ -4085,9 +4135,25 @@ PROC pointer_down
   call edge_at
   cmp eax, -1
   je .done
-  inc eax
+  mov r14d, eax                   ; the column
+  mov r15d, edx
+  call pal_ticks
+  mov rcx, rax
+  sub rcx, [edge_time]
+  mov [edge_time], rax
+  cmp rcx, 500
+  ja .first_press
+  cmp r14d, [edge_col]
+  jne .first_press
+  mov qword [edge_time], 0        ; a double click: as wide as the cells need
+  mov edi, r14d
+  call fit_column
+  EPILOG
+.first_press:
+  mov [edge_col], r14d
+  lea eax, [r14 + 1]
   mov [sizing], eax
-  mov [size_left], edx
+  mov [size_left], r15d
   EPILOG
 .cells:
   cmp r12d, HEAD_W

@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel`:** double-click the border of a column letter to make it as wide as its text.
+
 **`excel`:** scrollbars, vertical and horizontal: click the track or drag the thumb.
 
 **`excel` formats:** Format tab: currency, date (dd/mm/yyyy), and one digit more or fewer

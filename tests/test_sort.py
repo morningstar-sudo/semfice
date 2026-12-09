@@ -148,3 +148,41 @@ def test_a_click_on_the_scrollbar_does_not_select_a_cell(tmp_path):
     sheet_of(tmp_path, [["a"], ["b"]])
     path = script(tmp_path, at(954, 300) + "\x16" + "Z\n")                       # nothing selected? typing goes to A1
     assert table(path)[0][0] == "Z"
+
+
+# --------------------------------------------------------------- auto-fit
+from test_excel import widths  # noqa: E402
+
+
+def border(x):
+    """Press and let go on the column letters at x, twice quickly."""
+    press = "\x1d" + chr(x // 8) + chr(120 // 8) + "\x16"
+    return press * 2
+
+
+def test_double_clicking_a_border_fits_the_column(tmp_path):
+    sheet_of(tmp_path, [["một câu rất dài để cột phải giãn ra nhiều", "x"], ["ngắn", "y"]])
+    # column A ends at x = 160 with the default width of 96 (and row numbers 64 wide)
+    path = script(tmp_path, border(160))
+    wide = widths(path)[0]
+    assert 250 < wide < 500
+    # a short column shrinks to its text, never below the least width
+    sheet_of(tmp_path, [["a", "b"]])
+    narrow = widths(script(tmp_path, border(160), name="n.asht"))[0]
+    assert 24 <= narrow < 60
+    # once one is fitted, the next border has moved by the difference
+    sheet_of(tmp_path, [["x" * 3, "y" * 40]])
+    first = widths(script(tmp_path, border(160)))[0]
+    both = widths(script(tmp_path, border(64 + first + 96)))     # the same file, saved above
+    assert both[0] == first and both[1] > 150
+
+
+def test_one_click_on_a_border_only_starts_a_drag(tmp_path):
+    sheet_of(tmp_path, [["một câu rất dài để cột phải giãn ra nhiều"]])
+    single = "\x1d" + chr(160 // 8) + chr(120 // 8) + "\x16"
+    assert widths(script(tmp_path, single)) == {}
+
+
+def test_a_very_long_text_stops_at_the_widest_column(tmp_path):
+    sheet_of(tmp_path, [["w" * 400]])
+    assert widths(script(tmp_path, border(160)))[0] == 600
