@@ -113,6 +113,7 @@ extern sheet_row_hidden
 extern sheet_set_hidden
 extern sheet_unhide_all
 extern sheet_hidden_count
+extern sheet_hidden_run
 extern g_palette
 extern g_fills
 extern sheet_keys
@@ -221,6 +222,7 @@ extern g_tokens
 %define KIND_HEIGHT 5             ; row U_COL had height U_NEWLEN
 %define KIND_SHEET  6             ; sheet U_COL added (U_NEWLEN 1) or removed
 %define KIND_NAME   7             ; sheet U_COL renamed from U_OLD to U_NEW
+%define KIND_HIDDEN 8             ; rows U_COL .. U_NEWLEN: hidden (U_OLDLEN 1) or shown (0) by the action
 %define U_SHEET     (U_KIND + 4)  ; which sheet the other kinds belong to
 %define ACTIONS   1000
 
@@ -349,6 +351,10 @@ find_bar:    resd 1               ; 0 closed, 1 find, 2 find and replace
 find_field:  resd 1               ; 0 the text to find, 1 its replacement
 find_len:    resd 1
 find_tmp:    resq 2
+flt_start:   resd 1               ; the run of rows being hidden, and whether an undo step is begun
+flt_end:     resd 1
+flt_active:  resd 1
+flt_began:   resd 1
 repl_len:    resd 1
 find_text:   resb 64
 repl_text:   resb 64
@@ -1221,6 +1227,24 @@ PROC replay
   call sheet_shift_heights
   jmp .handled
 .not_hshift:
+  cmp eax, KIND_HIDDEN
+  jne .not_hidden
+  mov r13d, [rbx + U_COL]         ; a filter: its rows are hidden or shown again
+  mov r14d, [rbx + U_NEWLEN]
+  mov r15d, [rbx + U_OLDLEN]
+  test r12d, r12d
+  jnz .hide_rows
+  xor r15d, 1
+.hide_rows:
+  cmp r13d, r14d
+  ja .handled
+  mov rdi, [sheet]
+  mov esi, r13d
+  mov edx, r15d
+  call sheet_set_hidden
+  inc r13d
+  jmp .hide_rows
+.not_hidden:
   cmp eax, KIND_STYLE
   jne .cell
   mov ecx, [rbx + U_OLDLEN]
@@ -5131,6 +5155,56 @@ PROC right_click, 48
   EPILOG
 ENDPROC right_click
 
+; hide_row_noted(edi=row): hidden now, and part of the undo step of the filter
+PROC hide_row_noted
+  mov r12d, edi
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, 1
+  call sheet_set_hidden
+  cmp dword [flt_active], 0
+  je .new_run
+  mov eax, [flt_end]
+  inc eax
+  cmp eax, r12d
+  jne .flush
+  mov [flt_end], r12d
+  EPILOG
+.flush:
+  mov edi, 1
+  call flush_hidden_run
+.new_run:
+  mov [flt_start], r12d
+  mov [flt_end], r12d
+  mov dword [flt_active], 1
+  EPILOG
+ENDPROC hide_row_noted
+
+; flush_hidden_run(edi=1 if the rows were hidden, 0 if shown): the run in flt_start .. flt_end
+; becomes a record of the undo step (begun with the first)
+PROC flush_hidden_run
+  mov r12d, edi
+  cmp dword [flt_active], 0
+  je .done
+  mov dword [flt_active], 0
+  cmp dword [flt_began], 0
+  jne .recorded
+  mov dword [flt_began], 1
+  call begin_action
+.recorded:
+  xor edi, edi
+  xor esi, esi
+  call record
+  mov dword [rax + U_KIND], KIND_HIDDEN
+  mov ecx, [flt_start]
+  mov [rax + U_COL], ecx
+  mov ecx, [flt_end]
+  mov [rax + U_NEWLEN], rcx
+  mov [rax + U_OLDLEN], r12
+.done:
+  EPILOG
+ENDPROC flush_hidden_run
+
 ; filter_by_cell(): hide the rows, under the first, whose text in this column differs
 ; from the cell under the cursor (a second filter narrows the first)
 PROC filter_by_cell
@@ -5148,6 +5222,8 @@ PROC filter_by_cell
   mov r8d, 400
   call sheet_display
   mov r12, rax                    ; the text to keep
+  mov dword [flt_active], 0
+  mov dword [flt_began], 0
   mov rdi, [sheet]
   lea rsi, [find_tmp]
   call used_bounds                ; the last row that has something in it
@@ -5182,14 +5258,14 @@ PROC filter_by_cell
   repe cmpsb
   je .next
 .hide:
-  mov rdi, [sheet]
-  mov esi, r14d
-  mov edx, 1
-  call sheet_set_hidden
+  mov edi, r14d
+  call hide_row_noted
 .next:
   inc r14d
   jmp .row
 .done:
+  mov edi, 1
+  call flush_hidden_run
   mov dword [dirty], 1
   mov rdi, [sheet]
   call sheet_hidden_count
@@ -5207,6 +5283,23 @@ ENDPROC filter_by_cell
 ; clear_filter(): every row is shown
 PROC clear_filter
   call commit
+  mov dword [flt_active], 0
+  mov dword [flt_began], 0
+  xor r12d, r12d
+.run:
+  mov rdi, [sheet]
+  mov esi, r12d
+  call sheet_hidden_run           ; eax=first row hidden at or after, edx=last of its run
+  cmp eax, -1
+  je .noted
+  mov [flt_start], eax
+  mov [flt_end], edx
+  lea r12d, [rdx + 1]
+  mov dword [flt_active], 1
+  xor edi, edi
+  call flush_hidden_run           ; shown by this step
+  jmp .run
+.noted:
   mov rdi, [sheet]
   call sheet_unhide_all
   mov dword [dirty], 1

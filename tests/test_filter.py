@@ -105,3 +105,21 @@ def test_inserting_a_row_shows_every_row_again(ui, tmp_path):  # noqa: F811
     assert hidden(script(tmp_path, keys)) != []
     ui.of_ui_set_tab(0)
     assert hidden(script(tmp_path, button(ui, 55))) == []
+
+
+def test_filtering_and_clearing_can_be_undone_and_redone(ui, tmp_path):  # noqa: F811
+    from test_excel import ctrl
+    sheet_of(tmp_path, rows())
+    keys = DOWN * 2 + "\x02" + insert_tab_button(ui, FILTER)
+    assert hidden(script(tmp_path, keys)) == [(1, 1), (3, 3), (5, 5)]
+    sheet_of(tmp_path, rows())
+    assert hidden(script(tmp_path, keys + ctrl("z"))) == []                       # the filter is one step
+    sheet_of(tmp_path, rows())
+    assert hidden(script(tmp_path, keys + ctrl("z") + ctrl("y"))) == [(1, 1), (3, 3), (5, 5)]
+    sheet_of(tmp_path, rows())
+    cleared = keys + insert_tab_button(ui, UNFILTER)
+    assert hidden(script(tmp_path, cleared)) == []
+    sheet_of(tmp_path, rows())
+    assert hidden(script(tmp_path, cleared + ctrl("z"))) == [(1, 1), (3, 3), (5, 5)]
+    sheet_of(tmp_path, rows())
+    assert hidden(script(tmp_path, cleared + ctrl("z") + ctrl("z"))) == []        # and the filter before it

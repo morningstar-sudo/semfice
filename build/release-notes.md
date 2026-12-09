@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` filter undo**: Filter by cell and Show all rows are undo steps now (Ctrl+Z shows or hides the rows again, Ctrl+Y redoes).
+
 **Right click menus** in Word (Cut, Copy, Paste, Find, Replace), Excel (Cut, Copy, Paste, insert and delete rows and columns, merge, filter) and
 Slides (Cut, Copy, Paste, bring to front, send backward, new slide): the object or cell under the pointer is chosen first (a selection is kept
 as it is); a click elsewhere, a key or the wheel closes the menu. Windows now delivers the right button to the programs.
@@ -22,7 +24,7 @@ icon-only buttons now, to make room.
 
 **`excel` filter by cell** (Insert tab, Filter by cell / Show all rows): with the cursor on a cell under the first row, the rows whose text in that
 column differs are hidden (a second filter narrows the first); the arrow keys pass over hidden rows, the PDF leaves them out, and the file keeps them
-(`.excf` record kind 14, runs of rows). Inserting or deleting rows shows every row again. Filtering is not an undo step; the first
+(`.excf` record kind 14, runs of rows). Inserting or deleting rows shows every row again. (Undo is in 0.97.) The first
 million rows can be hidden.
 
 **Recent files** on the File page of Word, Excel and Slides: the six files opened or saved last, newest first, one click to open (the
