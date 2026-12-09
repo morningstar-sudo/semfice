@@ -68,6 +68,7 @@ s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
+s_merge:    db "Merge", 0
 g_panes:    db "Panes", 0
 s_sizes:    db "Size", 0
 s_borders:  db "Borders", 0
@@ -192,6 +193,7 @@ sheet_home:
   ITEM R_BUTTON, CMD_ROW_DELETE, s_delrow
   ITEM R_BUTTON, CMD_COL_INSERT, s_addcol
   ITEM R_BUTTON, CMD_COL_DELETE, s_delcol
+  ITEM R_BUTTON, CMD_MERGE, s_merge
   ITEM R_GROUP, 0, g_cells
   ITEM R_END, 0, s_home
 sheet_format:

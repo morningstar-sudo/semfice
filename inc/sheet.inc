@@ -48,7 +48,10 @@
 %define SH_NAMELEN  120           ; 0: the usual "Sheet<id>"
 %define SH_FROZEN   124           ; rows kept on screen (low 16 bits), columns (high 16)
 %define SH_NAME     128
-%define SH_SIZE     160
+%define SH_MERGES   160           ; {first row, first column, last row, last column}[] or 0
+%define SH_NMERGES  168
+%define SH_SIZE     176
+%define MAX_MERGES  256
 %define SHEET_NAME_MAX 31         ; bytes
 %define ROWS_AT     (SH_HEIGHTS - SH_WIDTHS)
 %define DEFAULT_HEIGHT 22

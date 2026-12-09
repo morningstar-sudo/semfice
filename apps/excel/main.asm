@@ -78,6 +78,9 @@ extern sheet_name
 extern sheet_set_name
 extern sheet_rename_refs
 extern sheet_adjust_scope
+extern sheet_merge_at
+extern sheet_merge_add
+extern sheet_merge_remove
 extern sheet_style
 extern sheet_set_style
 extern sheet_value
@@ -261,6 +264,7 @@ cur_col:     resd 1
 anc_row:     resd 1               ; other corner of the selection
 anc_col:     resd 1
 top_row:     resd 1
+merge_box:   resd 4
 frozen_rows: resd 1               ; see SROW
 frozen_cols: resd 1
 left_col:    resd 1
@@ -2752,6 +2756,62 @@ ENDPROC paste
 ; fill_down(): the first selected row into the rows below it
 %include "apps/excel/sort.inc"
 
+; toggle_merge(): merge the selected cells into one; the same range again, or one
+; cell inside a range, splits it
+PROC toggle_merge
+  lea rdi, [merge_box]
+  call selection
+  mov rdi, [sheet]
+  mov esi, [merge_box]
+  mov edx, [merge_box + 4]
+  call sheet_merge_at
+  test rax, rax
+  jz .merge
+  mov ecx, [rax]
+  cmp ecx, [merge_box]
+  jne .merge
+  mov ecx, [rax + 4]
+  cmp ecx, [merge_box + 4]
+  jne .merge
+  mov ecx, [rax + 8]
+  cmp ecx, [merge_box + 8]
+  jne .merge
+  mov ecx, [rax + 12]
+  cmp ecx, [merge_box + 12]
+  jne .merge
+  jmp .split
+.merge:
+  mov rdi, [sheet]
+  mov esi, [merge_box]
+  mov edx, [merge_box + 4]
+  mov ecx, [merge_box + 8]
+  mov r8d, [merge_box + 12]
+  call sheet_merge_add
+  test eax, eax
+  jz .one_cell
+  mov eax, [merge_box]
+  mov [cur_row], eax
+  mov [anc_row], eax
+  mov eax, [merge_box + 4]
+  mov [cur_col], eax
+  mov [anc_col], eax
+  jmp .done
+.one_cell:
+  mov rdi, [sheet]
+  mov esi, [cur_row]
+  mov edx, [cur_col]
+  call sheet_merge_remove
+  jmp .done
+.split:
+  mov rdi, [sheet]
+  mov esi, [merge_box]
+  mov edx, [merge_box + 4]
+  call sheet_merge_remove
+.done:
+  mov dword [dirty], 1
+  EPILOG
+ENDPROC toggle_merge
+
 ; toggle_freeze(): freeze the rows above and the columns left of the cursor,
 ; or let go of what is frozen
 PROC toggle_freeze
@@ -3633,6 +3693,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_UNDERLINE, .underline
   ON CMD_BORDERS, .borders
   ON CMD_FREEZE, .freeze
+  ON CMD_MERGE, .merge
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
   ON CMD_RIGHT, .right
@@ -3709,6 +3770,9 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .freeze:
   call toggle_freeze
+  EPILOG
+.merge:
+  call toggle_merge
   EPILOG
 .left:
   mov esi, 1 << 2
@@ -4116,6 +4180,15 @@ PROC cell_at
   jmp .row
 .done:
   SROW r15d, r15d
+  mov rdi, [sheet]
+  mov esi, r15d
+  mov edx, r14d
+  call sheet_merge_at             ; any cell of a merged range is its first
+  test rax, rax
+  jz .plain
+  mov r15d, [rax]
+  mov r14d, [rax + 4]
+.plain:
   mov eax, r15d
   mov edx, r14d
   EPILOG
@@ -4527,6 +4600,67 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+; cell_box(edi=row, esi=column) -> eax=width, edx=height, ecx=1 if the cell is
+; hidden inside a merged range. The first cell of a range is as large as all of it.
+PROC cell_box, 16
+  mov r12d, edi
+  mov r13d, esi
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  call sheet_merge_at
+  test rax, rax
+  jnz .merged
+  mov edi, r13d
+  call width_of
+  mov r14d, eax
+  mov edi, r12d
+  call height_of
+  mov edx, eax
+  mov eax, r14d
+  xor ecx, ecx
+  EPILOG
+.merged:
+  cmp r12d, [rax]
+  jne .hidden
+  cmp r13d, [rax + 4]
+  jne .hidden
+  mov [LOC], rax
+  xor r14d, r14d
+  mov ecx, [rax + 4]
+  mov [LOC + 8], ecx
+.across:
+  mov edi, [LOC + 8]
+  call width_of
+  add r14d, eax
+  inc dword [LOC + 8]
+  mov rax, [LOC]
+  mov ecx, [LOC + 8]
+  cmp ecx, [rax + 12]
+  jbe .across
+  xor r15d, r15d
+  mov ecx, [rax]
+  mov [LOC + 8], ecx
+.down:
+  mov edi, [LOC + 8]
+  call height_of
+  add r15d, eax
+  inc dword [LOC + 8]
+  mov rax, [LOC]
+  mov ecx, [LOC + 8]
+  cmp ecx, [rax + 8]
+  jbe .down
+  mov eax, r14d
+  mov edx, r15d
+  xor ecx, ecx
+  EPILOG
+.hidden:
+  xor eax, eax
+  xor edx, edx
+  mov ecx, 1
+  EPILOG
+ENDPROC cell_box
+
 PROC draw_cell, 112
   %define DC_CELL  LOC            ; 16 bytes
   %define DC_X     LOC + 16       ; where the text starts
@@ -4547,12 +4681,13 @@ PROC draw_cell, 112
   mov edx, r13d
   call sheet_style
   mov [DC_STYLE], eax
-  mov edi, r13d
-  call width_of
-  mov [DC_W], eax
   mov edi, r12d
-  call height_of
-  mov [DC_H], eax
+  mov esi, r13d
+  call cell_box                   ; the whole merged range at its first cell
+  test ecx, ecx
+  jnz .hidden_cell
+  mov [DC_W], eax
+  mov [DC_H], edx
   ; the background, unless the selection shows there
   mov ebx, [DC_STYLE]
   and ebx, CS_FILL
@@ -4718,6 +4853,8 @@ PROC draw_cell, 112
   call cmd_clip_pop
 .done:
   EPILOG
+.hidden_cell:
+  EPILOG
 ENDPROC draw_cell
 
 ; cell_get_numeric(rdi=sheet, esi=row, edx=column) -> eax=1 for a number
@@ -4800,15 +4937,14 @@ PROC draw_grid, 96
   SCOL edi, r14d
   call column_x
   mov r15d, eax
-  SCOL edi, r14d
-  call width_of
+  SROW edi, r12d
+  SCOL esi, r14d
+  call cell_box                   ; a merged range is selected as a whole
   mov [G_X], eax
+  mov [G_Y], edx
   SROW edi, r12d
   call row_y
   mov ebx, eax
-  SROW edi, r12d
-  call height_of
-  mov [G_Y], eax
   RECT r15d, ebx, [G_X], [G_Y], [g_tokens + TK_SELECTION * 4]
 .sel_col_next:
   inc r14d
@@ -4933,9 +5069,11 @@ PROC draw_grid, 96
   mov edi, [cur_col]
   call column_x
   mov [G_X], eax
-  mov edi, [cur_col]
-  call width_of
+  mov edi, [cur_row]
+  mov esi, [cur_col]
+  call cell_box
   mov [G_W], eax
+  mov [G_H], edx
   mov eax, [cur_row]
   cmp eax, [frozen_rows]
   jb .row_slot
@@ -4948,9 +5086,7 @@ PROC draw_grid, 96
   mov edi, [cur_row]
   call row_y
   mov [G_Y], eax
-  mov edi, [cur_row]
-  call height_of
-  mov [G_H], eax
+  mov eax, [G_H]
   mov ebx, [G_Y]
   add ebx, eax
   dec ebx

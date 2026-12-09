@@ -10,9 +10,11 @@
 ;        kind 5: u32 height of a row (column 0);
 ;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
 ;        kind 7: the sheet's own name, when it has one
+;        kind 10: merged cells: row, column = first cell, payload u32 last row, last column
 ;        kind 9: frozen panes: row = rows kept, column = columns kept, no payload
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
+extern sheet_merge_add
 extern heap_alloc
 extern heap_free
 extern heap_realloc
@@ -302,6 +304,7 @@ PROC sheet_serialize, 64
   je .unfrozen
   inc edx                         ; and one for the frozen panes
 .unfrozen:
+  add edx, [rbx + SH_NMERGES]     ; and one for each merged range
   mov eax, [rbx + SH_NWIDTHS]
   add eax, edx
   mov ecx, [rbx + SH_NHEIGHTS]
@@ -488,6 +491,29 @@ PROC sheet_serialize, 64
   mov esi, 16
   call put
 .frozen_done:
+  xor r12d, r12d
+.merge_out:
+  cmp r12d, [rbx + SH_NMERGES]
+  jae .merges_done
+  mov rax, r12
+  shl rax, 4
+  add rax, [rbx + SH_MERGES]
+  inc r12d
+  mov ecx, [rax]
+  mov [LOC], ecx
+  mov ecx, [rax + 4]
+  mov [LOC + 4], ecx
+  mov ecx, [rax + 8]
+  mov [LOC + 16], ecx
+  mov ecx, [rax + 12]
+  mov [LOC + 20], ecx
+  mov dword [LOC + 8], 10
+  mov dword [LOC + 12], 8
+  lea rdi, [LOC]
+  mov esi, 24
+  call put
+  jmp .merge_out
+.merges_done:
   cmp qword [LOC + 40], 0
   je .styles_done
   mov rdi, [rbx + SH_STYLES]
@@ -653,6 +679,20 @@ PROC sheet_deserialize, 48
   mov [rbx + SH_FROZEN], eax
   jmp .next
 .not_frozen:
+  cmp dword [r12 + 8], 10
+  jne .not_merge
+  cmp r14d, 8
+  jne .damaged
+  mov rdi, rbx
+  mov esi, [r12]
+  mov edx, [r12 + 4]
+  mov ecx, [r12 + 16]
+  mov r8d, [r12 + 20]
+  call sheet_merge_add
+  test eax, eax
+  jz .damaged
+  jmp .next
+.not_merge:
   cmp dword [r12 + 8], 3
   jne .words
   cmp r14d, 4

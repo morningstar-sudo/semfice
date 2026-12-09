@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` merged cells** (Home tab, Merge): the selection becomes one cell as large as the range;
+clicking any part of it picks the first cell; pressing again splits it. Stored as `.excf` record kind 10;
+hidden cells keep their text. Known limits: grid lines still cross a merge, keyboard moves can enter hidden cells.
+Files with merges cannot be opened by earlier versions.
+
 **`excel` Freeze Panes** (View tab): keeps the rows above and the columns left of the cursor on screen
 while the rest scrolls; saved with the sheet. Files with frozen panes cannot be opened by earlier versions.
 

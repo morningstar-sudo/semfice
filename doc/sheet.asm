@@ -670,6 +670,8 @@ PROC sheet_free
   call heap_free
   mov rdi, [rbx + SH_HEIGHTS]
   call heap_free
+  mov rdi, [rbx + SH_MERGES]
+  call heap_free
   mov rdi, rbx
   call heap_free
   EPILOG
