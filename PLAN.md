@@ -525,7 +525,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Font từ danh sách (đã có serif/sans, căn dọc, cỡ chữ 4 mức, wrap, gạch chân, viền và gộp ô; gộp ô còn để đường lưới cắt ngang) |
 | 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | (đã có fill handle kéo xuống/sang phải) |
 | ✅ Excel: dữ liệu | Average, Count, Sum trên thanh trạng thái; Sort A-Z/Z-A (giữ dòng tiêu đề, tối đa 65.536 ô) | |
-| 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk (PDF đã vừa chiều ngang khi chỉ rộng hơn trang tới 1,7 lần) |
+| 🟡 Excel: file | `.asht`, `.csv`, PDF | Nạp lười chunk: chưa cần, đo ngày 2026-12-09 mở 500 000 ô trong 0,4 s (số, 12 MB) và 0,8 s (chữ, 14 MB); làm khi vượt vài triệu ô (PDF đã vừa chiều ngang khi chỉ rộng hơn trang tới 1,7 lần) |
 | 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |
 | 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Hoãn sau mốc production: widget chung, đối tượng nhúng, sandbox, Protected View |
 | 🟡 Test | Lõi, CLI, golden Word/Slides/ribbon, Windows + Linux | Golden giao diện đầy đủ cho cả 3 app |
