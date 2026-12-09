@@ -213,3 +213,19 @@ def test_the_background_is_kept_drawn_and_not_in_undo(ui, tmp_path):  # noqa: F8
         bad = tmp_path / (name + ".pptf")
         bad.write_bytes(deck + tail)
         assert subprocess.run([program("slides"), "outline", str(bad)], capture_output=True).returncode != 0, name
+
+
+def test_two_faces_with_one_name_are_told_apart_in_the_pdf(folder, tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    from test_format import build
+    text = "Hamburgefons Hamburgefons"
+    runs = [(text[:12], 0), (text[12:], 0x40000)]                    # the document's family, then the serif switch
+    raw = b"Noto Serif"
+    path = tmp_path / "d.docf"
+    path.write_bytes(build(text, runs) + b"FONT" + len(raw).to_bytes(4, "little") + raw)
+    env = dict(os.environ, SEMFICE_FONT_DIR=str(folder))
+    subprocess.run([program("word"), "export", str(path), str(tmp_path / "d.pdf")], check=True, timeout=60, env=env)
+    page = pypdf.PdfReader(str(tmp_path / "d.pdf"), strict=True).pages[0]
+    names = sorted(f.get_object()["/BaseFont"] for f in page["/Resources"]["/Font"].values())
+    assert len(names) == 2 and len(set(names)) == 2
+    assert names[0] == "/SEMFIC+NotoSerif" and names[1].startswith("/SEMFIC+NotoSerif-")

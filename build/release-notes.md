@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**PDF font names**: two faces of one document that carry the same PostScript name (a family chosen with the serif switch on top) get a number
+after the name, so every embedded font is told apart.
+
 **Keyboard shortcuts on the File page** of Word, Excel and Slides: the page that opens with the File tab lists the shortcuts of that program.
 
 **`excel` portrait or landscape pages** (View tab, Portrait / Landscape): the PDF of a sheet uses A4 either way; the choice is kept in the file

@@ -222,6 +222,7 @@ mark_gid:   resw 16
 page_w:     resd 1
 page_h:     resd 1
 ps_name:    resb 112
+ps_other:   resb 112            ; the name of another face, to tell two apart
 setup:      resd 1                ; paper + 2 * margins, for export_text
 margin:     resd 1                ; in points
 margin_m:   resd 1                ; in thousandths
@@ -388,6 +389,34 @@ PROC name_of                      ; "SEMFIC+" and the font's own PostScript name
   call font_name
   test rax, rax
   jz .builtin
+  xor r12d, r12d                  ; 1 when a face before this one has the same name
+  xor r13d, r13d
+.earlier:
+  cmp r13d, ebx
+  jae .compared
+  lea rcx, [fonts]
+  mov rdi, [rcx + r13 * 8]
+  inc r13d
+  test rdi, rdi
+  jz .earlier
+  mov esi, 6
+  lea rdx, [ps_other]
+  mov ecx, 90
+  call font_name
+  test rax, rax
+  jz .earlier
+  lea rsi, [ps_name + 7]
+  lea rdi, [ps_other]
+.same:
+  mov al, [rsi]
+  cmp al, [rdi]
+  jne .earlier
+  inc rsi
+  inc rdi
+  test al, al
+  jnz .same
+  mov r12d, 1
+.compared:
   mov dword [ps_name], "SEMF"
   mov word [ps_name + 4], "IC"
   mov byte [ps_name + 6], '+'
@@ -424,9 +453,50 @@ PROC name_of                      ; "SEMFIC+" and the font's own PostScript name
   jne .done
   mov byte [rdi - 8], 0
 .done:
+  test r12d, r12d
+  jz .unique
+  lea rdi, [ps_name + 7]          ; two faces of one name: the number of this one tells them apart
+.end:
+  cmp byte [rdi], 0
+  je .at_end
+  inc rdi
+  jmp .end
+.at_end:
+  mov byte [rdi], '-'
+  inc rdi
+  mov eax, ebx
+  cmp eax, 10
+  jb .one_digit
+  mov byte [rdi], '1'
+  inc rdi
+  sub eax, 10
+.one_digit:
+  add al, '0'
+  mov [rdi], al
+  mov byte [rdi + 1], 0
+.unique:
   lea rsi, [ps_name]
   jmp .subset_mark
 .builtin:
+  cmp ebx, 8
+  jb .built_in_name
+  mov dword [ps_name], "SEMF"     ; a family face without a name of its own
+  mov dword [ps_name + 4], "IC+F"
+  mov dword [ps_name + 8], "ont-"
+  mov eax, ebx
+  lea rdi, [ps_name + 12]
+  cmp eax, 10
+  jb .digit
+  mov byte [rdi], '1'
+  inc rdi
+  sub eax, 10
+.digit:
+  add al, '0'
+  mov [rdi], al
+  mov byte [rdi + 1], 0
+  lea rsi, [ps_name]
+  jmp .subset_mark
+.built_in_name:
   lea rsi, [face_names]
   movsxd rsi, dword [rsi + rbx * 4]
   lea rax, [t_name0]
