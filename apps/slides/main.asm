@@ -268,6 +268,8 @@ view_h:      resd 1
 ox:          resd 1               ; slide on screen
 oy:          resd 1
 ow:          resd 1
+zoom_index:  resd 1               ; -1..3: 75% .. 200% of the fitted slide
+pan_y:       resd 1               ; pixels of a zoomed slide scrolled off the top
 offscreen:   resd 1
 want_window: resd 1
 canvas:      resb 24
@@ -1626,6 +1628,8 @@ PROC reset_state
   mov dword [selected], -1
   mov dword [editing], 0
   mov dword [last_kind], KIND_OTHER
+  mov dword [zoom_index], 0
+  mov dword [pan_y], 0
   mov qword [message], 0
   EPILOG
 ENDPROC reset_state
@@ -2054,6 +2058,8 @@ PROC command
   ON CMD_REDO, .redo
   ON CMD_THEME, .theme
   ON CMD_IME, .ime
+  ON CMD_ZOOMIN, .zoom_in
+  ON CMD_ZOOMOUT, .zoom_out
   mov eax, ebx
   sub eax, CMD_COLOR
   cmp eax, 8
@@ -2186,6 +2192,19 @@ PROC command
   xor edi, 1
   call ui_set_theme
   EPILOG
+.zoom_in:
+  cmp dword [zoom_index], 3
+  jge .zoom_done
+  inc dword [zoom_index]
+  mov dword [pan_y], 0
+.zoom_done:
+  EPILOG
+.zoom_out:
+  cmp dword [zoom_index], -1
+  jle .zoom_done
+  dec dword [zoom_index]
+  mov dword [pan_y], 0
+  EPILOG
 .ime:
   mov eax, [ime]
   inc eax
@@ -2248,6 +2267,7 @@ LEAF ctrl_command
   ret
 
 section .rodata
+zoom_steps:  dd 75, 100, 125, 150, 200
 shortcut_letters:  db "MDBQLRNOSZYTEPJ", 0
 shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
                    db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME, CMD_EXPORT
@@ -2563,18 +2583,75 @@ PROC geometry
   mov ecx, 32
   cmp eax, ecx
   cmovl eax, ecx
+  cmp dword [presenting], 0
+  jne .zoomed
+  cmp dword [offscreen], 2
+  je .zoomed
+  movsxd rdx, dword [zoom_index]  ; the zoom is relative to the fitted slide
+  lea rcx, [zoom_steps]
+  imul eax, [rcx + rdx * 4 + 4]
+  add eax, 50
+  mov ecx, 100
+  xor edx, edx
+  div ecx
+  cmp eax, 32
+  jge .zoomed
+  mov eax, 32
+.zoomed:
   mov [ow], eax
   mov ecx, r14d
   sub ecx, eax
   sar ecx, 1
   add ecx, ebx
   mov [ox], ecx
+  cmp eax, r14d
+  jle .x_done
+  call chosen                     ; wider than the area: centre on the chosen object
+  test rax, rax
+  jz .x_done
+  mov ecx, [rax + O_W]
+  sar ecx, 1
+  add ecx, [rax + O_X]
+  imul ecx, [ow]
+  mov eax, ecx
+  cdq
+  mov ecx, SLIDE_W
+  idiv ecx
+  mov ecx, r14d
+  sar ecx, 1
+  add ecx, ebx
+  sub ecx, eax
+  cmp ecx, ebx
+  cmovg ecx, ebx
+  mov edx, ebx
+  add edx, r14d
+  sub edx, [ow]
+  cmp ecx, edx
+  cmovl ecx, edx
+  mov [ox], ecx
+.x_done:
+  mov eax, [ow]
   imul eax, eax, 9
   sar eax, 4                      ; height
+  mov r15d, r13d                  ; the height of the area
   sub r13d, eax
   sar r13d, 1
   add r13d, r12d
   mov [oy], r13d
+  cmp eax, r15d
+  jle .y_done
+  sub eax, r15d                   ; taller than the area: scrolled by pan_y
+  mov edx, [pan_y]
+  cmp edx, eax
+  cmovg edx, eax
+  xor ecx, ecx
+  test edx, edx
+  cmovs edx, ecx
+  mov [pan_y], edx
+  mov eax, r12d
+  sub eax, edx
+  mov [oy], eax
+.y_done:
   EPILOG
 ENDPROC geometry
 
@@ -2724,11 +2801,19 @@ PROC pointer_down, 16
   sub eax, STATUS_H
   cmp r13d, eax
   jl .not_status
-  mov eax, [view_w]
-  sub eax, 88
-  cmp r12d, eax
-  jl .not_status
-  mov edi, CMD_IME                ; the input method button
+  mov edi, r12d
+  mov esi, r13d
+  call status_hit                 ; the input method button, the zoom
+  test eax, eax
+  jz .not_status
+  cmp eax, UI_ZOOM_BASE
+  jb .status_command
+  sub eax, UI_ZOOM_BASE + 1
+  mov [zoom_index], eax
+  mov dword [pan_y], 0
+  EPILOG
+.status_command:
+  mov edi, eax
   call command
   EPILOG
 .not_status:
@@ -3930,11 +4015,28 @@ PROC draw_ime_button
   mov esi, [view_w]
   mov edx, [view_h]
   mov ecx, [ime]
-  xor r8d, r8d
-  mov r9d, 2
+  mov r8d, [zoom_index]
+  inc r8d
+  mov r9d, 6
   call ui_status
   EPILOG
 ENDPROC draw_ime_button
+
+; status_hit(edi=x, esi=y) -> eax=what the status bar has there (see ui_status)
+PROC status_hit
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_pointer
+  xor edi, edi
+  mov esi, [view_w]
+  mov edx, [view_h]
+  mov ecx, [ime]
+  mov r8d, [zoom_index]
+  inc r8d
+  mov r9d, 6
+  call ui_status
+  EPILOG
+ENDPROC status_hit
 
 PROC draw_status
   lea rdi, [number]
@@ -4700,9 +4802,16 @@ PROC app_main, 48
   call dlg_wheel
   jmp .draw
 .wheel_slides:
+  cmp dword [zoom_index], 0
+  jg .wheel_pan                   ; zoomed in: the wheel scrolls the slide
   mov edi, [current]
   sub edi, [LOC + 8]
   call show_slide
+  jmp .draw
+.wheel_pan:
+  mov eax, [LOC + 8]
+  imul eax, eax, -48
+  add [pan_y], eax
 .draw:
   call redraw
   jmp .loop

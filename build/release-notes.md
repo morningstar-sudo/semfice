@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` zoom** (status bar, 75% to 200% of the fitted slide): zoomed in, the wheel scrolls the slide
+up and down and the view follows the chosen object sideways; at 100% or less the wheel changes slides as before.
+
 **`excel` zoom** (status bar, 75% to 200%): column widths, row heights and cell text scale together;
 the file keeps the sheet's own sizes, and printing/PDF ignore the zoom.
 
