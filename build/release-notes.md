@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` formats:** Format tab: currency, date (dd/mm/yyyy), and one digit more or fewer
+after the point (also for 0.00, #,##0 and 0%). Files that use them cannot be opened by
+earlier versions.
+
 **`excel`:** the formula bar has a name box, cancel, accept and fx buttons.
 
 **`word` pictures:** Home, Insert, Picture (BMP, PNG or JPEG). A picture sits on a line

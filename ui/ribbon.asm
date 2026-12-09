@@ -78,6 +78,10 @@ s_general:  db "General", 0
 s_fixed:    db "0.00", 0
 s_commas:   db "#,##0", 0
 s_percent:  db "0%", 0
+s_currency: db "$", 0
+s_date:     db "Date", 0
+s_dec_more: db ".0+", 0
+s_dec_less: db ".0-", 0
 g_number:   db "Number", 0
 g_fill:     db "Fill", 0
 g_font2:    db "Text", 0
@@ -193,6 +197,10 @@ sheet_format:
   ITEM R_BUTTON, CMD_FMT + 1, s_fixed
   ITEM R_BUTTON, CMD_FMT + 2, s_commas
   ITEM R_BUTTON, CMD_FMT + 3, s_percent
+  ITEM R_BUTTON, CMD_CURRENCY, s_currency
+  ITEM R_BUTTON, CMD_DATE_FMT, s_date
+  ITEM R_BUTTON, CMD_DEC_MORE, s_dec_more
+  ITEM R_BUTTON, CMD_DEC_LESS, s_dec_less
   ITEM R_GROUP, 0, g_number
 %assign i 0
 %rep 8

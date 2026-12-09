@@ -374,30 +374,63 @@ section .rodata
 n_hundred: dq 100.0
 n_half:    dq 0.5
 n_limit:   dq 9.0e15
+align 8
+n_pow10:   dq 1.0, 10.0, 100.0, 1000.0, 1.0e4, 1.0e5, 1.0e6, 1.0e7, 1.0e8
+n_date_max: dq 2958465.0
 section .text
 
-; number_styled(rdi=*double, esi=1 "0.00", 2 "#,##0", 3 "0%", rdx=out) -> rax
-; = length; anything else, or a huge value, is shown the general way
+; The format of a cell is one number: the kind in bits 0..3 and, in bits 4..7,
+; one more than the digits after the point (0: the kind's usual).
+%define FMT_GENERAL  0
+%define FMT_FIXED    1            ; 0.00
+%define FMT_GROUPED  2            ; #,##0
+%define FMT_PERCENT  3            ; 0%
+%define FMT_CURRENCY 4            ; $#,##0.00
+%define FMT_DATE     5            ; dd/mm/yyyy
+
+; number_styled(rdi=*double, esi=format, rdx=out) -> rax=length. Anything else,
+; or a value too big, is shown the general way.
 PROC number_styled, 64
   mov rbx, rdi
   mov r12d, esi
   mov r13, rdx
-  test r12d, r12d
+  mov eax, r12d
+  and eax, 15
   jz .general
-  cmp r12d, 3
+  cmp eax, FMT_DATE
+  ja .general
+  je .date
+  mov r15d, eax                   ; kind
+  mov eax, r12d
+  shr eax, 4
+  and eax, 15
+  jnz .given
+  mov eax, 1                      ; the usual digits: none, but 2 for fixed and currency
+  cmp r15d, FMT_FIXED
+  je .two_digits
+  cmp r15d, FMT_CURRENCY
+  jne .given
+.two_digits:
+  mov eax, 3
+.given:
+  dec eax
+  mov r12d, eax                   ; digits after the point, 0..8
+  cmp r12d, 8
   ja .general
   mov rax, [rbx]
   btr rax, 63
   movq xmm0, rax                  ; magnitude
-  cmp r12d, 2
-  je .scaled
+  cmp r15d, FMT_PERCENT
+  jne .scale
   mulsd xmm0, [n_hundred]
-.scaled:
+.scale:
+  lea rax, [n_pow10]
+  mulsd xmm0, [rax + r12 * 8]
   addsd xmm0, [n_half]
   ucomisd xmm0, [n_limit]
   jp .general
   jae .general
-  cvttsd2si rax, xmm0             ; digits to show, as one integer
+  cvttsd2si rax, xmm0             ; every digit to show, as one integer
   xor r14d, r14d                  ; negative?
   cmp qword [rbx], 0
   jge .digits                     ; the sign bit
@@ -406,7 +439,7 @@ PROC number_styled, 64
 .digits:                          ; backwards into LOC + 48
   lea rdi, [LOC + 48]
   xor ecx, ecx                    ; digits written
-  cmp r12d, 3
+  cmp r15d, FMT_PERCENT
   jne .next
   dec rdi
   mov byte [rdi], '%'
@@ -418,19 +451,24 @@ PROC number_styled, 64
   dec rdi
   mov [rdi], dl
   inc ecx
-  cmp r12d, 1
-  jne .grouping
-  cmp ecx, 2
-  jne .more
+  test r12d, r12d
+  jz .whole
+  cmp ecx, r12d
+  jne .whole
   dec rdi
   mov byte [rdi], '.'
-  jmp .next
-.grouping:
-  cmp r12d, 2
+.whole:
+  cmp ecx, r12d
+  jbe .more                       ; still in the fraction (a leading zero follows)
+  cmp r15d, FMT_GROUPED
+  je .group
+  cmp r15d, FMT_CURRENCY
   jne .more
+.group:
   test rax, rax
   jz .more
   mov r9d, ecx
+  sub r9d, r12d                   ; digits of the integer part so far
   imul r9d, r9d, 0xAAAB           ; divisible by three?
   cmp r9w, 0x5555
   ja .next
@@ -440,11 +478,14 @@ PROC number_styled, 64
 .more:
   test rax, rax
   jnz .next
-  cmp r12d, 1                     ; "0.00" keeps a digit before the point
-  jne .signed
-  cmp ecx, 3
-  jb .next
+  cmp ecx, r12d                   ; "0.00" keeps a digit before the point
+  jbe .next
 .signed:
+  cmp r15d, FMT_CURRENCY
+  jne .minus
+  dec rdi
+  mov byte [rdi], '$'
+.minus:
   test r14d, r14d
   jz .copy
   dec rdi
@@ -457,6 +498,127 @@ PROC number_styled, 64
   mov rdi, r13
   rep movsb
   EPILOG
+.date:                            ; serial days: 1 is 1900-01-01
+  movsd xmm0, [rbx]
+  xorps xmm1, xmm1
+  ucomisd xmm0, xmm1
+  jp .general
+  jbe .general                    ; 0, negative
+  cvttsd2si rax, xmm0
+  cmp rax, 2958465                ; 9999-12-31 (the time of day does not count)
+  ja .general
+  cmp rax, 60
+  je .general                     ; the day 1900 never had
+  mov rdx, 25569                  ; days from 1900 to 1970, counting that day
+  jae .counted
+  mov rdx, 25568
+.counted:
+  sub rax, rdx                    ; days since 1970-01-01
+  add rax, 719468                 ; since 0000-03-01
+  mov rcx, rax
+  xor edx, edx
+  mov r8d, 146097
+  div r8                          ; era
+  mov r9, rax
+  imul rax, rax, 146097
+  sub rcx, rax                    ; day of the era
+  mov rax, rcx                    ; year of the era
+  mov r8d, 1460
+  xor edx, edx
+  div r8
+  mov r10, rcx
+  sub r10, rax
+  mov rax, rcx
+  mov r8d, 36524
+  xor edx, edx
+  div r8
+  add r10, rax
+  mov rax, rcx
+  mov r8d, 146096
+  xor edx, edx
+  div r8
+  sub r10, rax
+  mov rax, r10
+  mov r8d, 365
+  xor edx, edx
+  div r8
+  mov r10, rax                    ; yoe
+  imul rax, r9, 400
+  add rax, r10                    ; year
+  mov r11, rax
+  mov rax, r10                    ; day of the year (from March)
+  mov r8d, 100
+  xor edx, edx
+  div r8
+  mov r8, rax                     ; yoe / 100
+  mov rax, r10
+  imul rax, rax, 365
+  mov rdx, r10
+  shr rdx, 2
+  add rax, rdx
+  sub rax, r8
+  sub rcx, rax                    ; doy
+  lea rax, [rcx * 4 + rcx + 2]
+  xor edx, edx
+  mov r8d, 153
+  div r8                          ; month from March, 0..11
+  mov r9, rax
+  imul rax, rax, 153
+  add rax, 2
+  xor edx, edx
+  mov r8d, 5
+  div r8
+  sub rcx, rax
+  inc rcx                         ; day
+  lea r10, [r9 + 3]               ; month
+  cmp r9, 10
+  jb .month
+  lea r10, [r9 - 9]
+  inc r11                         ; January and February belong to the next year
+.month:
+  mov rdi, r13
+  mov rax, rcx
+  call .two
+  mov byte [rdi], '/'
+  inc rdi
+  mov rax, r10
+  call .two
+  mov byte [rdi], '/'
+  inc rdi
+  mov rax, r11
+  xor edx, edx
+  mov r8d, 1000
+  div r8
+  add al, '0'
+  mov [rdi], al
+  mov eax, edx
+  xor edx, edx
+  mov r8d, 100
+  div r8
+  add al, '0'
+  mov [rdi + 1], al
+  mov eax, edx
+  xor edx, edx
+  mov r8d, 10
+  div r8
+  add al, '0'
+  add dl, '0'
+  mov [rdi + 2], al
+  mov [rdi + 3], dl
+  add rdi, 4
+  mov rax, rdi
+  sub rax, r13
+  EPILOG
+.two:                             ; rax=0..99 -> two digits at rdi
+  xor edx, edx
+  mov r8d, 10
+  div r8
+  add al, '0'
+  add dl, '0'
+  mov [rdi], al
+  mov [rdi + 1], dl
+  add rdi, 2
+  ret
 .general:
   mov rdi, rbx
   mov rsi, r13

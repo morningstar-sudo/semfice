@@ -63,8 +63,8 @@
 %define CS_ALIGN   0x0C           ; 0 by type, 1 left, 2 centre, 3 right
 %define CS_COLOUR  0x70           ; text colour 0..7
 %define CS_FILL    0x380          ; background 0 (none)..7
-%define CS_FORMAT  0xC00          ; 0 general, 1 0.00, 2 #,##0, 3 0%
-%define CS_ALL     0xFFF
+%define CS_FORMAT  0x3FC00        ; bits 10..17: see number_styled (kind, digits)
+%define CS_ALL     0x3FFFF
 
 ; formula record
 %define F_ROW      0

@@ -2700,6 +2700,57 @@ ENDPROC paste
 ; fill_down(): the first selected row into the rows below it
 %include "apps/excel/sort.inc"
 
+; more_decimals(edi=+1 or -1): one digit more or fewer after the point in the
+; format of the cursor's cell, for the whole selection
+PROC more_decimals
+  mov r12d, edi
+  mov rdi, [sheet]
+  mov esi, [cur_row]
+  mov edx, [cur_col]
+  call sheet_style
+  and eax, CS_FORMAT
+  shr eax, 10
+  mov ecx, eax
+  and ecx, 15                     ; kind
+  cmp ecx, 5
+  jae .done                       ; dates have no digits to change
+  test ecx, ecx
+  jnz .have_kind
+  mov ecx, 1                      ; general numbers become fixed ones
+  mov edx, 1                      ; (a digit more than none, from 0 digits)
+  jmp .digits
+.have_kind:
+  mov edx, eax
+  shr edx, 4
+  and edx, 15                     ; digits + 1, or 0 for the usual
+  jnz .digits
+  mov edx, 1                      ; the usual digits
+  cmp ecx, 1
+  je .usual_two
+  cmp ecx, 4
+  jne .digits
+.usual_two:
+  mov edx, 3
+.digits:
+  add edx, r12d
+  cmp edx, 1
+  jge .least_ok
+  mov edx, 1                      ; no digits is the least
+.least_ok:
+  cmp edx, 9
+  jle .most_ok
+  mov edx, 9                      ; eight is the most
+.most_ok:
+  shl edx, 4
+  or edx, ecx
+  shl edx, 10
+  mov esi, edx
+  mov edi, CS_FORMAT
+  call apply_style
+.done:
+  EPILOG
+ENDPROC more_decimals
+
 PROC fill_down, 32
   lea rdi, [LOC]
   call selection
@@ -3177,6 +3228,10 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
   ON CMD_RIGHT, .right
+  ON CMD_CURRENCY, .currency
+  ON CMD_DATE_FMT, .date_format
+  ON CMD_DEC_MORE, .decimals_more
+  ON CMD_DEC_LESS, .decimals_less
   mov eax, ebx
   sub eax, CMD_FMT
   cmp eax, 4
@@ -3247,6 +3302,20 @@ PROC command                      ; edi=CMD_* or tab
 .align:
   mov edi, CS_ALIGN
   call apply_style
+  EPILOG
+.currency:
+  mov eax, 4                      ; kinds are in doc/number.asm
+  jmp .format
+.date_format:
+  mov eax, 5
+  jmp .format
+.decimals_more:
+  mov edi, 1
+  call more_decimals
+  EPILOG
+.decimals_less:
+  mov edi, -1
+  call more_decimals
   EPILOG
 .format:
   shl eax, 10

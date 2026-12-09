@@ -72,6 +72,10 @@
 %define CMD_PICTURE    81          ; Word: insert a picture
 %define CMD_CANCEL_EDIT 82         ; Excel formula bar: cancel, accept
 %define CMD_ACCEPT_EDIT 83
+%define CMD_CURRENCY   84          ; Excel number formats
+%define CMD_DATE_FMT   85
+%define CMD_DEC_MORE   86
+%define CMD_DEC_LESS   87
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
