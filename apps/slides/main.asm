@@ -154,7 +154,11 @@ extern g_palette
 ; slide: count, objects
 %define S_COUNT  0
 %define S_OBJ    8
-%define S_SIZE   (8 + MAX_OBJECTS * O_SIZE)
+%define S_NLEN   (8 + MAX_OBJECTS * O_SIZE)      ; speaker notes: length, then the bytes
+%define S_NOTE   (S_NLEN + 8)
+%define NOTE_MAX 1000
+%define NOTES_H  60                                ; the notes area below the slide
+%define S_SIZE   (S_NOTE + NOTE_MAX)
 
 %define KIND_OTHER   0
 %define KIND_TYPING  1
@@ -218,6 +222,8 @@ s_nopicture: db "Not a picture that can be inserted (BMP 24 or 32 bit, PNG or JP
 c_dash_o:    db "-o", 0
 s_exported:  db "Exported the PDF next to the file", 0
 s_savefirst: db "Save the presentation first", 0
+s_notes_prompt: db "Click to add notes", 0
+m_notes:     db "Notes: ", 0
 e_open:      db "slides: cannot read that presentation", 10, 0
 e_write:     db "slides: cannot write the file", 10, 0
 e_usage:     db "usage: slides outline FILE | render FILE OUT.bmp [N]", 10, 0
@@ -239,6 +245,8 @@ presenting:  resd 1
 dirty:       resd 1
 quitting:    resd 1
 caret_off:   resd 1               ; blink phase: 1 while hidden
+notes_focus: resd 1               ; typing goes to the speaker notes
+load_end:    resq 1
 pending:     resd 1
 drag:        resd 1
 drag_x:      resd 1               ; slide units where the drag started
@@ -606,6 +614,8 @@ ENDPROC pick_picture
 ; serialize() -> rax=image (heap), rdx=length
 PROC serialize, 16
   mov r15d, 12                    ; size
+  mov dword [LOC + 8], 0          ; bytes the notes of every slide take
+  mov dword [LOC + 12], 0         ; and whether any has text
   xor r12d, r12d
 .count_slide:
   cmp r12d, [deck_count]
@@ -636,9 +646,18 @@ PROC serialize, 16
   inc r14d
   jmp .count_object
 .counted:
+  mov eax, [r13 + S_NLEN]
+  add [LOC + 8], eax
+  add dword [LOC + 8], 4
+  or [LOC + 12], eax
   inc r12d
   jmp .count_slide
 .allocate:
+  cmp dword [LOC + 12], 0
+  je .no_notes_room
+  mov eax, [LOC + 8]
+  lea r15, [r15 + rax + 8]
+.no_notes_room:
   mov rdi, r15
   call heap_alloc
   test rax, rax
@@ -707,6 +726,28 @@ PROC serialize, 16
   inc r12d
   jmp .slide
 .done:
+  cmp dword [LOC + 12], 0
+  je .finished
+  mov dword [rbx], "NOTE"
+  mov eax, [LOC + 8]
+  mov [rbx + 4], eax
+  add rbx, 8
+  xor r12d, r12d
+.note_slide:
+  cmp r12d, [deck_count]
+  jae .finished
+  lea rax, [deck]
+  mov r13, [rax + r12 * 8]
+  mov ecx, [r13 + S_NLEN]
+  mov [rbx], ecx
+  add rbx, 4
+  lea rsi, [r13 + S_NOTE]
+  mov rdi, rbx
+  rep movsb
+  mov rbx, rdi
+  inc r12d
+  jmp .note_slide
+.finished:
   mov rax, [LOC]
   mov rdx, rbx
   sub rdx, rax
@@ -730,6 +771,7 @@ PROC check_image, 16
   jz .bad
   cmp r13d, MAX_SLIDES
   ja .bad
+  mov [LOC + 8], r13d
   add rbx, 12
   mov dword [LOC], 0
 .slide:
@@ -812,7 +854,43 @@ PROC check_image, 16
   dec r13d
   jnz .slide
   cmp rbx, r12
+  je .sound
+  lea rax, [rbx + 8]              ; the speaker notes, which end the file
+  cmp rax, r12
+  ja .bad
+  cmp dword [rbx], "NOTE"
   jne .bad
+  mov eax, [rbx + 4]
+  lea rcx, [rbx + rax + 8]
+  cmp rcx, r12
+  jne .bad
+  add rbx, 8
+  mov r13d, [LOC + 8]
+.note:
+  test r13d, r13d
+  jz .notes_done
+  lea rax, [rbx + 4]
+  cmp rax, r12
+  ja .bad
+  mov r15d, [rbx]
+  cmp r15d, NOTE_MAX
+  ja .bad
+  add rbx, 4
+  lea rax, [rbx + r15]
+  cmp rax, r12
+  ja .bad
+  mov rdi, rbx
+  mov rsi, r15
+  call utf8_count
+  cmp rax, -1
+  je .bad
+  add rbx, r15
+  dec r13d
+  jmp .note
+.notes_done:
+  cmp rbx, r12
+  jne .bad
+.sound:
   mov eax, 1
   EPILOG
 .bad:
@@ -824,6 +902,8 @@ ENDPROC check_image
 PROC deserialize
   mov r12, rdi
   mov r13, rsi
+  lea rax, [rdi + rsi]
+  mov [load_end], rax
   call check_image
   test eax, eax
   jz .done
@@ -885,6 +965,26 @@ PROC deserialize
   dec r15d
   jmp .object
 .loaded:
+  mov rax, [load_end]
+  cmp rbx, rax
+  jae .notes_loaded
+  add rbx, 8                      ; the notes: a length and the bytes for each slide
+  xor r15d, r15d
+.note_slide:
+  cmp r15d, [deck_count]
+  jae .notes_loaded
+  lea rax, [deck]
+  mov rdx, [rax + r15 * 8]
+  mov ecx, [rbx]
+  mov [rdx + S_NLEN], ecx
+  add rbx, 4
+  lea rdi, [rdx + S_NOTE]
+  mov rsi, rbx
+  add rbx, rcx
+  rep movsb
+  inc r15d
+  jmp .note_slide
+.notes_loaded:
   mov eax, [current]              ; stay on the same slide if it exists
   mov ecx, [deck_count]
   dec ecx
@@ -1207,7 +1307,7 @@ PROC duplicate_slide, 16
   xor r14d, r14d
 .object:
   cmp r14d, [r12 + S_COUNT]
-  jae .done
+  jae .copy_notes
   mov eax, r14d
   shl eax, 5
   lea rbx, [r12 + rax + S_OBJ]
@@ -1236,6 +1336,13 @@ PROC duplicate_slide, 16
 .next:
   inc r14d
   jmp .object
+.copy_notes:
+  mov eax, [r12 + S_NLEN]
+  mov [r13 + S_NLEN], eax
+  lea rsi, [r12 + S_NOTE]
+  lea rdi, [r13 + S_NOTE]
+  mov ecx, NOTE_MAX
+  rep movsb
 .done:
   EPILOG
 ENDPROC duplicate_slide
@@ -1404,7 +1511,13 @@ PROC type_char, 16
   test eax, eax
   jnz .done
   cmp dword [presenting], 0
+  jne .presenting_char
+  cmp dword [notes_focus], 0
   je .editing
+  mov edi, r12d
+  call notes_char
+  EPILOG
+.presenting_char:
   cmp r12d, ' '
   jne .done
   mov edi, [current]
@@ -2163,6 +2276,16 @@ PROC key
   call ui_backstage_key
   test eax, eax
   jnz .done
+  cmp dword [notes_focus], 0
+  je .not_in_notes
+  cmp dword [presenting], 0
+  jne .not_in_notes
+  mov edi, r12d
+  mov esi, r13d
+  call notes_key
+  test eax, eax
+  jnz .done
+.not_in_notes:
   cmp dword [presenting], 0
   jne .showing
   mov dword [nkeys], 0
@@ -2413,11 +2536,11 @@ PROC geometry
   mov eax, [view_w]
   sub eax, PANEL_W + 24
   mov ecx, [view_h]
-  sub ecx, RIBBON_H + STATUS_H + 24
+  sub ecx, RIBBON_H + STATUS_H + 24 + NOTES_H
   mov ebx, PANEL_W
   mov r12d, RIBBON_H
   mov r13d, [view_h]
-  sub r13d, RIBBON_H + STATUS_H   ; height of the area
+  sub r13d, RIBBON_H + STATUS_H + NOTES_H   ; height of the area
   mov r14d, [view_w]
   sub r14d, PANEL_W               ; width of the area
   jmp .fit
@@ -2609,6 +2732,22 @@ PROC pointer_down, 16
   call command
   EPILOG
 .not_status:
+  mov dword [notes_focus], 0
+  mov eax, [view_h]
+  sub eax, STATUS_H + NOTES_H
+  cmp r13d, eax
+  jl .not_notes
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r13d, eax
+  jge .not_notes
+  cmp r12d, PANEL_W
+  jl .not_notes
+  mov dword [notes_focus], 1      ; the notes area
+  mov dword [selected], -1
+  call leave_text
+  EPILOG
+.not_notes:
   cmp r13d, RIBBON_H
   jge .below
   xor edi, edi
@@ -3564,6 +3703,228 @@ PROC thumb_number
   EPILOG
 ENDPROC thumb_number
 
+; draw_notes(): the speaker notes of the slide, below it (the last three lines)
+PROC draw_notes, 64
+  %define N_TOP  LOC
+  %define N_LINE LOC + 4
+  mov eax, [view_h]
+  sub eax, STATUS_H + NOTES_H
+  mov [N_TOP], eax
+  mov rdi, [cmds]
+  mov esi, PANEL_W
+  mov edx, eax
+  mov ecx, [view_w]
+  sub ecx, PANEL_W
+  mov r8d, NOTES_H
+  mov r9d, [g_tokens + TK_PAPER * 4]
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, PANEL_W
+  mov edx, [N_TOP]
+  mov ecx, [view_w]
+  sub ecx, PANEL_W
+  mov r8d, 1
+  mov r9d, [g_tokens + TK_BORDER * 4]
+  call cmd_rect
+  mov rdi, [cmds]
+  mov esi, 13
+  call cmd_font_size
+  call cur_slide
+  mov r12, rax
+  mov r13d, [r12 + S_NLEN]
+  test r13d, r13d
+  jnz .has_text
+  cmp dword [notes_focus], 0
+  jne .caret_only
+  lea rcx, [s_notes_prompt]       ; "Click to add notes"
+  mov r8d, 18
+  mov rdi, [cmds]
+  mov esi, PANEL_W + 8
+  mov edx, [N_TOP]
+  add edx, 20
+  mov r9d, [g_tokens + TK_MUTED * 4]
+  call cmd_text
+  EPILOG
+.caret_only:
+  xor r14d, r14d                  ; no line yet
+  mov r15d, PANEL_W + 8
+  jmp .caret
+.has_text:
+  lea rbx, [r12 + S_NOTE]
+  xor ecx, ecx                    ; lines in all
+  xor eax, eax
+.count:
+  cmp eax, r13d
+  jae .counted
+  cmp byte [rbx + rax], 10
+  jne .c_next
+  inc ecx
+.c_next:
+  inc eax
+  jmp .count
+.counted:
+  xor r14d, r14d                  ; the first line to show
+  cmp ecx, 2
+  jbe .from
+  lea r14d, [rcx - 2]
+.from:
+  xor r15d, r15d                  ; position
+  xor ecx, ecx                    ; the line number
+  mov dword [N_LINE], 0           ; row on screen
+.line:
+  cmp r15d, r13d
+  ja .drawn
+  mov eax, r15d                   ; this line ends at a newline or the end
+.find_end:
+  cmp eax, r13d
+  jae .end_found
+  cmp byte [rbx + rax], 10
+  je .end_found
+  inc eax
+  jmp .find_end
+.end_found:
+  mov edx, eax
+  sub edx, r15d                   ; its length
+  cmp ecx, r14d
+  jb .skip
+  mov [LOC + 8], eax              ; (a push would move LOC)
+  mov [LOC + 12], ecx
+  mov [LOC + 16], edx
+  mov rdi, [cmds]
+  mov esi, PANEL_W + 8
+  mov eax, [N_LINE]
+  imul eax, eax, 17
+  add eax, [N_TOP]
+  add eax, 17
+  mov edx, eax
+  lea rcx, [rbx + r15]
+  mov r8d, [LOC + 16]
+  mov r9d, [g_tokens + TK_INK * 4]
+  call cmd_text
+  mov eax, [LOC + 8]
+  mov ecx, [LOC + 12]
+  inc dword [N_LINE]
+.skip:
+  mov r15d, eax
+  inc r15d
+  inc ecx
+  jmp .line
+.drawn:
+  ; the caret after the last line
+  dec dword [N_LINE]
+  mov eax, [N_LINE]
+  mov r14d, eax
+  mov eax, r13d                   ; where the last line starts
+.back:
+  test eax, eax
+  jz .last_start
+  cmp byte [rbx + rax - 1], 10
+  je .last_start
+  dec eax
+  jmp .back
+.last_start:
+  lea rdi, [rbx + rax]
+  mov esi, r13d
+  sub esi, eax
+  mov edx, 13
+  call text_measure
+  lea r15d, [rax + PANEL_W + 8]
+.caret:
+  cmp dword [notes_focus], 0
+  je .done
+  cmp dword [caret_off], 0
+  jne .done
+  mov eax, r14d
+  imul eax, eax, 17
+  add eax, [N_TOP]
+  add eax, 5
+  mov rdi, [cmds]
+  mov esi, r15d
+  mov edx, eax
+  mov ecx, 2
+  mov r8d, 15
+  mov r9d, [g_tokens + TK_ACCENT * 4]
+  call cmd_rect
+.done:
+  EPILOG
+ENDPROC draw_notes
+
+; notes_key(edi=key, esi=modifiers) -> eax=1 if the notes used it up
+PROC notes_key
+  mov r12d, edi
+  test esi, MOD_CTRL
+  jnz .pass
+  cmp r12d, K_ESCAPE
+  jne .not_escape
+  mov dword [notes_focus], 0
+  jmp .used
+.not_escape:
+  cmp r12d, K_BACK
+  jne .not_back
+  call cur_slide
+  mov rbx, rax
+  mov ecx, [rbx + S_NLEN]
+  test ecx, ecx
+  jz .used
+  mov edi, KIND_TYPING
+  call checkpoint
+.back_one:
+  mov ecx, [rbx + S_NLEN]
+  dec ecx
+  mov [rbx + S_NLEN], ecx
+  jz .used
+  mov al, [rbx + S_NOTE + rcx]
+  and al, 0xC0
+  cmp al, 0x80                    ; a continuation byte: take the rest of the character
+  je .back_one
+  jmp .used
+.not_back:
+  cmp r12d, K_ENTER
+  jne .others
+  mov edi, 10
+  call notes_char
+  jmp .used
+.others:
+  cmp r12d, 0x100                 ; the other special keys do nothing here
+  jae .used
+.pass:
+  xor eax, eax
+  EPILOG
+.used:
+  mov eax, 1
+  EPILOG
+ENDPROC notes_key
+
+; notes_char(edi=code point): one more character at the end of the notes
+PROC notes_char, 16
+  mov r12d, edi
+  cmp r12d, 10
+  je .ok
+  cmp r12d, 32
+  jb .done
+.ok:
+  mov edi, r12d
+  lea rsi, [LOC]
+  call utf8_encode                ; eax=length
+  mov r13d, eax
+  call cur_slide
+  mov rbx, rax
+  mov eax, [rbx + S_NLEN]
+  add rax, r13
+  cmp rax, NOTE_MAX
+  ja .done
+  mov edi, KIND_TYPING
+  call checkpoint
+  mov eax, [rbx + S_NLEN]
+  lea rdi, [rbx + S_NOTE + rax]
+  lea rsi, [LOC]
+  mov rcx, r13
+  rep movsb
+  add [rbx + S_NLEN], r13d
+.done:
+  EPILOG
+ENDPROC notes_char
+
 PROC draw_ime_button
   mov rdi, [cmds]
   mov esi, [view_w]
@@ -3749,6 +4110,7 @@ PROC redraw
   mov esi, [view_w]
   call ui_ribbon
   call draw_status
+  call draw_notes
   call draw_ime_button
   mov rdi, [cmds]
   mov esi, [view_w]
@@ -3854,6 +4216,20 @@ PROC print_outline
   inc r13d
   jmp .object
 .next_slide:
+  call cur_slide
+  mov r14d, [rax + S_NLEN]
+  test r14d, r14d
+  jz .no_notes
+  lea rdi, [m_notes]
+  call print_line
+  call cur_slide
+  lea rdi, [rax + S_NOTE]
+  mov esi, r14d
+  call pal_print
+  lea rdi, [number]
+  mov word [rdi], 10
+  call print_line
+.no_notes:
   inc r12d
   jmp .slide
 .done:

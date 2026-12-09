@@ -25,7 +25,7 @@ def ctrl(letter):
 
 def screen(x, y):
     """Pixels of the slide point (x, y)."""
-    return round(172 + x * 776 / 960), round(130 + y * 776 / 960)
+    return round(172 + x * 776 / 960), round(100 + y * 776 / 960)
 
 
 def pointer(code, px, py):

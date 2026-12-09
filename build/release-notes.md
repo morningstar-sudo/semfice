@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` speaker notes:** an area below the slide (click it and type; up to 1000 bytes a slide;
+no Telex in it yet). Saved at the end of the `.asld`, copied when a slide is duplicated, shown by
+`slides outline`. Decks with notes cannot be opened by earlier versions.
+
 **`word`:** a Size list on Home (12 to 44 pixels) for the selection or the next typing.
 
 **`excel` cells:** underline and borders (Format tab). Files that use them cannot be opened by
