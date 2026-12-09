@@ -62,7 +62,7 @@ def test_each_tab_offers_its_commands(ui):
     ui.of_ui_set_tab(1)
     assert set(buttons(ui)) == tabs                            # the backstage is its own panel
     ui.of_ui_set_tab(2)
-    assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28, 31, 72, 73, 74, 75, 124}
+    assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28, 31, 72, 73, 74, 75, 124, 125, 126}
     ui.of_ui_set_tab(3)
     assert set(buttons(ui)) == tabs | {20, 21, 22, 23, 24, 25, 26, 29, 30} | set(range(32, 40))
     ui.of_ui_set_tab(0)

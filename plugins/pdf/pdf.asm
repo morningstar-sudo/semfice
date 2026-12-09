@@ -225,6 +225,9 @@ ps_name:    resb 112
 ps_other:   resb 112            ; the name of another face, to tell two apart
 setup:      resd 1                ; paper + 2 * margins, for export_text
 numbers:    resd 1                ; 1: the number of each page, at the foot
+head_text:  resb 208              ; the text over every page, and under it (UTF-8), "" for none
+foot_text:  resb 208
+page_text:  resb 16
 margin:     resd 1                ; in points
 margin_m:   resd 1                ; in thousandths
 width_m:    resd 1                ; room between the margins, in thousandths
@@ -852,6 +855,7 @@ PROC pdf_picture, 48
   mov rdx, [body + B_LEN]
   mov [rcx + rax * 8], rdx
   inc qword [page_count]
+  call page_header_start
   mov eax, [page_h]
   sub eax, [margin]
   mov [ypos], eax
@@ -958,6 +962,7 @@ PROC flush_line
   mov rdx, [body + B_LEN]
   mov [rcx + rax * 8], rdx
   inc qword [page_count]
+  call page_header_start
   mov eax, [page_h]
   sub eax, [margin]
   mov [ypos], eax
@@ -1088,82 +1093,95 @@ PROC begin_paragraph, 32
   EPILOG
 ENDPROC begin_paragraph
 
-; page_number_done(): the number of the page that is full or last, at its foot
-PROC page_number_done, 64
-  cmp dword [numbers], 0
+; emit_mark(rdi=UTF-8 text, esi=baseline in points, edx=0 centred, 1 at the right margin,
+; 2 at the left margin): a line of ten point text into the page contents
+PROC emit_mark, 288
+  mov r12, rdi
+  mov r13d, esi
+  mov r14d, edx
+  cmp byte [rdi], 0
   je .done
-  mov r12, [page_count]
-  test r12, r12
-  jz .done
   lea rcx, [fonts]
   mov rbx, [rcx]                  ; the first face: the regular one
   test rbx, rbx
   jz .done
-  ; the digits, most significant first, in LOC .. LOC + 11
-  lea r9, [LOC + 24]
-  xor r13d, r13d
-  mov rax, r12
-  mov ecx, 10
-.digit:
-  xor edx, edx
-  div rcx
-  add dl, '0'
-  mov [r9 + r13], dl
-  inc r13d
-  test rax, rax
-  jnz .digit
-  ; r13d digits, in reverse. Their glyphs and their width
-  xor r14d, r14d                  ; width, thousandths of a point
-  xor r15d, r15d
-.glyph:
-  cmp r15d, r13d
+  mov rdi, r12                    ; its length
+  xor ecx, ecx
+.length:
+  cmp byte [rdi + rcx], 0
+  je .have_length
+  inc ecx
+  jmp .length
+.have_length:
+  lea r15, [r12 + rcx]            ; end
+  xor eax, eax
+  mov [LOC + 256], eax            ; glyphs so far
+  mov [LOC + 260], eax            ; width so far, thousandths of a point
+.char:
+  cmp r12, r15
   jae .measured
-  mov eax, r13d
-  sub eax, r15d
-  dec eax
-  lea r9, [LOC + 24]
-  movzx esi, byte [r9 + rax]      ; the digit that comes at this place
-  mov [LOC + 40], esi
+  cmp dword [LOC + 256], 100
+  jae .measured
+  mov rdi, r12
+  mov rsi, r15
+  call utf8_next
+  add r12, rdx
+  cmp eax, 32
+  jb .char
+  mov [LOC + 264], eax            ; code point
   mov rdi, rbx
+  mov esi, eax
   call font_glyph_index
   and eax, 0xFFFF
-  mov [LOC + 44], eax
-  lea rcx, [LOC]
-  mov [rcx + r15 * 2], ax
+  mov [LOC + 268], eax            ; glyph
+  mov ecx, [LOC + 256]
+  lea rdx, [LOC]
+  mov [rdx + rcx * 2], ax
+  inc dword [LOC + 256]
   mov rdi, rbx
   mov esi, eax
   call font_advance
-  imul eax, eax, 10 * 1000        ; the page number is 10 points
+  imul eax, eax, 10 * 1000        ; ten points
   xor edx, edx
   mov ecx, [rbx + F_UPEM]
   div rcx
-  add r14d, eax
+  add [LOC + 260], eax
   lea rax, [present]
   mov dword [rax], 1
-  mov ecx, [LOC + 44]
+  mov ecx, [LOC + 268]
   test ecx, ecx
-  jz .next
+  jz .char
   lea rax, [used]
   mov rax, [rax]
-  mov edx, [LOC + 40]
+  mov edx, [LOC + 264]
   inc edx
   mov [rax + rcx * 4], edx
-.next:
-  inc r15d
-  jmp .glyph
+  jmp .char
 .measured:
-  PUT body, t_mark
-  mov eax, [page_w]
+  cmp dword [LOC + 256], 0
+  je .done
+  mov eax, [page_w]               ; where it starts
   imul eax, eax, 1000
-  sub eax, r14d
+  sub eax, [LOC + 260]
+  cmp r14d, 1
+  je .at_right
+  cmp r14d, 2
+  je .at_left
   shr eax, 1
-  mov esi, eax
+  jmp .have_x
+.at_right:
+  sub eax, [margin_m]
+  jmp .have_x
+.at_left:
+  mov eax, [margin_m]
+.have_x:
+  mov r14d, eax
+  PUT body, t_mark
+  mov esi, r14d
   lea rdi, [body]
   call putm
   PUT body, t_space
-  mov eax, [margin]
-  shr eax, 1
-  NUM body, rax
+  NUM body, r13
   PUT body, t_td
   PUT body, c0
   PUT body, t_res_f
@@ -1174,7 +1192,7 @@ PROC page_number_done, 64
   PUT body, t_tf
   xor r15d, r15d
 .hex:
-  cmp r15d, r13d
+  cmp r15d, [LOC + 256]
   jae .shown
   lea rcx, [LOC]
   movzx esi, word [rcx + r15 * 2]
@@ -1187,7 +1205,48 @@ PROC page_number_done, 64
   PUT body, t_et
 .done:
   EPILOG
+ENDPROC emit_mark
+
+; page_number_done(): the foot of the page that is full or last: its text, then its number
+PROC page_number_done
+  mov r12, [page_count]
+  test r12, r12
+  jz .done
+  mov esi, [margin]
+  shr esi, 1
+  lea rdi, [foot_text]
+  xor edx, edx
+  call emit_mark
+  cmp dword [numbers], 0
+  je .done
+  lea rdi, [page_text]            ; the number, as text
+  mov rsi, r12
+  call fmt_dec
+  mov byte [rax], 0
+  mov esi, [margin]
+  shr esi, 1
+  lea rdi, [page_text]
+  xor edx, edx
+  cmp byte [foot_text], 0
+  je .centred
+  mov edx, 1                      ; beside a footer: at the right
+.centred:
+  call emit_mark
+.done:
+  EPILOG
 ENDPROC page_number_done
+
+; page_header_start(): the text over the page that has just begun
+PROC page_header_start
+  mov esi, [page_h]
+  mov eax, [margin]
+  shr eax, 1
+  sub esi, eax
+  lea rdi, [head_text]
+  xor edx, edx
+  call emit_mark
+  EPILOG
+ENDPROC page_header_start
 
 ; emit_marker(edi=baseline): once, on the first line of a list item
 PROC emit_marker
@@ -1905,6 +1964,7 @@ EXPORT addin_pdf_draw, pdf_draw_call
 EXPORT addin_pdf_free, plugin_free
 EXPORT addin_pdf_page, set_page
 EXPORT addin_pdf_images, set_images
+EXPORT addin_pdf_marks, set_marks
 
 section .rodata
 a_name:    db "pdf", 0
@@ -1939,6 +1999,8 @@ LEAF plugin_init
   mov [a_api + PDF_PAGE], rax
   lea rax, [addin_pdf_images]
   mov [a_api + PDF_IMAGES], rax
+  lea rax, [addin_pdf_marks]
+  mov [a_api + PDF_MARKS], rax
   mov dword [a_info + PI_SIZE], PI_BYTES
   mov dword [a_info + PI_ABI], ADDIN_ABI
   lea rax, [a_name]
@@ -1998,6 +2060,35 @@ LEAF set_page                     ; edi=paper + 2 * margins, and above bit 16: 1
   mov [setup], eax
   shr edi, 16
   mov [numbers], edi
+  ret
+
+LEAF set_marks                    ; rdi=header, rsi=footer: UTF-8, NUL ended, or 0
+  lea r8, [head_text]
+  mov r9d, 200
+  call copy_mark
+  mov rdi, rsi
+  lea r8, [foot_text]
+  mov r9d, 200
+  call copy_mark
+  ret
+
+LEAF copy_mark                    ; rdi=text or 0, r8=where, r9d=most bytes
+  test rdi, rdi
+  jz .none
+.byte:
+  mov al, [rdi]
+  test al, al
+  jz .end
+  test r9d, r9d
+  jz .end
+  mov [r8], al
+  inc rdi
+  inc r8
+  dec r9d
+  jmp .byte
+.none:
+.end:
+  mov byte [r8], 0
   ret
 
 LEAF set_images                   ; rdi=table, esi=count

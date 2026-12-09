@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word` header and footer** (View tab, Header / Footer): a line of text over every page and under it, typed in a bar at the foot of the
+window (Enter keeps it, Esc too; an empty text takes it away). Shown in page view and in the PDF, kept in the file (`.docf` blocks `HEAD` and
+`FOOT`). With a footer the page number moves to the right. The PDF plugin gained a slot (`set_marks`). Theme and Input method are
+icon-only buttons now, to make room.
+
 **`word` page numbers** (View tab, Page numbers): the number of each page at the foot, centred, in page view and in the PDF; kept in the file
 (`.docf` block `PGNO`). Files with page numbers cannot be opened by earlier versions.
 

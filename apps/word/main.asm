@@ -135,6 +135,7 @@ extern win_set_topmost
 extern pal_ticks
 extern pal_arg
 extern fmt_dec
+extern export_set_marks
 extern picture_decode
 extern picture_check
 extern cmd_image
@@ -182,6 +183,8 @@ extern text_find
 %define BAR_CLOSED  0
 %define BAR_FIND    1
 %define BAR_REPLACE 2
+%define BAR_HEADER  3                 ; the bar edits the text over every page
+%define BAR_FOOTER  4
 %define FIELD_MAX   200
 
 ; character style, 16 bits: bold, italic, underline, size code, then the
@@ -246,6 +249,8 @@ s_noclip:   db "Clipboard has no usable text", 0
 s_cannot:   db "Cannot open that file (unreadable, or not UTF-8 text)", 0
 s_notfound: db "Not found", 0
 s_find:     db "Find:", 0
+s_head_label: db "Header:", 0
+s_foot_label: db "Footer:", 0
 s_replace:  db "Replace with:", 0
 s_accents:  db "Accents ignored (Ctrl+D)", 0
 s_empty:    db 0
@@ -407,6 +412,14 @@ bar:        resd 1
 alignb 4
 query_len:  resd 1
 repl_len:   resd 1
+head_len:   resd 1                ; the text over every page, and under it
+foot_len:   resd 1
+pend_head_len: resd 1             ; read from a file, not yet the document's
+pend_foot_len: resd 1
+head_text:  resb FIELD_MAX + MAX_KEYS * 4 + 8
+foot_text:  resb FIELD_MAX + MAX_KEYS * 4 + 8
+pend_head:  resb FIELD_MAX + 8
+pend_foot:  resb FIELD_MAX + 8
 query:      resb FIELD_MAX + MAX_KEYS * 4 + 8
 repl:       resb FIELD_MAX + MAX_KEYS * 4 + 8
 alignb 8
@@ -1831,7 +1844,19 @@ LEAF field
   lea rax, [query]
   lea rdx, [query_len]
   cmp dword [bar], BAR_REPLACE
+  je .replace
+  cmp dword [bar], BAR_HEADER
+  je .header
+  cmp dword [bar], BAR_FOOTER
   jne .done
+  lea rax, [foot_text]
+  lea rdx, [foot_len]
+  ret
+.header:
+  lea rax, [head_text]
+  lea rdx, [head_len]
+  ret
+.replace:
   lea rax, [repl]
   lea rdx, [repl_len]
 .done:
@@ -1852,6 +1877,8 @@ PROC bar_char, 16
   jne .not_tab
   mov dword [nkeys], 0
   mov eax, [bar]
+  cmp eax, BAR_REPLACE
+  ja .done                        ; a header or a footer has one field
   xor eax, BAR_FIND ^ BAR_REPLACE
   mov [bar], eax
   EPILOG
@@ -2065,11 +2092,21 @@ PROC bar_key
 .plain:
   cmp r12d, K_ESCAPE
   jne .not_escape
+  cmp dword [bar], BAR_HEADER
+  jb .close
+  mov dword [dirty], 1
+.close:
+  mov dword [bar], BAR_CLOSED
+  jmp .used
+.accept_text:
+  mov dword [dirty], 1
   mov dword [bar], BAR_CLOSED
   jmp .used
 .not_escape:
   cmp r12d, K_ENTER
   jne .not_enter
+  cmp dword [bar], BAR_HEADER
+  jae .accept_text
   cmp dword [bar], BAR_REPLACE
   je .replace
   call find_next
@@ -2723,6 +2760,19 @@ PROC export_to
   lea rdi, [img_tab]
   mov esi, [img_count]
   call export_set_images
+  mov eax, [head_len]             ; the texts end with a NUL for the plugin
+  lea rcx, [head_text]
+  mov byte [rcx + rax], 0
+  mov eax, [foot_len]
+  lea rdx, [foot_text]
+  mov byte [rdx + rax], 0
+  xor edi, edi
+  xor esi, esi
+  cmp dword [head_len], 0
+  cmovne rdi, rcx
+  cmp dword [foot_len], 0
+  cmovne rsi, rdx
+  call export_set_marks
   mov rdi, [text]
   mov rsi, [text_len]
   lea rdx, [face_files]
@@ -3185,6 +3235,8 @@ PROC load, 128
   mov dword [native], 0
   mov dword [crlf], 0
   mov [filename], r12
+  mov dword [pend_head_len], 0
+  mov dword [pend_foot_len], 0
   call open_document
   test eax, eax
   jz .failed
@@ -3827,6 +3879,18 @@ PROC extra_command
   call toggle
   jmp .done
 .not_mark:
+  cmp ebx, CMD_HEADER
+  jne .not_header
+  mov dword [bar], BAR_HEADER
+  mov dword [nkeys], 0
+  jmp .done
+.not_header:
+  cmp ebx, CMD_FOOTER
+  jne .not_footer
+  mov dword [bar], BAR_FOOTER
+  mov dword [nkeys], 0
+  jmp .done
+.not_footer:
   cmp ebx, CMD_PAGENUM
   jne .not_pagenum
   xor dword [page_numbers], 1
@@ -5403,7 +5467,7 @@ PROC build_native
 .sized:
   mov rdi, [text_len]
   imul rdi, rdi, 9                ; worst case: one run per byte
-  add rdi, 112
+  add rdi, 112 + 440              ; and the blocks after the runs
   add rdi, rax
   call heap_alloc
   test rax, rax
@@ -5453,6 +5517,28 @@ PROC build_native
   mov dword [r14 + 4], 1
   add r14, 8
 .no_numbers:
+  cmp dword [head_len], 0
+  je .no_head
+  mov dword [r14], "HEAD"
+  mov eax, [head_len]
+  mov [r14 + 4], eax
+  lea rdi, [r14 + 8]
+  lea rsi, [head_text]
+  mov ecx, eax
+  rep movsb
+  mov r14, rdi
+.no_head:
+  cmp dword [foot_len], 0
+  je .no_foot
+  mov dword [r14], "FOOT"
+  mov eax, [foot_len]
+  mov [r14 + 4], eax
+  lea rdi, [r14 + 8]
+  lea rsi, [foot_text]
+  mov ecx, eax
+  rep movsb
+  mov r14, rdi
+.no_foot:
   cmp byte [doc_font], 0
   je .no_font
   mov dword [r14], "FONT"
@@ -6090,10 +6176,25 @@ ENDPROC draw_accent_note
 
 PROC draw_bar, 16
   call draw_accent_note
+  mov ebx, 12                     ; x
+  cmp dword [bar], BAR_HEADER
+  jb .find_fields
+  lea r15, [s_head_label]         ; a header or a footer: one field
+  lea r13, [head_text]
+  mov r14d, [head_len]
+  cmp dword [bar], BAR_HEADER
+  je .head_set
+  lea r15, [s_foot_label]
+  lea r13, [foot_text]
+  mov r14d, [foot_len]
+.head_set:
+  mov eax, [bar]
+  mov [LOC], eax
+  jmp .field
+.find_fields:
   lea r15, [s_find]
   lea r13, [query]
   mov r14d, [query_len]
-  mov ebx, 12                     ; x
   mov dword [LOC], BAR_FIND
 .field:
   mov rdi, r15
@@ -6709,6 +6810,101 @@ ENDPROC blink
 %endmacro
 
 ; draw_pages(): grey around white sheets (r13d of the caller = view origin)
+; draw_mark(rdi=text, esi=its length, edx=baseline, ecx=0 centred on the page, 1 at the
+; right margin)
+PROC draw_mark
+  mov r12, rdi
+  mov r13d, esi
+  mov r14d, edx
+  mov r15d, ecx
+  mov rdi, r12
+  mov esi, r13d
+  mov edx, 14
+  call text_measure
+  mov ebx, [wrap_w]
+  test r15d, r15d
+  jnz .right
+  add ebx, [page_m]
+  add ebx, [page_m]
+  sub ebx, eax
+  shr ebx, 1
+  mov esi, [left_x]
+  sub esi, [page_m]
+  add esi, ebx
+  jmp .draw
+.right:
+  sub ebx, eax
+  mov esi, [left_x]
+  add esi, ebx
+.draw:
+  mov rdi, r12
+  mov edx, r14d
+  mov ecx, [g_tokens + TK_MUTED * 4]
+  call draw_string
+  EPILOG
+ENDPROC draw_mark
+
+; draw_page_marks(edi=top of the page on the screen, esi=its number)
+PROC draw_page_marks, 32
+  mov r12d, edi
+  mov r13d, esi
+  cmp dword [page_numbers], 0
+  jne .some
+  cmp dword [head_len], 0
+  jne .some
+  cmp dword [foot_len], 0
+  je .done
+.some:
+  mov rdi, [cmds]
+  mov esi, 14
+  call cmd_font_size
+  mov r14d, [page_m]              ; the baselines: in the margins, over the text and under it
+  shr r14d, 1
+  mov eax, [head_len]
+  test eax, eax
+  jz .no_head
+  lea rdi, [head_text]
+  mov byte [rdi + rax], 0
+  mov esi, eax
+  lea edx, [r12 + r14 + 5]
+  xor ecx, ecx
+  call draw_mark
+.no_head:
+  mov r15d, [page_h]
+  add r15d, r12d
+  sub r15d, r14d
+  add r15d, 5                     ; the baseline of the foot
+  mov eax, [foot_len]
+  test eax, eax
+  jz .no_foot
+  lea rdi, [foot_text]
+  mov byte [rdi + rax], 0
+  mov esi, eax
+  mov edx, r15d
+  xor ecx, ecx
+  call draw_mark
+.no_foot:
+  cmp dword [page_numbers], 0
+  je .done
+  mov esi, r13d
+  lea rdi, [LOC]
+  call fmt_dec
+  mov byte [rax], 0
+  lea rdx, [LOC]
+  sub rax, rdx
+  mov esi, eax
+  lea rdi, [LOC]
+  mov edx, r15d
+  xor ecx, ecx
+  cmp dword [foot_len], 0
+  je .number_centred
+  mov ecx, 1                      ; beside a footer: at the right
+.number_centred:
+  call draw_mark
+.done:
+  EPILOG
+ENDPROC draw_page_marks
+
 PROC draw_pages, 16
   call view_origin
   mov r13d, ecx
@@ -6752,46 +6948,14 @@ PROC draw_pages, 16
   add ecx, [page_m]
   mov r8d, [page_h]
   push_page
-  cmp dword [page_numbers], 0
-  je .no_number
-  mov rdi, [cmds]
-  mov esi, 14
-  call cmd_font_size
+  mov edi, r12d                   ; the head, the foot and the number of this page
+  sub edi, r13d
+  add edi, DOC_TOP
   mov eax, r12d
   xor edx, edx
   div r14d
-  inc eax                         ; this page's number
-  mov esi, eax
-  lea rdi, [LOC]
-  call fmt_dec
-  mov byte [rax], 0
-  lea rdx, [LOC]
-  sub rax, rdx
-  mov rbx, rax                    ; its length
-  lea rdi, [LOC]
-  mov rsi, rbx
-  mov edx, 14
-  call text_measure
-  mov ecx, [wrap_w]
-  add ecx, [page_m]
-  add ecx, [page_m]
-  sub ecx, eax
-  shr ecx, 1
-  mov esi, [left_x]
-  sub esi, [page_m]
-  add esi, ecx                    ; centred on the page
-  mov edx, r12d
-  sub edx, r13d
-  add edx, DOC_TOP
-  add edx, [page_h]
-  mov eax, [page_m]
-  shr eax, 1
-  sub edx, eax
-  add edx, 5                      ; the baseline, in the margin below the text
-  lea rdi, [LOC]
-  mov ecx, [g_tokens + TK_MUTED * 4]
-  call draw_string
-.no_number:
+  lea esi, [rax + 1]
+  call draw_page_marks
   add r12d, r14d
   jmp .page
 .done:
@@ -7077,6 +7241,8 @@ ENDPROC img_commit
 
 PROC open_document
   mov dword [img_new_n], 0
+  mov dword [pend_head_len], 0
+  mov dword [pend_foot_len], 0
   xor r12d, r12d                  ; data
   xor r13d, r13d                  ; length
   mov rdi, [filename]
@@ -7179,6 +7345,47 @@ PROC open_document
   add rax, 8
   jmp .block
 .not_pgno:
+  mov edx, [r12 + rax]
+  cmp edx, "HEAD"
+  je .mark
+  cmp edx, "FOOT"
+  jne .not_mark
+.mark:                            ; the text over the pages, or under them
+  mov ebx, [r12 + rax + 4]
+  test ebx, ebx
+  jz .fail
+  cmp ebx, FIELD_MAX
+  ja .fail
+  lea rdi, [rax + rbx + 8]        ; (rcx holds the run count: not to be touched)
+  cmp rdi, r13
+  ja .fail
+  push rcx
+  push rax
+  push rdx
+  lea rdi, [r12 + rax + 8]
+  mov esi, ebx
+  call utf8_count
+  cmp rax, -1
+  pop rdx
+  pop rax
+  pop rcx
+  je .fail
+  lea rdi, [pend_head]
+  lea r8, [pend_head_len]
+  cmp edx, "HEAD"
+  je .mark_copy
+  lea rdi, [pend_foot]
+  lea r8, [pend_foot_len]
+.mark_copy:
+  mov [r8], ebx
+  lea rsi, [r12 + rax + 8]
+  push rcx
+  mov ecx, ebx
+  rep movsb
+  pop rcx
+  lea rax, [rax + rbx + 8]
+  jmp .block
+.not_mark:
   cmp dword [r12 + rax], "IMGS"
   je .images
   cmp dword [r12 + rax], "FONT"
@@ -7281,6 +7488,18 @@ PROC open_document
   jz .fail
   call apply_font                 ; the family the document asks for
   call img_commit
+  mov eax, [pend_head_len]        ; the header and footer of the file are the document's now
+  mov [head_len], eax
+  lea rsi, [pend_head]
+  lea rdi, [head_text]
+  mov ecx, eax
+  rep movsb
+  mov eax, [pend_foot_len]
+  mov [foot_len], eax
+  lea rsi, [pend_foot]
+  lea rdi, [foot_text]
+  mov ecx, eax
+  rep movsb
   mov eax, 1
   EPILOG
 .fail:

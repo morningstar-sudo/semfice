@@ -35,6 +35,10 @@
 ;                          entry n - 1); an entry is 32 bytes: u64 pixels,
 ;                          u32 width, u32 height (0x00RRGGBB, top row first),
 ;                          the rest the host's own */
+;       void (*set_marks)(const char *header, const char *footer);   /* UTF-8, NUL ended, or 0 */
+;                          /* for export_text: the text over every page and the text
+;                          under it; the number of the page, with bit 16 of the
+;                          setup, goes at the foot too */
 ;   };
 %ifndef ADDIN_INC
 %define ADDIN_INC
@@ -64,7 +68,8 @@
 %define PDF_FREE     24
 %define PDF_PAGE     32
 %define PDF_IMAGES   40
-%define PDF_BYTES    48
+%define PDF_MARKS    48
+%define PDF_BYTES    56
 
 ; CCALL: call the C function in rax with up to six arguments already in
 ; rdi rsi rdx rcx r8 r9, from inside a PROC frame.

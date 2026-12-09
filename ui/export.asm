@@ -20,6 +20,8 @@ alignb 8
 host:        resb HOST_BYTES
 pdf_api:     resq 1               ; the add-in's table
 out_length:  resq 1
+text_head:   resq 1               ; the texts for the head and the foot of the next export_text
+text_foot:   resq 1
 text_images: resq 1               ; pictures for the next export_text
 text_image_n: resd 1
 
@@ -127,6 +129,13 @@ ENDPROC export_pages
 
 ; export_text(rdi=text, rsi=length, rdx=faces, rcx=styles, r8=path,
 ;             r9d=page setup) -> rax=0 on success, else a message to show
+; export_set_marks(rdi=header, rsi=footer): UTF-8 texts (NUL ended, or 0) for the head and
+; the foot of every page of the next export_text
+LEAF export_set_marks
+  mov [text_head], rdi
+  mov [text_foot], rsi
+  ret
+
 ; export_set_images(rdi=table, esi=count): the pictures of the next export_text
 LEAF export_set_images
   mov [text_images], rdi
@@ -153,6 +162,13 @@ PROC export_text, 48
   mov dword [text_image_n], 0
   mov rax, [pdf_api]
   mov rax, [rax + PDF_IMAGES]
+  CCALL
+  mov rdi, [text_head]
+  mov rsi, [text_foot]
+  mov qword [text_head], 0
+  mov qword [text_foot], 0
+  mov rax, [pdf_api]
+  mov rax, [rax + PDF_MARKS]
   CCALL
   mov rdi, rbx
   mov rsi, r12

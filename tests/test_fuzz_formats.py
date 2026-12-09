@@ -49,5 +49,7 @@ def test_presentations_with_the_new_fields(tmp_path):
 def test_documents_with_tables(tmp_path):
     text = "Name\tQ1\tQ2\nPens\t1\t2\n\t\t\nplain\n" * 5
     sample = adoc(text, [(text, 0)])
+    marked = sample + b"PGNO" + struct.pack("<I", 1) + b"HEAD" + struct.pack("<I", 6) + b"Header" + b"FOOT" + struct.pack("<I", 4) + b"Foot"
+    run_rounds(tmp_path, 26, WORD, lambda p: ["export", p, str(tmp_path / "m.pdf")], "m.docf", [marked])
     run_rounds(tmp_path, 24, WORD, lambda p: ["read", p, "--markdown"], "t.docf", [sample])
     run_rounds(tmp_path, 25, WORD, lambda p: ["export", p, str(tmp_path / "o.pdf")], "t.docf", [sample])
