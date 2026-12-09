@@ -2,6 +2,7 @@
 ;   slides [file]                 edit
 ;   slides outline FILE           the text of every slide, as Markdown
 ;   slides render FILE OUT.bmp [N]  picture of slide N (960 x 540)
+;   slides render FILE OUT.bmp --window   the whole window (800 x 600)
 ;   slides --script KEYS FILE     apply a key script without a window, save
 ; Keys: Ctrl+M new slide, Ctrl+D delete slide, PageUp/Down change slide,
 ; Ctrl+B text box, Ctrl+Q rectangle, Ctrl+L ellipse, Ctrl+Up/Down order,
@@ -183,6 +184,7 @@ j_comma:     db ',', 0
 j_close:     db ']}', 10, 0
 kinds:       db "picture", 0, "text", 0, "rect", 0, "ellipse", 0, "line", 0, "arrow", 0
 c_render:    db "render", 0
+c_window:    db "--window", 0
 c_plugin:    db "plugin", 0
 c_script:    db "--script", 0
 c_export:    db "export", 0
@@ -234,6 +236,7 @@ ox:          resd 1               ; slide on screen
 oy:          resd 1
 ow:          resd 1
 offscreen:   resd 1
+want_window: resd 1
 canvas:      resb 24
 alignb 8
 cmds:        resq 1
@@ -3507,17 +3510,30 @@ PROC render
   dec esi
   mov edi, esi
   call show_slide
-  mov edi, SLIDE_W * SLIDE_H * 4
+  mov r14d, SLIDE_W
+  mov r15d, SLIDE_H
+  mov ebx, 2
+  cmp dword [want_window], 0
+  je .sized
+  mov r14d, 800
+  mov r15d, 600
+  mov ebx, 1
+.sized:
+  mov edi, r14d
+  imul edi, r15d
+  shl edi, 2
   call heap_alloc
   test rax, rax
   jz .fail
   mov [canvas + SF_PIXELS], rax
-  mov dword [canvas + SF_W], SLIDE_W
-  mov dword [canvas + SF_H], SLIDE_H
-  mov dword [canvas + SF_STRIDE], SLIDE_W
-  mov dword [offscreen], 2
+  mov dword [canvas + SF_W], r14d
+  mov dword [canvas + SF_H], r15d
+  mov dword [canvas + SF_STRIDE], r14d
+  mov dword [offscreen], ebx
   call redraw
-  mov edi, SLIDE_W * SLIDE_H * 4 + 54
+  mov edi, r14d
+  imul edi, r15d
+  lea edi, [rdi * 4 + 54]
   call heap_alloc
   test rax, rax
   jz .fail
@@ -3901,6 +3917,10 @@ PROC app_main, 48
   call load_existing
   test eax, eax
   jz .cannot
+  mov rdi, [LOC + 32]
+  lea rsi, [c_window]
+  call str_eq
+  mov [want_window], eax
   mov rdi, [LOC + 32]
   call parse_number
   mov esi, eax

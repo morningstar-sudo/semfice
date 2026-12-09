@@ -47,12 +47,12 @@ def buttons(lib, width=800):
 
 
 def test_each_tab_offers_its_commands(ui):
-    tabs = {TAB, TAB + 1, TAB + 2, TAB + 3}
+    tabs = {TAB, TAB + 1, TAB + 2, TAB + 3, SAVE, UNDO, REDO}   # and the quick toolbar
     ui.of_ui_set_tab(0)
-    assert set(buttons(ui)) == tabs | {UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE,
+    assert set(buttons(ui)) == tabs | {CUT, COPY, PASTE, FIND, REPLACE,
                                        BOLD, ITALIC, UNDERLINE, GROW, SHRINK, 63}
     ui.of_ui_set_tab(1)
-    assert set(buttons(ui)) == tabs | {SAVE, EXPORT, 17, 18, 19}
+    assert set(buttons(ui)) == tabs | {EXPORT, 17, 18, 19}
     ui.of_ui_set_tab(2)
     assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28, 31, 72, 73, 74, 75}
     ui.of_ui_set_tab(3)
@@ -62,10 +62,11 @@ def test_each_tab_offers_its_commands(ui):
 
 def test_everything_fits_in_the_default_window(ui):
     ui.of_ui_set_tab(0)
-    assert max(x for x, _ in buttons(ui, 2000).values()) < 640
+    right = lambda: max(x for hit, (x, _) in buttons(ui, 2000).items() if hit not in (SAVE, UNDO, REDO))
+    assert right() < 640
     for tab in range(4):                                  # the window opens 800 wide
         ui.of_ui_set_tab(tab)
-        assert max(x for x, _ in buttons(ui, 2000).values()) < 790, tab
+        assert right() < 790, tab
     ui.of_ui_set_tab(0)
 
 
@@ -108,3 +109,29 @@ def test_clicking_buttons_runs_commands(ui, tmp_path):
     view = buttons(ui, 640)
     ui.of_ui_set_tab(0)
     assert text(tmp_path, press(at[TAB + 2]) + press(view[IME]) + "aa", b"") == "â"
+
+
+def test_the_quick_toolbar_is_on_every_tab_and_names_itself(ui, gfx):  # noqa: F811
+    places = set()
+    for tab in range(4):
+        ui.of_ui_set_tab(tab)
+        row = {ui.of_ui_ribbon(None, 800, x, 12): x for x in range(800 - 78, 800)}
+        places.add((row[SAVE], row[UNDO], row[REDO]))
+    ui.of_ui_set_tab(0)
+    assert len(places) == 1
+    (save, undo, redo), = places
+    assert 700 < save < undo < redo < 800
+
+    def draw(x, y):
+        pixels = (ctypes.c_uint32 * (800 * RIBBON))()
+        surf = Surface(ctypes.addressof(pixels), 800, RIBBON, 800)
+        cmds = ui.of_cmd_new()
+        ui.of_ui_ribbon(cmds, 800, x, y)
+        ui.of_gfx_execute(cmds, ctypes.byref(surf), None)
+        ui.of_cmd_free(cmds)
+        return list(pixels)
+
+    calm, over = draw(-1, -1), draw(undo, 12)
+    changed = [(k % 800, k // 800) for k in range(len(calm)) if calm[k] != over[k]]
+    assert all(y < 26 for _, y in changed)
+    assert min(x for x, _ in changed) < save - 30         # its name, beside the toolbar

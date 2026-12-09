@@ -4,6 +4,7 @@
 %include "inc/ui.inc"
 extern cmd_rect
 extern cmd_text
+extern cmd_line
 extern cmd_font_size
 extern text_measure
 extern g_tokens
@@ -15,6 +16,8 @@ extern g_fills
 %define BUTTON_Y     (TAB_H + 6)
 %define BUTTON_H     28
 %define PAD          11
+%define ICON         16
+%define QAT_W        24           ; one button of the quick access toolbar
 
 %define R_END     0
 %define R_BUTTON  1
@@ -107,7 +110,6 @@ s_export:  db "Export PDF", 0
 s_theme:   db "Light / Dark", 0
 s_ime:     db "Input method", 0
 g_clip:    db "Clipboard", 0
-g_edit:    db "Edit", 0
 g_search:  db "Search", 0
 g_file:    db "File", 0
 g_look:    db "Appearance", 0
@@ -117,6 +119,11 @@ g_typing:  db "Typing", 0
   db %1, %2
   dw %3 - strings
 %endmacro
+
+%include "ui/icons.inc"
+
+quick: db CMD_SAVE, CMD_UNDO, CMD_REDO
+quick_names: dw s_save - strings, s_undo - strings, s_redo - strings
 
 tabs:
   dw s_home - strings, s_filetab - strings, s_view - strings, s_layout - strings
@@ -142,9 +149,6 @@ home:
   ITEM R_BUTTON, CMD_SHRINK, s_shrink
   ITEM R_BUTTON, CMD_SERIF, s_serif
   ITEM R_GROUP, 0, g_font
-  ITEM R_BUTTON, CMD_UNDO, s_undo
-  ITEM R_BUTTON, CMD_REDO, s_redo
-  ITEM R_GROUP, 0, g_edit
   ITEM R_BUTTON, CMD_FIND, s_find
   ITEM R_BUTTON, CMD_REPLACE, s_replace
   ITEM R_GROUP, 0, g_search
@@ -162,9 +166,6 @@ sheet_home:
   ITEM R_BUTTON, CMD_CUT, s_cut
   ITEM R_BUTTON, CMD_COPY, s_copy
   ITEM R_GROUP, 0, g_clip
-  ITEM R_BUTTON, CMD_UNDO, s_undo
-  ITEM R_BUTTON, CMD_REDO, s_redo
-  ITEM R_GROUP, 0, g_edit
   ITEM R_BUTTON, CMD_SUM, s_sum
   ITEM R_BUTTON, CMD_FILL, s_fill
   ITEM R_GROUP, 0, g_calc
@@ -343,7 +344,11 @@ ENDPROC measure
 %define U_W     LOC + 32
 %define U_LABEL LOC + 40
 %define U_LEN   LOC + 48
-%define U_INDEX LOC + 56
+%define U_ICON  LOC + 56          ; icon of the current item, or 0
+%define U_TIP   LOC + 64          ; name to show: the pointer is on a bare icon
+%define U_TIPX  LOC + 72
+%define U_SEG   LOC + 80          ; 4 dwords for cmd_line
+%define U_COL   LOC + 96
 
 %macro RECT 5                     ; x, y, w, h, token
   mov rdi, [U_CMDS]
@@ -387,14 +392,69 @@ LEAF inside
 .no:
   ret
 
+; draw_icon(rdi=command buffer, esi=x, edx=y, rcx=operations, r8d=ink)
+PROC draw_icon, 32
+  mov rbx, rdi
+  mov r12d, esi
+  mov r13d, edx
+  mov r14, rcx
+  mov r15d, r8d
+.next:
+  movzx eax, byte [r14]
+  inc r14
+  test eax, eax
+  jz .done
+  cmp eax, 3
+  jne .shape
+  mov r15d, [g_tokens + TK_ACCENT * 4]
+  jmp .next
+.shape:
+  movzx ecx, byte [r14]
+  add ecx, r12d
+  mov [LOC], ecx
+  movzx ecx, byte [r14 + 1]
+  add ecx, r13d
+  mov [LOC + 4], ecx
+  movzx ecx, byte [r14 + 2]
+  movzx edx, byte [r14 + 3]
+  add r14, 4
+  cmp eax, 2
+  jne .line
+  mov rdi, rbx
+  mov r8d, edx
+  mov esi, [LOC]
+  mov edx, [LOC + 4]
+  mov r9d, r15d
+  call cmd_rect
+  jmp .next
+.line:
+  add ecx, r12d
+  add edx, r13d
+  mov [LOC + 8], ecx
+  mov [LOC + 12], edx
+  mov ecx, 1
+  cmp eax, 4
+  jne .thin
+  mov ecx, 2
+.thin:
+  mov rdi, rbx
+  lea rsi, [LOC]
+  mov edx, r15d
+  call cmd_line
+  jmp .next
+.done:
+  EPILOG
+ENDPROC draw_icon
+
 ; ui_ribbon(rdi=command buffer or 0, esi=width, edx=pointer x, ecx=pointer y)
 ;   -> eax=command or UI_TAB_BASE+n under the pointer, 0 if none
-PROC ui_ribbon, 64
+PROC ui_ribbon, 112
   mov [U_CMDS], rdi
   mov [U_WIDTH], esi
   mov [U_MX], edx
   mov [U_MY], ecx
   mov dword [U_HIT], 0
+  mov qword [U_TIP], 0
   cmp qword [U_CMDS], 0
   je .tabs
   RECT 0, 0, [U_WIDTH], TAB_H, TK_TABS
@@ -457,6 +517,67 @@ PROC ui_ribbon, 64
   cmp r12d, eax
   jb .tab
 
+  ; quick access toolbar at the right end of the tab row
+  mov eax, [U_WIDTH]
+  sub eax, 3 * QAT_W + 6
+  mov [U_X], eax
+  xor r12d, r12d
+.quick:
+  mov edi, [U_X]
+  mov esi, 2
+  mov edx, QAT_W
+  mov ecx, TAB_H - 4
+  mov r8d, [U_MX]
+  mov r9d, [U_MY]
+  call inside
+  mov r14d, eax
+  test eax, eax
+  jz .quick_draw
+  lea rcx, [quick]
+  movzx eax, byte [rcx + r12]
+  mov [U_HIT], eax
+.quick_draw:
+  cmp qword [U_CMDS], 0
+  je .quick_next
+  test r14d, r14d
+  jz .quick_icon
+  RECT [U_X], 2, QAT_W, TAB_H - 4, TK_HOVER
+  lea rcx, [quick_names]          ; its name, left of the toolbar
+  movzx eax, word [rcx + r12 * 2]
+  lea rdi, [strings]
+  add rdi, rax
+  mov [U_LABEL], rdi
+  mov esi, FONT_BUTTON
+  call measure
+  mov [U_LEN], rdx
+  mov ecx, [U_WIDTH]
+  sub ecx, 3 * QAT_W + 14
+  sub ecx, eax
+  mov r15d, ecx
+  LABEL r15d, 18, TK_STATUS_INK
+.quick_icon:
+  lea rcx, [quick]
+  movzx eax, byte [rcx + r12]
+  lea rcx, [icon_of]
+  movzx eax, word [rcx + rax * 2]
+  lea rcx, [icons + 1]
+  add rcx, rax
+  mov r8d, [g_tokens + TK_STATUS_INK * 4]
+  test r14d, r14d
+  jz .quick_ink
+  mov r8d, [g_tokens + TK_RIBBON_INK * 4]
+.quick_ink:
+  mov rdi, [U_CMDS]
+  mov esi, [U_X]
+  add esi, (QAT_W - ICON) / 2
+  mov edx, 5
+  call draw_icon
+.quick_next:
+  add dword [U_X], QAT_W
+  inc r12d
+  cmp r12d, 3
+  jb .quick
+
   mov dword [U_X], 8
   mov dword [U_GROUP], 8
   mov eax, [active_tab]
@@ -490,7 +611,25 @@ PROC ui_ribbon, 64
   je .group
   cmp byte [r13], R_SWATCH
   je .swatch
+  mov qword [U_ICON], 0
+  movzx ecx, byte [r13 + 1]
+  cmp ecx, ICON_COMMANDS
+  jae .plain
+  lea rdx, [icon_of]
+  movzx ecx, word [rdx + rcx * 2]
+  test ecx, ecx
+  jz .plain
+  lea rdx, [icons]
+  add rdx, rcx
+  mov [U_ICON], rdx
+  add eax, ICON + 4 + 12          ; icon, gap, label, margins
+  cmp byte [rdx], 0
+  je .sized
+  mov eax, ICON + 8
+  jmp .sized
+.plain:
   add eax, PAD * 2
+.sized:
   mov [U_W], eax
   mov edi, [U_X]
   mov esi, BUTTON_Y
@@ -515,7 +654,49 @@ PROC ui_ribbon, 64
   mov eax, [U_X]
   add eax, PAD
   mov r15d, eax
+  mov rcx, [U_ICON]
+  test rcx, rcx
+  jz .label
+  mov esi, [U_X]
+  add esi, 6
+  cmp byte [rcx], 0
+  je .icon_at
+  sub esi, 2
+.icon_at:
+  inc rcx
+  mov rdi, [U_CMDS]
+  mov edx, BUTTON_Y + (BUTTON_H - ICON) / 2
+  mov r8d, [g_tokens + TK_RIBBON_INK * 4]
+  call draw_icon
+  mov rcx, [U_ICON]
+  cmp byte [rcx], 0
+  jne .bare
+  mov eax, [U_X]
+  add eax, 6 + ICON + 4
+  mov r15d, eax
+.label:
+  cmp byte [r13 + 1], CMD_BOLD    ; B and I look like what they do
+  jne .not_bold
+  SIZE FONT_BUTTON | (1 << 16)
+.not_bold:
+  cmp byte [r13 + 1], CMD_ITALIC
+  jne .not_italic
+  SIZE FONT_BUTTON | (2 << 16)
+.not_italic:
   LABEL r15d, BUTTON_Y + 19, TK_RIBBON_INK
+  cmp byte [r13 + 1], CMD_UNDERLINE
+  jne .button_next
+  mov eax, [U_W]
+  sub eax, PAD * 2
+  mov [U_COL], eax
+  RECT r15d, BUTTON_Y + 22, [U_COL], 1, TK_RIBBON_INK
+.bare:
+  test r14d, r14d
+  jz .button_next
+  mov rax, [U_LABEL]              ; named after the others are drawn
+  mov [U_TIP], rax
+  mov eax, [U_X]
+  mov [U_TIPX], eax
 .button_next:
   mov eax, [U_W]
   add eax, 2
@@ -587,6 +768,22 @@ PROC ui_ribbon, 64
   add r13, 4
   jmp .item
 .done:
+  cmp qword [U_TIP], 0
+  je .return
+  mov rdi, [U_TIP]
+  mov [U_LABEL], rdi
+  mov esi, FONT_GROUP
+  call measure
+  mov [U_LEN], rdx
+  add eax, 8
+  mov [U_W], eax
+  SIZE FONT_GROUP
+  RECT [U_TIPX], RIBBON_H - 18, [U_W], 16, TK_HOVER
+  mov eax, [U_TIPX]
+  add eax, 4
+  mov r15d, eax
+  LABEL r15d, RIBBON_H - 6, TK_RIBBON_INK
+.return:
   mov eax, [U_HIT]
   EPILOG
 ENDPROC ui_ribbon

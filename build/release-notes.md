@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Interface (all three programs):** ribbon buttons have drawn icons, and Save,
+Undo and Redo are always at the right end of the tab row. Buttons shown as an
+icon only give their name when the pointer is on them.
+
 **Fonts:** installed OpenType fonts with CFF outlines (`.otf`) can now be
 chosen; they are embedded whole in exported PDFs. CID-keyed fonts (mostly CJK)
 and CFF2 are not supported.
