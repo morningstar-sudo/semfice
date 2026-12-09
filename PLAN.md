@@ -447,7 +447,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Slides: chiếu và file | Chiếu toàn màn hình (`Ctrl+R`), `.asld`, PDF | Phím `F5` |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%` | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền, tăng/giảm số lẻ, tiền tệ, ngày |
-| 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, phát hiện vòng | `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, fill handle |
+| 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | Fill handle |
 | ⬜ Excel: dữ liệu | | Sort A-Z/Z-A, thống kê nhanh trên thanh trạng thái |
 | 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk, PDF vừa chiều ngang |
 | 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |

@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` functions:** `COUNTA`, `AND`, `OR`, `CONCAT`, `VLOOKUP` (exact or
+sorted) and `XLOOKUP` (exact, with a value for "not found"), and the error
+`#N/A`.
+
 **`word`:** opens showing pages (white sheets on a grey desk, at 75%) with a
 ruler; drag a margin mark on it to choose narrow, normal or wide margins. The
 status bar has the input method button, `Page X of Y`, the word count, a page

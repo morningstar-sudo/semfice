@@ -85,7 +85,7 @@ def test_csv_with_formulas(tmp_path):
 
 def test_formula_soup(tmp_path):
     """Random strings of formula pieces."""
-    pieces = ["=", "A1", "B2:C3", "SUM(", ")", ",", "+", "-", "*", "/", "^", "&", "%", "<>", "<=", '"', "'", "!",
+    pieces = ["=", "A1", "B2:C3", "SUM(", "VLOOKUP(", "XLOOKUP(", "CONCAT(", "COUNTA(", "AND(", "OR(", "A1:XFD99999", "1", ")", ",", "+", "-", "*", "/", "^", "&", "%", "<>", "<=", '"', "'", "!",
               ":", "$", "1.5", "e9", "Sheet1", "Sheet2!", "#REF!", "TRUE", " ", "ệ", "IF(", "ABS(", "(", "999999999"]
     rng = random.Random(SEED + 3)
     for _ in range(ROUNDS):

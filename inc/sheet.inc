@@ -17,6 +17,7 @@
 %define E_CYCLE  5
 %define E_NUM    6
 %define E_SYNTAX 7
+%define E_NA     8              ; a lookup found nothing
 
 ; a cell, 16 bytes (also the entry of a small chunk, sorted by index)
 %define C_INDEX    0              ; (column & 63) << 6 | (row & 63)
@@ -135,5 +136,11 @@
 %define FN_IF      5
 %define FN_ROUND   6
 %define FN_ABS     7
-%define FN_TOTAL   8
+%define FN_COUNTA  8
+%define FN_AND     9
+%define FN_OR      10
+%define FN_CONCAT  11
+%define FN_VLOOKUP 12
+%define FN_XLOOKUP 13
+%define FN_TOTAL   14
 %endif

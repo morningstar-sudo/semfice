@@ -45,9 +45,16 @@ extern range_scan
 %define TK_SHEET   11             ; "Name!" or "'A name'!": in tok_name
 %define TK_LOST    12             ; "#REF!"
 
+extern extra_function
+
 section .rodata
 fn_names: db "SUM", 0, "AVERAGE", 0, "MIN", 0, "MAX", 0, "COUNT", 0
-          db "IF", 0, "ROUND", 0, "ABS", 0, 0
+          db "IF", 0, "ROUND", 0, "ABS", 0
+          db "COUNTA", 0, "AND", 0, "OR", 0, "CONCAT", 0, "VLOOKUP", 0, "XLOOKUP", 0, 0
+; fewest and most arguments of each function
+arity:    db 0, 64,  0, 64,  0, 64,  0, 64,  0, 64
+          db 2, 3,   2, 2,   1, 1
+          db 1, 64,  1, 64,  1, 64,  1, 64,  3, 4,   3, 4
 err_names:
   db 0
 e1: db "#DIV/0!", 0
@@ -57,8 +64,10 @@ e4: db "#NAME?", 0
 e5: db "#CYCLE!", 0
 e6: db "#NUM!", 0
 e7: db "#ERROR!", 0
+e8: db "#N/A", 0
 err_at: dw e1 - err_names, e1 - err_names, e2 - err_names, e3 - err_names
         dw e4 - err_names, e5 - err_names, e6 - err_names, e7 - err_names
+        dw e8 - err_names
 s_true:  db "TRUE", 0
 s_false: db "FALSE", 0
 d_half:  dq 0.5
@@ -773,8 +782,13 @@ PROC primary, 64
   ja .syntax
   call expression
   dec dword [nesting]
+  cmp r15d, FN_AND                ; they skip text found in cells too
+  je .may_mark
+  cmp r15d, FN_OR
+  je .may_mark
   cmp r15d, FN_COUNT              ; SUM AVERAGE MIN MAX COUNT come first
   ja .not_reference
+.may_mark:
   mov rax, [code_len]
   mov rcx, [LOC + 40]
   sub rax, rcx
@@ -805,24 +819,11 @@ PROC primary, 64
   cmp dword [tok_kind], TK_RPAREN
   jne .syntax
 .called:
-  ; argument counts
-  cmp r15d, FN_IF
-  jne .not_if
-  cmp ebx, 2
+  lea rax, [arity]
+  cmp bl, [rax + r15 * 2]
   jb .syntax
-  cmp ebx, 3
+  cmp bl, [rax + r15 * 2 + 1]
   ja .syntax
-.not_if:
-  cmp r15d, FN_ROUND
-  jne .not_round
-  cmp ebx, 2
-  jne .syntax
-.not_round:
-  cmp r15d, FN_ABS
-  jne .counted
-  cmp ebx, 1
-  jne .syntax
-.counted:
   mov byte [LOC], OP_CALL
   mov [LOC + 1], r15b
   mov [LOC + 2], bl
@@ -1404,7 +1405,7 @@ PROC as_text, 32
   jmp .copy
 .error:
   mov eax, [rbx + V_AUX]
-  and eax, 7
+  and eax, 15
   lea rcx, [err_at]
   movzx eax, word [rcx + rax * 2]
   lea rsi, [err_names]
@@ -1839,7 +1840,16 @@ PROC call_function, 48
   je .round
   cmp r12d, FN_ABS
   je .abs
-  ; SUM AVERAGE MIN MAX COUNT
+  cmp r12d, FN_COUNTA
+  jb .aggregate
+  mov edi, r12d
+  mov esi, r13d
+  mov rdx, r15
+  mov rcx, r14
+  call extra_function
+  call .collapse
+  EPILOG
+.aggregate:                       ; SUM AVERAGE MIN MAX COUNT
   lea rdi, [acc]
   mov ecx, A_SIZE / 8
   xor eax, eax
