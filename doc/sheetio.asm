@@ -10,12 +10,15 @@
 ;        kind 5: u32 height of a row (column 0);
 ;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
 ;        kind 7: the sheet's own name, when it has one
+;        kind 12: a chart: row, column = where it hangs; payload u32 type, width, height,
+;                first row, first column, last row, last column of its data
 ;        kind 11: the document's font family (a name), for the whole workbook
 ;        kind 10: merged cells: row, column = first cell, payload u32 last row, last column
 ;        kind 9: frozen panes: row = rows kept, column = columns kept, no payload
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern sheet_merge_add
+extern sheet_chart_add
 extern heap_alloc
 extern heap_free
 extern heap_realloc
@@ -311,6 +314,7 @@ PROC sheet_serialize, 64
   je .no_font
   inc edx                         ; and one for the font
 .no_font:
+  add edx, [rbx + SH_NCHARTS]     ; and one for each chart
   add edx, [rbx + SH_NMERGES]     ; and one for each merged range
   mov eax, [rbx + SH_NWIDTHS]
   add eax, edx
@@ -549,6 +553,43 @@ PROC sheet_serialize, 64
   call put
   jmp .merge_out
 .merges_done:
+  xor r12d, r12d
+.chart_out:
+  cmp r12d, [rbx + SH_NCHARTS]
+  jae .charts_done
+  imul rax, r12, CHART_SIZE
+  add rax, [rbx + SH_CHARTS]
+  mov ecx, [rax + CH_ROW]
+  mov [LOC], ecx
+  mov ecx, [rax + CH_COL]
+  mov [LOC + 4], ecx
+  mov dword [LOC + 8], 12
+  mov dword [LOC + 12], 28
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  imul rax, r12, CHART_SIZE       ; and what it holds
+  add rax, [rbx + SH_CHARTS]
+  inc r12d
+  mov ecx, [rax + CH_TYPE]
+  mov [LOC], ecx
+  mov ecx, [rax + CH_W]
+  mov [LOC + 4], ecx
+  mov ecx, [rax + CH_H]
+  mov [LOC + 8], ecx
+  mov ecx, [rax + CH_R1]
+  mov [LOC + 12], ecx
+  mov ecx, [rax + CH_C1]
+  mov [LOC + 16], ecx
+  mov ecx, [rax + CH_R2]
+  mov [LOC + 20], ecx
+  mov ecx, [rax + CH_C2]
+  mov [LOC + 24], ecx
+  lea rdi, [LOC]
+  mov esi, 28
+  call put
+  jmp .chart_out
+.charts_done:
   cmp qword [LOC + 40], 0
   je .styles_done
   mov rdi, [rbx + SH_STYLES]
@@ -714,6 +755,66 @@ PROC sheet_deserialize, 48
   mov [rbx + SH_FROZEN], eax
   jmp .next
 .not_frozen:
+  cmp dword [r12 + 8], 12
+  jne .not_chart
+  cmp r14d, 28
+  jne .damaged
+  mov eax, [r12 + 16]
+  cmp eax, CHART_COLUMN
+  jb .damaged
+  cmp eax, CHART_LINE
+  ja .damaged
+  cmp dword [r12], 4000000        ; where it hangs from
+  ja .damaged
+  cmp dword [r12 + 4], 100000
+  ja .damaged
+  mov eax, [r12 + 20]
+  sub eax, 80
+  cmp eax, 1920
+  ja .damaged
+  mov eax, [r12 + 24]
+  sub eax, 80
+  cmp eax, 1920
+  ja .damaged
+  mov eax, [r12 + 28]
+  cmp eax, [r12 + 36]
+  ja .damaged
+  mov ecx, [r12 + 36]
+  sub ecx, eax
+  cmp ecx, 100000
+  ja .damaged
+  mov eax, [r12 + 32]
+  cmp eax, [r12 + 40]
+  ja .damaged
+  mov ecx, [r12 + 40]
+  sub ecx, eax
+  cmp ecx, 1000
+  ja .damaged
+  mov eax, [r12]                  ; the record: type, row, column, width, height, range
+  mov [LOC + 4], eax
+  mov eax, [r12 + 4]
+  mov [LOC + 8], eax
+  mov eax, [r12 + 16]
+  mov [LOC], eax
+  mov eax, [r12 + 20]
+  mov [LOC + 12], eax
+  mov eax, [r12 + 24]
+  mov [LOC + 16], eax
+  mov eax, [r12 + 28]
+  mov [LOC + 20], eax
+  mov eax, [r12 + 32]
+  mov [LOC + 24], eax
+  mov eax, [r12 + 36]
+  mov [LOC + 28], eax
+  mov eax, [r12 + 40]
+  mov [LOC + 32], eax
+  mov rdi, rbx
+  lea rsi, [LOC]
+  call sheet_chart_add
+  cmp eax, -1
+  je .damaged
+  jmp .next
+.not_chart:
   cmp dword [r12 + 8], 11
   jne .not_font
   test r14d, r14d

@@ -96,6 +96,8 @@
 %define CMD_NEXT_FONT  113         ; Excel, Slides: the next installed font family
 %define CMD_XFIND      114         ; Excel: find (an icon only)
 %define CMD_XREPLACE   115         ; Excel: find and replace
+%define CMD_CHART_COLUMN 116       ; Excel: a column chart of the selected cells
+%define CMD_CHART_LINE 117         ; Excel: a line chart
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

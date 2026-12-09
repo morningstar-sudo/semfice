@@ -50,7 +50,23 @@
 %define SH_NAME     128
 %define SH_MERGES   160           ; {first row, first column, last row, last column}[] or 0
 %define SH_NMERGES  168
-%define SH_SIZE     176
+%define SH_CHARTS   176           ; CHART_SIZE bytes each, or 0
+%define SH_NCHARTS  184
+%define SH_SIZE     192
+%define MAX_CHARTS  16
+%define CHART_SIZE  40            ; type, anchor row, anchor column, width, height, first row,
+                                  ; first column, last row, last column, (spare)
+%define CH_TYPE     0
+%define CH_ROW      4
+%define CH_COL      8
+%define CH_W        12
+%define CH_H        16
+%define CH_R1       20
+%define CH_C1       24
+%define CH_R2       28
+%define CH_C2       32
+%define CHART_COLUMN 1
+%define CHART_LINE   2
 %define MAX_MERGES  256
 %define SHEET_NAME_MAX 31         ; bytes
 %define ROWS_AT     (SH_HEIGHTS - SH_WIDTHS)

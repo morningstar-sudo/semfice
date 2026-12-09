@@ -22,6 +22,8 @@ def sheet():
     records.append(rec(1, 1, 9))                                   # frozen panes
     records.append(rec(2, 2, 10, struct.pack("<II", 4, 3)))        # a merge
     records.append(rec(0, 0, 11, b"Noto Serif"))                   # the family
+    records.append(rec(0, 5, 12, struct.pack("<7I", 1, 380, 230, 0, 0, 5, 3)))   # a column chart
+    records.append(rec(8, 1, 12, struct.pack("<7I", 2, 300, 200, 0, 1, 5, 1)))   # a line chart
     return b"SFSHT1\0\0" + struct.pack("<Q", len(records)) + b"".join(records)
 
 

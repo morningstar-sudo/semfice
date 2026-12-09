@@ -44,6 +44,10 @@ extern cmd_text
 extern cmd_font_size
 extern cmd_clip_push
 extern cmd_clip_pop
+extern cmd_line
+extern g_palette
+extern sheet_chart_add
+extern sheet_chart_remove
 extern gfx_execute
 extern gfx_bmp_encode
 extern pal_read_file
@@ -217,6 +221,8 @@ section .rodata
 s_find_label: db "Find: ", 0
 s_repl_label: db "Replace with: ", 0
 s_not_found: db "Not found", 0
+s_chart_select: db "Select the cells of the chart first: labels in the first column, numbers after", 0
+s_chart_many: db "No more charts fit on this sheet", 0
 s_changed:  db " cells changed", 0
 zoom_steps:  dd 75, 100, 125, 150, 200
 size_px:     dd 14, 11, 18, 24      ; text sizes by CS_SIZE
@@ -1480,6 +1486,7 @@ LEAF keep_view
   ret
 
 LEAF take_view
+  mov dword [chart_sel], 0
   imul eax, dword [cur_sheet], 24
   lea rcx, [views]
   movups xmm0, [rcx + rax]
@@ -3825,6 +3832,8 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_SIZE_UP, .size_up
   ON CMD_VTOP, .v_top
   ON CMD_NEXT_FONT, .next_font
+  ON CMD_CHART_COLUMN, .chart_column
+  ON CMD_CHART_LINE, .chart_line
   ON CMD_FIND, .find_open
   ON CMD_REPLACE, .replace_open
   ON CMD_XFIND, .find_open
@@ -3914,6 +3923,14 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.chart_column:
+  mov edi, CHART_COLUMN
+  call insert_chart
+  EPILOG
+.chart_line:
+  mov edi, CHART_LINE
+  call insert_chart
   EPILOG
 .find_open:
   call commit
@@ -4302,6 +4319,13 @@ PROC key
 .other:
   cmp r12d, K_ENTER
   je .down
+  cmp dword [chart_sel], 0
+  je .no_chart
+  cmp r12d, K_DELETE              ; a chosen chart: Delete takes it away
+  je .remove_chart
+  cmp r12d, K_BACK
+  je .remove_chart
+.no_chart:
   cmp r12d, K_DELETE
   je .clear
   cmp r12d, K_BACK
@@ -4329,6 +4353,9 @@ PROC key
   EPILOG
 .clear:
   call clear_selection
+  EPILOG
+.remove_chart:
+  call chart_delete
   EPILOG
 .page_up:
   call grid_rows
@@ -4462,6 +4489,7 @@ PROC pointer_down
   mov r13d, esi
   mov dword [dragging], 0
   mov dword [hdr_drag], 0
+  mov dword [chart_drag], 0
   call fontmenu_is_open
   test eax, eax
   jz .no_font_menu
@@ -4478,6 +4506,13 @@ PROC pointer_down
 .font_menu_done:
   EPILOG
 .no_font_menu:
+  mov edi, r12d                   ; a chart under the pointer takes the click
+  mov esi, r13d
+  call chart_press
+  test eax, eax
+  jz .no_chart
+  EPILOG
+.no_chart:
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -4710,6 +4745,11 @@ PROC pointer_down
 ENDPROC pointer_down
 
 PROC drag_to
+  cmp dword [chart_drag], 0
+  je .no_chart_drag
+  call chart_move
+  EPILOG
+.no_chart_drag:
   cmp dword [fill_drag], 0
   je .not_fill
   call fill_to
@@ -4781,6 +4821,7 @@ PROC drag_to
 ENDPROC drag_to
 
 PROC release
+  mov dword [chart_drag], 0
   mov dword [hdr_drag], 0
   mov dword [scroll_drag], 0
   mov dword [sizing_row], 0
@@ -4868,6 +4909,7 @@ ENDPROC tab_click
   call cmd_rect
 %endmacro
 %include "apps/excel/fill.inc"
+%include "apps/excel/chart.inc"
 
 ; draw_str(rdi=bytes, rsi=length, edx=x, ecx=baseline, r8d=colour)
 PROC draw_str
@@ -6237,6 +6279,7 @@ PROC draw_grid, 96
   mov esi, [G_Y]
   call draw_editor
 .done:
+  call draw_charts
   EPILOG
 ENDPROC draw_grid
 
@@ -6647,6 +6690,11 @@ PROC page_cells, 64
   inc r13d
   jmp .vline
 .done:
+  mov edi, [P_C0]
+  mov esi, [P_C1]
+  mov edx, [P_R0]
+  mov ecx, [P_R1]
+  call page_charts
   EPILOG
 ENDPROC page_cells
 
@@ -6681,6 +6729,8 @@ PROC export_to, 64
   mov rdi, [sheet]
   lea rsi, [X_LAST]
   call used_bounds
+  lea rdi, [X_LAST]
+  call chart_bounds              ; charts count as used cells
   mov dword [print_pct], 100      ; a sheet a little too wide is scaled to fit across
   cmp dword [X_LAST + 4], 0
   jl .scaled
@@ -7636,3 +7686,4 @@ PROC app_main, 32
   call fail_with
   EPILOG
 ENDPROC app_main
+

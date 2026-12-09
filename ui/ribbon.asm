@@ -70,6 +70,10 @@ s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
 s_next_font: db "Choose font", 0
+s_insert_tab: db "Insert", 0
+s_chart_col: db "Column chart", 0
+s_chart_line: db "Line chart", 0
+g_charts:   db "Charts", 0
 g_fontfam:  db "Font family", 0
 g_background: db "Background", 0
 s_layout_title: db "Title", 0
@@ -164,14 +168,14 @@ tabs:
 %define TAB_COUNT 4
 slide_tabs:                       ; the presentation's fourth tab
   dw s_home - strings, s_filetab - strings, s_view - strings, s_format - strings
-sheet_tabs:                       ; the spreadsheet's fourth tab
-  dw s_home - strings, s_filetab - strings, s_view - strings, s_format - strings
+sheet_tabs:                       ; the spreadsheet's fourth tab, and a fifth
+  dw s_home - strings, s_filetab - strings, s_view - strings, s_format - strings, s_insert_tab - strings
 tab_items:
   dw home - items, filetab - items, view - items, layout - items
 slide_tab_items:
   dw slide_home - items, deck_file - items, view_slides - items, slide_format - items
 sheet_tab_items:
-  dw sheet_home - items, deck_file - items, view_sheet - items, sheet_format - items
+  dw sheet_home - items, deck_file - items, view_sheet - items, sheet_format - items, sheet_insert - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -312,6 +316,11 @@ slide_format:                     ; the text of the selected shape
 %endrep
   ITEM R_GROUP, 0, g_outline
   ITEM R_END, 0, s_format
+sheet_insert:
+  ITEM R_BUTTON, CMD_CHART_COLUMN, s_chart_col
+  ITEM R_BUTTON, CMD_CHART_LINE, s_chart_line
+  ITEM R_GROUP, 0, g_charts
+  ITEM R_END, 0, s_insert_tab
 view_sheet:
   ITEM R_BUTTON, CMD_FREEZE, s_freeze
   ITEM R_GROUP, 0, g_panes
@@ -389,6 +398,10 @@ LEAF ui_set_profile
 ; tab_count() -> eax
 LEAF tab_count
   mov eax, TAB_COUNT
+  cmp dword [profile], 2
+  jne .done
+  inc eax                         ; the spreadsheet has an Insert tab
+.done:
   ret
 
 ; ui_set_tab(edi=tab)
