@@ -77,6 +77,7 @@ s_chart_col: db "Column chart", 0
 s_chart_line: db "Line chart", 0
 s_chart_pie: db "Pie chart", 0
 s_filter:   db "Filter by cell", 0
+s_pagenum:  db "Page numbers", 0
 s_unfilter: db "Show all rows", 0
 g_filter:   db "Rows", 0
 s_chart_bigger: db "Larger", 0
@@ -389,6 +390,7 @@ view:
   ITEM R_GROUP, 0, g_zoom
   ITEM R_BUTTON, CMD_PAPER, s_paper
   ITEM R_BUTTON, CMD_MARGINS, s_margins
+  ITEM R_BUTTON, CMD_PAGENUM, s_pagenum
   ITEM R_BUTTON, CMD_FONT, s_fontmenu
   ITEM R_GROUP, 0, g_page
   ITEM R_BUTTON, CMD_ADDINS, s_addins

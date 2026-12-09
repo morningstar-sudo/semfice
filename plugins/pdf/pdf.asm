@@ -224,6 +224,7 @@ page_h:     resd 1
 ps_name:    resb 112
 ps_other:   resb 112            ; the name of another face, to tell two apart
 setup:      resd 1                ; paper + 2 * margins, for export_text
+numbers:    resd 1                ; 1: the number of each page, at the foot
 margin:     resd 1                ; in points
 margin_m:   resd 1                ; in thousandths
 width_m:    resd 1                ; room between the margins, in thousandths
@@ -843,6 +844,7 @@ PROC pdf_picture, 48
   cmp eax, [margin]
   jge .placed
 .new_page:
+  call page_number_done
   mov rax, [page_count]
   cmp rax, PAGE_MAX
   jae .too_long
@@ -948,6 +950,7 @@ PROC flush_line
   cmp eax, [margin]
   jge .placed
 .new_page:
+  call page_number_done
   mov rax, [page_count]
   cmp rax, PAGE_MAX
   jae .too_long
@@ -1084,6 +1087,107 @@ PROC begin_paragraph, 32
   call mark_glyph
   EPILOG
 ENDPROC begin_paragraph
+
+; page_number_done(): the number of the page that is full or last, at its foot
+PROC page_number_done, 64
+  cmp dword [numbers], 0
+  je .done
+  mov r12, [page_count]
+  test r12, r12
+  jz .done
+  lea rcx, [fonts]
+  mov rbx, [rcx]                  ; the first face: the regular one
+  test rbx, rbx
+  jz .done
+  ; the digits, most significant first, in LOC .. LOC + 11
+  lea r9, [LOC + 24]
+  xor r13d, r13d
+  mov rax, r12
+  mov ecx, 10
+.digit:
+  xor edx, edx
+  div rcx
+  add dl, '0'
+  mov [r9 + r13], dl
+  inc r13d
+  test rax, rax
+  jnz .digit
+  ; r13d digits, in reverse. Their glyphs and their width
+  xor r14d, r14d                  ; width, thousandths of a point
+  xor r15d, r15d
+.glyph:
+  cmp r15d, r13d
+  jae .measured
+  mov eax, r13d
+  sub eax, r15d
+  dec eax
+  lea r9, [LOC + 24]
+  movzx esi, byte [r9 + rax]      ; the digit that comes at this place
+  mov [LOC + 40], esi
+  mov rdi, rbx
+  call font_glyph_index
+  and eax, 0xFFFF
+  mov [LOC + 44], eax
+  lea rcx, [LOC]
+  mov [rcx + r15 * 2], ax
+  mov rdi, rbx
+  mov esi, eax
+  call font_advance
+  imul eax, eax, 10 * 1000        ; the page number is 10 points
+  xor edx, edx
+  mov ecx, [rbx + F_UPEM]
+  div rcx
+  add r14d, eax
+  lea rax, [present]
+  mov dword [rax], 1
+  mov ecx, [LOC + 44]
+  test ecx, ecx
+  jz .next
+  lea rax, [used]
+  mov rax, [rax]
+  mov edx, [LOC + 40]
+  inc edx
+  mov [rax + rcx * 4], edx
+.next:
+  inc r15d
+  jmp .glyph
+.measured:
+  PUT body, t_mark
+  mov eax, [page_w]
+  imul eax, eax, 1000
+  sub eax, r14d
+  shr eax, 1
+  mov esi, eax
+  lea rdi, [body]
+  call putm
+  PUT body, t_space
+  mov eax, [margin]
+  shr eax, 1
+  NUM body, rax
+  PUT body, t_td
+  PUT body, c0
+  PUT body, t_res_f
+  NUM body, 0
+  PUT body, t_space
+  mov eax, 10
+  NUM body, rax
+  PUT body, t_tf
+  xor r15d, r15d
+.hex:
+  cmp r15d, r13d
+  jae .shown
+  lea rcx, [LOC]
+  movzx esi, word [rcx + r15 * 2]
+  lea rdi, [body]
+  call puthex
+  inc r15d
+  jmp .hex
+.shown:
+  PUT body, t_tj
+  PUT body, t_et
+.done:
+  EPILOG
+ENDPROC page_number_done
 
 ; emit_marker(edi=baseline): once, on the first line of a list item
 PROC emit_marker
@@ -1889,8 +1993,11 @@ LEAF page_setup
   mov [width_m], r9d
   ret
 
-LEAF set_page                     ; edi=paper + 2 * margins
-  mov [setup], edi
+LEAF set_page                     ; edi=paper + 2 * margins, and above bit 16: 1 for page numbers
+  movzx eax, di
+  mov [setup], eax
+  shr edi, 16
+  mov [numbers], edi
   ret
 
 LEAF set_images                   ; rdi=table, esi=count
@@ -2011,6 +2118,7 @@ PROC pdf_export, 32
   mov rdi, [LOC]
   mov rsi, [LOC + 8]
   call lay_out
+  call page_number_done            ; the last page
   call finish
   EPILOG
 .fail:

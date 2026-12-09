@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word` page numbers** (View tab, Page numbers): the number of each page at the foot, centred, in page view and in the PDF; kept in the file
+(`.docf` block `PGNO`). Files with page numbers cannot be opened by earlier versions.
+
 **`excel` filter by cell** (Insert tab, Filter by cell / Show all rows): with the cursor on a cell under the first row, the rows whose text in that
 column differs are hidden (a second filter narrows the first); the arrow keys pass over hidden rows, the PDF leaves them out, and the file keeps them
 (`.excf` record kind 14, runs of rows). Inserting or deleting rows shows every row again. Filtering is not an undo step; the first

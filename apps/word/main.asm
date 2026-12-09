@@ -435,6 +435,7 @@ left_x:     resd 1                 ; where the text starts on screen
 page_h:     resd 1
 page_m:     resd 1
 page_setup: resd 1
+page_numbers: resd 1               ; 1: each page shows its number at the foot
 plain_find: resd 1                 ; the find bar ignores accents
 addin_n:    resd 1                 ; commands the add-ins registered
 addins_tried: resd 1
@@ -2727,7 +2728,9 @@ PROC export_to
   lea rdx, [face_files]
   mov rcx, [styles]
   mov r8, r12
-  mov r9d, [page_setup]
+  mov r9d, [page_numbers]
+  shl r9d, 16
+  or r9d, [page_setup]
   call export_text
   EPILOG
 .fail:
@@ -3170,6 +3173,9 @@ PROC load, 128
   mov eax, [page_setup]
   mov [LOC + 48], eax
   mov dword [page_setup], 0
+  mov eax, [page_numbers]
+  mov [LOC + 120], eax
+  mov dword [page_numbers], 0
   lea rsi, [doc_font]
   lea rdi, [LOC + 56]
   mov ecx, 64
@@ -3216,6 +3222,8 @@ PROC load, 128
   mov [filename], rax
   mov eax, [LOC + 48]
   mov [page_setup], eax
+  mov eax, [LOC + 120]
+  mov [page_numbers], eax
   lea rsi, [LOC + 56]
   lea rdi, [doc_font]
   mov ecx, 64
@@ -3819,6 +3827,13 @@ PROC extra_command
   call toggle
   jmp .done
 .not_mark:
+  cmp ebx, CMD_PAGENUM
+  jne .not_pagenum
+  xor dword [page_numbers], 1
+  mov dword [dirty], 1
+  mov dword [scrolled], 0
+  jmp .done
+.not_pagenum:
   cmp ebx, CMD_SERIF
   jne .not_serif
   mov edi, ST_SERIF
@@ -5432,6 +5447,12 @@ PROC build_native
   mov [r14 + 4], eax
   add r14, 8
 .no_setup:
+  cmp dword [page_numbers], 0
+  je .no_numbers
+  mov dword [r14], "PGNO"
+  mov dword [r14 + 4], 1
+  add r14, 8
+.no_numbers:
   cmp byte [doc_font], 0
   je .no_font
   mov dword [r14], "FONT"
@@ -6731,6 +6752,46 @@ PROC draw_pages, 16
   add ecx, [page_m]
   mov r8d, [page_h]
   push_page
+  cmp dword [page_numbers], 0
+  je .no_number
+  mov rdi, [cmds]
+  mov esi, 14
+  call cmd_font_size
+  mov eax, r12d
+  xor edx, edx
+  div r14d
+  inc eax                         ; this page's number
+  mov esi, eax
+  lea rdi, [LOC]
+  call fmt_dec
+  mov byte [rax], 0
+  lea rdx, [LOC]
+  sub rax, rdx
+  mov rbx, rax                    ; its length
+  lea rdi, [LOC]
+  mov rsi, rbx
+  mov edx, 14
+  call text_measure
+  mov ecx, [wrap_w]
+  add ecx, [page_m]
+  add ecx, [page_m]
+  sub ecx, eax
+  shr ecx, 1
+  mov esi, [left_x]
+  sub esi, [page_m]
+  add esi, ecx                    ; centred on the page
+  mov edx, r12d
+  sub edx, r13d
+  add edx, DOC_TOP
+  add edx, [page_h]
+  mov eax, [page_m]
+  shr eax, 1
+  sub edx, eax
+  add edx, 5                      ; the baseline, in the margin below the text
+  lea rdi, [LOC]
+  mov ecx, [g_tokens + TK_MUTED * 4]
+  call draw_string
+.no_number:
   add r12d, r14d
   jmp .page
 .done:
@@ -7109,6 +7170,15 @@ PROC open_document
   add rax, 8
   jmp .block
 .not_page:
+  cmp dword [r12 + rax], "PGNO"
+  jne .not_pgno
+  mov edx, [r12 + rax + 4]
+  cmp edx, 1
+  ja .fail
+  mov [page_numbers], edx
+  add rax, 8
+  jmp .block
+.not_pgno:
   cmp dword [r12 + rax], "IMGS"
   je .images
   cmp dword [r12 + rax], "FONT"

@@ -245,6 +245,9 @@ ic_chart_pie:
 ic_chart_line:
   db 0, 2, 1, 14, 14, 1, 2, 1, 1, 1, 14, 3, 1, 3, 11, 6, 6, 1, 6, 6
   db 9, 9, 1, 9, 9, 13, 3, 0
+ic_pagenum:
+  db 1, 2, 3, 1, 10, 1, 2, 3, 14, 10, 1, 2, 3, 2, 1, 12, 2, 12, 2, 1
+  db 12, 2, 5, 4, 6, 1, 2, 5, 6, 6, 1, 3, 2, 6, 11, 4, 2, 0
 ic_filter:
   db 0, 1, 1, 2, 14, 2, 1, 14, 2, 9, 8, 1, 9, 8, 9, 14, 1, 9, 14, 6
   db 12, 1, 6, 12, 6, 8, 1, 6, 8, 1, 2, 0
@@ -259,7 +262,7 @@ ic_xreplace:
   db 1, 3, 2, 2, 4, 10, 1, 1, 9, 1, 12, 4, 1, 12, 4, 9, 7, 2, 4, 11
   db 10, 1, 1, 7, 8, 4, 11, 1, 4, 11, 7, 14, 0
 
-%define ICON_COMMANDS 124
+%define ICON_COMMANDS 125
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -385,3 +388,4 @@ icon_of:                          ; by command
   dw 0
   dw ic_filter - icons
   dw ic_unfilter - icons
+  dw ic_pagenum - icons
