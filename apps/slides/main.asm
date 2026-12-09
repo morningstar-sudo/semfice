@@ -51,6 +51,7 @@ extern fonts_scan
 extern fonts_name
 extern fonts_find
 extern fonts_apply
+extern g_fills
 extern fontmenu_open
 extern fontmenu_is_open
 extern fontmenu_close
@@ -256,6 +257,7 @@ section .bss
 alignb 16
 deck:        resq MAX_SLIDES
 deck_count:  resd 1
+deck_bg:     resd 1               ; background of every slide: 0 white, else a light colour 1..7
 current:     resd 1
 selected:    resd 1               ; object index or -1
 editing:     resd 1
@@ -682,7 +684,7 @@ PROC serialize, 16
   mov eax, [LOC + 8]
   lea r15, [r15 + rax + 8]
 .no_notes_room:
-  add r15, 72                     ; and the name of the font
+  add r15, 81                     ; and the name of the font and the background
   mov rdi, r15
   call heap_alloc
   test rax, rax
@@ -777,7 +779,7 @@ PROC serialize, 16
   jne .finished
   lea rsi, [doc_font]
   cmp byte [rsi], 0
-  je .finished
+  je .back_block
   xor ecx, ecx
 .font_length:
   cmp byte [rsi + rcx], 0
@@ -791,6 +793,14 @@ PROC serialize, 16
   mov rdi, rbx
   rep movsb
   mov rbx, rdi
+.back_block:                      ; and the background, when it is not white
+  cmp dword [deck_bg], 0
+  je .finished
+  mov dword [rbx], "BACK"
+  mov dword [rbx + 4], 1
+  mov eax, [deck_bg]
+  mov [rbx + 8], al
+  add rbx, 9
 .finished:
   mov rax, [LOC]
   mov rdx, rbx
@@ -941,6 +951,8 @@ PROC check_image, 16
   lea rax, [rbx + 8]
   cmp rax, r12
   ja .bad
+  cmp dword [rbx], "BACK"
+  je .back_check
   cmp dword [rbx], "FONT"
   jne .bad
   mov eax, [rbx + 4]
@@ -950,12 +962,29 @@ PROC check_image, 16
   ja .bad
   lea rcx, [rbx + rax + 8]
   cmp rcx, r12
-  jne .bad
+  ja .bad
   lea rdi, [rbx + 8]
   mov esi, eax
   call utf8_count
   cmp rax, -1
   je .bad
+  mov eax, [rbx + 4]
+  lea rbx, [rbx + rax + 8]
+  cmp rbx, r12
+  je .sound
+  lea rax, [rbx + 8]
+  cmp rax, r12
+  ja .bad
+.back_check:
+  lea rax, [rbx + 9]              ; "BACK", one byte long, the colour
+  cmp rax, r12
+  jne .bad
+  cmp dword [rbx], "BACK"
+  jne .bad
+  cmp dword [rbx + 4], 1
+  jne .bad
+  cmp byte [rbx + 8], 7
+  ja .bad
 .sound:
   mov eax, 1
   EPILOG
@@ -977,6 +1006,7 @@ PROC deserialize
   jne .keep_font
   lea rax, [doc_font]            ; a loaded file brings its own font, if any
   mov byte [rax], 0
+  mov dword [deck_bg], 0
 .keep_font:
   call deck_clear
   lea rbx, [r12 + 12]
@@ -1058,18 +1088,28 @@ PROC deserialize
   inc r15d
   jmp .note_slide
 .notes_loaded:
+  cmp dword [snapshot], 0
+  jne .no_font
   mov rax, [load_end]
   cmp rbx, rax
   jae .no_font
-  cmp dword [snapshot], 0
-  jne .no_font
   cmp dword [rbx], "FONT"
-  jne .no_font
-  mov ecx, [rbx + 4]
+  jne .back
+  mov edx, [rbx + 4]
   lea rsi, [rbx + 8]
+  mov ecx, edx
   lea rdi, [doc_font]
   rep movsb
   mov byte [rdi], 0
+  lea rbx, [rbx + rdx + 8]
+.back:
+  mov rax, [load_end]
+  cmp rbx, rax
+  jae .no_font
+  cmp dword [rbx], "BACK"
+  jne .no_font
+  movzx eax, byte [rbx + 8]
+  mov [deck_bg], eax
 .no_font:
   mov eax, [current]              ; stay on the same slide if it exists
   mov ecx, [deck_count]
@@ -1732,6 +1772,9 @@ PROC load
 .fresh:                           ; a new presentation (or a new file name)
   call images_clear
   call deck_init
+  lea rax, [doc_font]
+  mov byte [rax], 0
+  mov dword [deck_bg], 0
   jmp .named
 .read:
   mov r13, rax
@@ -2229,6 +2272,9 @@ PROC command
   ON CMD_LAYOUT_TITLE, .layout_title
   ON CMD_LAYOUT_BODY, .layout_body
   ON CMD_ZOOMOUT, .zoom_out
+  lea eax, [rbx - CMD_CELLFILL]   ; the swatches of the View tab: the background
+  cmp eax, 8
+  jb .background
   lea eax, [rbx - CMD_LINECOL]
   cmp eax, 8
   jb .outline_colour
@@ -2259,6 +2305,10 @@ PROC command
 .bullets:
   mov edi, TS_BULLET
   call toggle_text
+  EPILOG
+.background:
+  mov [deck_bg], eax
+  mov dword [dirty], 1
   EPILOG
 .outline_colour:
   lea edi, [rbx - CMD_LINECOL]
@@ -3741,7 +3791,19 @@ PROC draw_slide, 112
   imul eax, ecx, 9
   sar eax, 4
   mov ebx, eax                    ; height
-  RECT [DS_X], [DS_Y], [DS_W], ebx, 0xFFFFFFFF
+  mov eax, [deck_bg]              ; the same background on every slide
+  mov r9d, 0xFFFFFFFF
+  test eax, eax
+  jz .paper
+  lea rcx, [g_fills]
+  mov r9d, [rcx + rax * 4]
+.paper:
+  mov esi, [DS_X]
+  mov edx, [DS_Y]
+  mov ecx, [DS_W]
+  mov r8d, ebx
+  mov rdi, [cmds]
+  call cmd_rect
   mov rdi, [cmds]
   mov esi, [DS_X]
   mov edx, [DS_Y]

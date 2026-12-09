@@ -167,3 +167,49 @@ def test_damaged_font_blocks_are_refused(tmp_path):
         bad = tmp_path / (name + ".pptf")
         bad.write_bytes(build([[]]) + tail)
         assert subprocess.run([program("slides"), "outline", str(bad)], capture_output=True).returncode != 0, name
+
+
+# ------------------------------------------------------------- the background
+def background_swatch(ui, index):  # noqa: F811
+    ui.of_ui_set_profile.argtypes = [__import__("ctypes").c_int]
+    ui.of_ui_set_profile(1)
+    try:
+        ui.of_ui_set_tab(0)
+        tab = [(x, 12) for x in range(0, 960, 2) if ui.of_ui_ribbon(None, 960, x, 12) == 0x102][0]
+        ui.of_ui_set_tab(2)
+        points = [(x, y) for y in range(28, 76, 2) for x in range(0, 960, 2)
+                  if ui.of_ui_ribbon(None, 960, x, y) == 64 + index]
+    finally:
+        ui.of_ui_set_profile(0)
+        ui.of_ui_set_tab(0)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return (pointer("\x1d", *tab) + RELEASE
+            + pointer("\x1d", (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2) + RELEASE)
+
+
+def test_the_background_is_kept_drawn_and_not_in_undo(ui, tmp_path):  # noqa: F811
+    from test_slides import RECT, rendered
+    deck = build([[dict(type=RECT, x=100, y=100, w=100, h=100, colour=4, text="")]])
+    path = tmp_path / "bg.pptf"
+    path.write_bytes(deck)
+    (tmp_path / "keys").write_bytes(background_swatch(ui, 3).encode())
+    subprocess.run([program("slides"), "--script", str(tmp_path / "keys"), str(path)], check=True, timeout=60)
+    data = path.read_bytes()
+    assert data.endswith(b"BACK" + (1).to_bytes(4, "little") + bytes([3]))
+    width, height, pixel = rendered(tmp_path, data)
+    assert pixel(5, 5) != (255, 255, 255) and pixel(5, 5) == pixel(900, 500)
+    assert rendered(tmp_path, deck)[2](5, 5) == (255, 255, 255)
+    # the white swatch takes it away again
+    (tmp_path / "keys").write_bytes(background_swatch(ui, 0).encode())
+    subprocess.run([program("slides"), "--script", str(tmp_path / "keys"), str(path)], check=True, timeout=60)
+    assert b"BACK" not in path.read_bytes()
+    # with a font as well, in the order FONT then BACK
+    both = deck + b"FONT" + (10).to_bytes(4, "little") + b"Noto Serif" + b"BACK" + (1).to_bytes(4, "little") + bytes([2])
+    path.write_bytes(both)
+    assert subprocess.run([program("slides"), "outline", str(path)], capture_output=True).returncode == 0
+    for name, tail in (("eight", b"BACK" + (1).to_bytes(4, "little") + bytes([8])),
+                       ("two", b"BACK" + (2).to_bytes(4, "little") + bytes([1, 1])),
+                       ("cut", b"BACK" + (1).to_bytes(4, "little"))):
+        bad = tmp_path / (name + ".pptf")
+        bad.write_bytes(deck + tail)
+        assert subprocess.run([program("slides"), "outline", str(bad)], capture_output=True).returncode != 0, name

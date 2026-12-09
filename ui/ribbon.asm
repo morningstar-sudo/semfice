@@ -71,6 +71,7 @@ s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
 s_next_font: db "Choose font", 0
 g_fontfam:  db "Font family", 0
+g_background: db "Background", 0
 s_layout_title: db "Title", 0
 s_layout_body: db "Title + body", 0
 g_layouts:  db "Layout", 0
@@ -318,6 +319,12 @@ view_sheet:
 view_slides:
   ITEM R_BUTTON, CMD_NEXT_FONT, s_next_font
   ITEM R_GROUP, 0, g_fontfam
+%assign i 0
+%rep 8
+  ITEM R_SWATCH, CMD_CELLFILL + i, s_none
+%assign i i + 1
+%endrep
+  ITEM R_GROUP, 0, g_background
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look
   ITEM R_BUTTON, CMD_IME, s_ime
