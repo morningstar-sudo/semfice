@@ -81,6 +81,7 @@
 %define CMD_SIZEMENU   90          ; Word: the list of text sizes
 %define CMD_FREEZE     91          ; Excel: freeze panes
 %define CMD_MERGE      92          ; Excel: merge or unmerge the selection
+%define CMD_WRAP       93          ; Excel: wrap text
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

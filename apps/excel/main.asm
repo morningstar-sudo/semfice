@@ -3694,6 +3694,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_BORDERS, .borders
   ON CMD_FREEZE, .freeze
   ON CMD_MERGE, .merge
+  ON CMD_WRAP, .wrap
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
   ON CMD_RIGHT, .right
@@ -3773,6 +3774,11 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.wrap:
+  mov edi, CS_WRAP
+  call toggle_style
+  call wrap_fit
   EPILOG
 .left:
   mov esi, 1 << 2
@@ -4600,6 +4606,150 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+; wrap_line(rdi=text, rsi=length > 0, edx=size | face << 16, ecx=width) -> eax=bytes
+; of the first line: as many whole words as fit, or as many letters when one
+; word alone is too long
+PROC wrap_line, 16
+  mov r12, rdi
+  mov r13, rsi
+  mov r14d, edx
+  mov r15d, ecx
+  xor ebx, ebx
+  mov dword [LOC], 0              ; end of the last word that fit
+  mov dword [LOC + 4], 0          ; end of the last letter that fit
+.next:
+  inc ebx
+.more:
+  cmp rbx, r13
+  jae .measure
+  movzx eax, byte [r12 + rbx]
+  and eax, 0xC0
+  cmp eax, 0x80
+  jne .measure
+  inc ebx                         ; the rest of a multi-byte letter
+  jmp .more
+.measure:
+  mov rdi, r12
+  mov esi, ebx
+  mov edx, r14d
+  call text_measure
+  cmp eax, r15d
+  jg .over
+  mov [LOC + 4], ebx
+  cmp byte [r12 + rbx - 1], ' '
+  jne .not_space
+  mov [LOC], ebx
+.not_space:
+  cmp rbx, r13
+  jb .next
+  mov eax, r13d
+  EPILOG
+.over:
+  mov eax, [LOC]
+  test eax, eax
+  jnz .done
+  mov eax, [LOC + 4]
+  test eax, eax
+  jnz .done
+  mov eax, ebx                    ; not even one letter fits: take it anyway
+.done:
+  EPILOG
+ENDPROC wrap_line
+
+; wrap_lines(rdi=text, rsi=length, edx=size, ecx=width) -> eax=lines (1..100)
+PROC wrap_lines, 16
+  mov [LOC], rdi
+  mov [LOC + 8], rsi
+  mov r14d, edx
+  mov r15d, ecx
+  xor ebx, ebx
+.line:
+  mov rsi, [LOC + 8]
+  test rsi, rsi
+  jz .done
+  mov rdi, [LOC]
+  mov edx, r14d
+  mov ecx, r15d
+  call wrap_line
+  inc ebx
+  add [LOC], rax
+  sub [LOC + 8], rax
+  cmp ebx, 100
+  jb .line
+.done:
+  mov eax, 1
+  cmp ebx, eax
+  cmova eax, ebx
+  EPILOG
+ENDPROC wrap_lines
+
+; wrap_fit(): the rows of the selection become tall enough for their wrapped cells
+PROC wrap_fit, 48
+  lea rdi, [LOC]
+  call selection
+  lea rdi, [LOC]
+  call cells_in
+  cmp rax, CLIP_CELLS
+  ja .done
+  mov r12d, [LOC]
+.row:
+  mov dword [LOC + 16], 1
+  mov r13d, [LOC + 4]
+.column:
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  call sheet_style
+  test eax, CS_WRAP
+  jz .next
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, r13d
+  lea rcx, [cell_buf]
+  mov r8d, 400
+  call sheet_display
+  test rax, rax
+  jz .next
+  mov [LOC + 24], rax
+  mov edi, r13d
+  call width_of
+  mov ecx, eax
+  sub ecx, 8
+  lea rdi, [cell_buf]
+  mov rsi, [LOC + 24]
+  mov edx, FONT
+  call wrap_lines
+  cmp eax, [LOC + 16]
+  jbe .next
+  mov [LOC + 16], eax
+.next:
+  inc r13d
+  cmp r13d, [LOC + 12]
+  jbe .column
+  mov eax, [LOC + 16]
+  imul eax, eax, ROW_H
+  mov ecx, MAX_HEIGHT
+  cmp eax, ecx
+  cmova eax, ecx
+  mov [LOC + 20], eax
+  mov rdi, [sheet]
+  mov esi, r12d
+  call sheet_height
+  cmp eax, [LOC + 20]
+  jae .keep
+  mov rdi, [sheet]
+  mov esi, r12d
+  mov edx, [LOC + 20]
+  call sheet_set_height
+.keep:
+  inc r12d
+  cmp r12d, [LOC + 8]
+  jbe .row
+  mov dword [dirty], 1
+.done:
+  EPILOG
+ENDPROC wrap_fit
+
 ; cell_box(edi=row, esi=column) -> eax=width, edx=height, ecx=1 if the cell is
 ; hidden inside a merged range. The first cell of a range is as large as all of it.
 PROC cell_box, 16
@@ -4672,6 +4822,9 @@ PROC draw_cell, 112
   %define DC_TYPE  LOC + 48
   %define DC_BOX   LOC + 56       ; selection
   %define DC_H     LOC + 72
+  %define DC_PTR   LOC + 80       ; wrapped text: where the next line starts
+  %define DC_LY    LOC + 88
+  %define DC_N      LOC + 92
   mov r12d, edi
   mov r13d, esi
   mov r14d, edx
@@ -4826,6 +4979,8 @@ PROC draw_cell, 112
   mov rdi, [cmds]
   mov esi, [DC_SIZE]
   call cmd_font_size
+  test dword [DC_STYLE], CS_WRAP
+  jnz .wrapped
   lea rdi, [cell_buf]
   mov rsi, rbx
   mov edx, [DC_X]
@@ -4845,6 +5000,38 @@ PROC draw_cell, 112
   add edx, [DC_H]
   sub edx, ROW_H - 18
   RECT [DC_X], edx, ecx, 1, [DC_INK]
+  jmp .not_underlined
+.wrapped:                         ; line after line, the first at the top
+  lea rax, [cell_buf]
+  mov [DC_PTR], rax
+  lea eax, [r15 + 16]
+  mov [DC_LY], eax
+.wline:
+  test rbx, rbx
+  jz .not_underlined
+  mov rdi, [DC_PTR]
+  mov rsi, rbx
+  mov edx, [DC_SIZE]
+  mov ecx, [DC_W]
+  sub ecx, 8
+  call wrap_line
+  mov [DC_N], eax
+  mov rdi, [DC_PTR]
+  mov esi, eax
+  lea edx, [r14 + 4]
+  mov ecx, [DC_LY]
+  mov r8d, [DC_INK]
+  call draw_str
+  mov eax, [DC_N]
+  add [DC_PTR], rax
+  sub rbx, rax
+  add dword [DC_LY], ROW_H
+  mov eax, r15d
+  add eax, [DC_H]
+  add eax, 16
+  cmp [DC_LY], eax
+  jl .wline
+  jmp .not_underlined
 .not_underlined:
   mov rdi, [cmds]
   mov esi, FONT

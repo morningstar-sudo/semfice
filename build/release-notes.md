@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` wrap text** (Home tab, Wrap text): long text continues on further lines, breaking at spaces;
+the row grows to fit when it is switched on. Style bit 0x100000, so files with wrapping cannot be read by earlier versions.
+
 **`excel` merged cells** (Home tab, Merge): the selection becomes one cell as large as the range;
 clicking any part of it picks the first cell; pressing again splits it. Stored as `.excf` record kind 10;
 hidden cells keep their text. Known limits: grid lines still cross a merge, keyboard moves can enter hidden cells.
