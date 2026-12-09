@@ -242,7 +242,7 @@ Ghi chú:
 ### 3.6 Add-ins: Plugin ABI, UI dùng lại, đối tượng nhúng
 
 - Mỗi plugin là `.dll` / `.so` trong `<exe_dir>/plugins/`, **chỉ export `office_plugin_init(HostAPI*) -> PluginInfo*`**. Viết được bằng Assembly, C hoặc Rust.
-- Nạp lười theo `plugins.cfg`, hoặc nạp nóng qua **Plugin Manager** (GUI và CLI `<app> plugin list | install | enable | disable`).
+- Nạp lười theo `plugins.cfg`, hoặc nạp nóng qua **Plugin Manager** (GUI và CLI `<app> plugin list | install | enable | disable | remove`). Đóng gói và nhận diện: mục 3.11.
 - **`HostAPI`** (bảng con trỏ hàm):
   - UI immediate-mode: `ui_register_ribbon_tab`, `ui_register_ribbon_group`, `ui_button`, `ui_slider`, `ui_combo`, `ui_panel`, `ui_get_theme_tokens` (ăn theo theme sáng/tối).
   - Vẽ: ghi vào Render Command Buffer (`CMD_PATH`, `CMD_LINE`, `CMD_GLYPH_RUN`) hoặc gửi pixel RGBA (`CMD_SURFACE`).
@@ -277,6 +277,56 @@ Yêu cầu kỹ thuật:
 **Chưa nhận plugin của bên thứ ba cho tới khi xong P4.**
 
 ---
+
+### 3.11 Đóng gói, khám phá và nhận diện plugin (Hybrid Packaging) — kế hoạch, chưa triển khai
+
+Hai hình thức, cùng một quy trình kiểm duyệt. Mọi plugin **bắt buộc** có bộ nhận diện (manifest) được đọc và kiểm tra **trước khi** chạy bất kỳ mã nào của nó.
+
+**Hình thức 1: thư mục (dạng chuẩn), `plugins/<plugin_id>/`**
+- `manifest.json` (hoặc `manifest.bin`, dạng nhị phân cố định cho bộ đọc không cần phân tích văn bản), `<id>.dll` (Windows), `<id>.so` (Linux), và tài nguyên đi kèm: `icon`, `config.json`, `data/`.
+- Một thư mục dùng chung cho cả hai hệ: manifest nói binary nào là của hệ nào.
+
+**Hình thức 2: file đơn, `plugins/<id>.dll` hoặc `plugins/<id>.so`**
+- Cho plugin gọn nhẹ chỉ gồm một binary.
+- Manifest nằm **trong chính binary**, dưới dạng hằng số tĩnh: symbol `OFFICE_PLUGIN_MANIFEST` hoặc section `.semfice_manifest`.
+- Lõi đọc nó bằng bộ phân tích PE/ELF nhẹ chỉ đọc bảng section/symbol trên bản chép trong bộ nhớ, **không gọi `LoadLibrary` / `dlopen`**, để `DllMain` và `.init_array` không chạy trước khi kiểm duyệt. (Bộ nạp Linux tự viết hiện chưa có bộ đọc ELF riêng cho việc này; Windows cần bộ đọc PE tương ứng.)
+
+**Nội dung manifest** (cùng một lược đồ cho cả hai hình thức): `id`, `name`, `version`, `abi_version`, `target_apps` (`word`, `slides`, `excel`), `entry_win64`, `entry_linux`, `capabilities` (định dạng file đăng ký, widget UI, lệnh CLI) và `sandbox_profile` (mức cô lập và các syscall được phép trong Isolate Workspace, mục 3.7).
+
+**Nạp và vòng đời (`PluginManager`)**
+- **Lọc tĩnh trước khi nạp:** bỏ qua ngay, không tốn bộ nhớ nạp binary và không khởi tạo sandbox, nếu `abi_version` không khớp, `target_apps` không gồm ứng dụng đang chạy, hoặc plugin đang tắt (cờ `.disabled`).
+- **CLI thống nhất:** `<app> plugin list | install <path.zip|.dll|.so> | enable | disable | remove`, dùng được cho cả hai hình thức. `install` từ `.zip` giải nén vào `plugins/<id>/` rồi kiểm duyệt manifest; `.dll`/`.so` đơn lẻ chép vào `plugins/`.
+- Hiện trạng: chỉ các plugin đi kèm bản phát hành (`pdf`, `tools`) được nạp, danh sách cố định trong `ui/addins.asm`, chưa có manifest, chưa có `install` và `remove`. `plugin install` chỉ có ý nghĩa khi đã có sandbox (mục 3.7, 3.8).
+
+### 3.12 Plugin OOXML (`.docx`, `.xlsx`, `.pptx`) bằng Rust — kế hoạch, chưa triển khai
+
+**Phân vai.** Lõi Assembly giữ định dạng native (`.docf`, `.pptf`, `.excf`; tên cũ `.adoc`, `.asld`, `.asht` vẫn đọc được), `.txt`, `.csv`, `.pdf`. Riêng đọc/ghi OOXML tách thành plugin độc lập `plugins/ooxml/` (`ooxml.dll`, `ooxml.so`) viết bằng Rust, `crate-type = ["cdylib"]`.
+
+**Thư viện:** `zip` (chỉ bật `deflate` thuần Rust, tắt mọi tính năng khác) và `quick-xml` (đọc theo luồng, không sao chép).
+
+**Cấu hình release (nhỏ nhất có thể):** `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, `strip = true`. Bước cross-compile gắn vào `build/build.py`.
+
+**Môi trường build:** Rust chỉ dựng **trong WSL**, không cài lên máy chủ Windows. `build/build.py` gọi `wsl` cho bước này (như đang làm với kiểm thử Linux) và lấy artifact về `out/<target>/plugins/`. CI Linux cài Rust bằng `rustup` trong job; CI Windows dùng artifact đã cross-compile.
+
+**Hợp đồng ABI**
+- Export duy nhất: `#[no_mangle] pub extern "C" fn office_plugin_init(host: *const HostAPI) -> *const PluginInfo`, đúng quy ước gọi của OS (`win64` / `sysv64`), `struct_size` và `abi_version` ở đầu cấu trúc.
+- Mọi dữ liệu trả về cho lõi đều cấp phát bằng `host.arena_alloc` hoặc ghi vào buffer do Host đưa; plugin không trả con trỏ do allocator của riêng nó cấp.
+- Mọi hàm `extern "C"` bọc bằng `catch_unwind`/`panic = "abort"`: không bao giờ để panic hay unwind đi qua ranh giới sang Assembly.
+- Xử lý chạy thuần trên buffer hoặc fd Host đã cấp, không tự mở file, không tự mở mạng: vừa khớp Isolate Workspace (`seccomp-bpf` trên Linux, Job Object trên Windows) khi mở file OOXML từ nguồn không tin cậy.
+
+**Mâu thuẫn cần giải quyết trước khi làm (ghi nhận ngày 2026-12-09).** Bộ nạp plugin Linux tự viết chỉ nhận plugin tự chứa: không `DT_NEEDED`, không TLS, không libc (mục 3.6). Crate `zip` và `quick-xml` đều cần `std`, mà `std` kéo theo libc/TLS. Hướng xử lý, theo thứ tự ưu tiên:
+1. `#![no_std]` + `alloc`, allocator toàn cục chuyển sang `host.arena_alloc`; thay `zip` bằng `miniz_oxide` (hỗ trợ `no_std`) cùng bộ đọc thư mục ZIP tối giản tự viết; thay `quick-xml` bằng bộ đọc XML kéo (pull parser) tối giản tự viết, hoặc bản `quick-xml` chạy được không `std` nếu có.
+2. Chỉ cho Windows dùng `std` (bộ nạp Windows dùng `LoadLibrary` thật), còn Linux theo hướng 1. Hai bản phải cho kết quả giống nhau (cùng bộ test).
+3. Mở rộng bộ nạp Linux để hỗ trợ TLS và các relocation cần cho `std`: tốn công nhất, chỉ làm nếu 1 và 2 không đủ.
+
+**Phạm vi hỗ trợ**
+- **Word (`.docx`):** đoạn (`<w:p>`), run (`<w:r>`), đậm/nghiêng/gạch chân, cỡ chữ, màu chữ, căn lề, danh sách cơ bản, bảng (`<w:tbl>`).
+- **Excel (`.xlsx`):** nhiều sheet, số, chuỗi (`sharedStrings`), công thức (`<f>`), định dạng số cơ bản, độ rộng cột, gộp ô (`<mergeCells>`).
+- **Slides (`.pptx`):** danh sách slide, hộp chữ (`<p:sp>` / `<a:txBody>`), định dạng chữ, toạ độ và kích thước hình khối (đổi `EMU` sang `px` / `pt`: 914400 EMU = 1 inch), màu nền và viền.
+- Ngoài phạm vi: macro, nhúng OLE, theme/biểu đồ phức tạp, theo dõi thay đổi. Phần không hiểu thì giữ lại hoặc bỏ có báo, không làm hỏng phần còn lại.
+- Điều kiện để làm trọn phạm vi này: lõi phải có bảng trong Word, gộp ô trong Excel và định dạng chữ đủ rộng trong Slides (xem mục 5c).
+
+**Kiểm thử** (`tests/test_ooxml_plugin.py`): đọc file mẫu do công cụ khác tạo (Python `python-docx` / `openpyxl` / `python-pptx` hoặc file cố định trong `tests/data`) và so nội dung; round-trip `native → docx/xlsx/pptx → native`; fuzz file hỏng (ZIP bị cắt, XML sai, "zip bomb": tỉ lệ nén và kích thước giải nén bị chặn, đường dẫn `../` trong ZIP bị từ chối); test panic không xuyên qua ranh giới FFI; chạy được trong sandbox khi đã có Isolate Workspace. Chạy trên cả Windows và Linux.
 
 ### 3.9 Thư viện ngoài (quyết định ngày 2026-12-09)
 
@@ -485,6 +535,8 @@ Sandbox (`seccomp-bpf` / Job Object) là ranh giới bảo mật: cần người
 ## 6. Giai đoạn nâng cao (sau MVP)
 
 ### Chung
+
+- **Plugin OOXML bằng Rust** (`.docx`, `.xlsx`, `.pptx`) và **đóng gói plugin lai** có manifest: đặc tả ở mục 3.12 và 3.11. Thứ tự: manifest và bộ đọc PE/ELF trước, sandbox, rồi plugin OOXML (cần bảng Word, gộp ô Excel trong lõi).
 - **GPU là chính, CPU làm dự phòng:** trừu tượng hóa backend render, chọn D3D11/OpenGL hoặc Vulkan. Nếu khởi tạo GPU lỗi thì tự chuyển sang CPU.
 - DEFLATE/inflate, ZIP, XML parser, để **đọc rồi ghi** `.docx` / `.pptx` / `.xlsx`.
   - Khi ghi `.xlsx` phải **cảnh báo** nếu dữ liệu vượt 1.048.576 × 16.384.
