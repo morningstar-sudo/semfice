@@ -530,6 +530,27 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Hoãn sau mốc production: widget chung, đối tượng nhúng, sandbox, Protected View |
 | 🟡 Test | Lõi, CLI, golden Word/Slides/ribbon, Windows + Linux | Golden giao diện đầy đủ cho cả 3 app |
 
+### Báo cáo kiểm thử và kích thước (v0.78.0, 2026-12-09)
+
+| Hạng mục | Windows | Linux (WSL, Xvfb) | CI |
+|---|---|---|---|
+| `pytest` toàn bộ (lõi, 3 app, CLI, golden, fuzz ngắn) | 922 pass, 5 skip | 924 pass, 3 skip | xanh (Windows và Linux) |
+| Test lỗi | 0 | 0 | 0 |
+
+Test bỏ qua là các test cần thư viện ngoài tùy chọn (`pypdf` ở máy không có) hoặc chỉ chạy trên một hệ.
+
+| Nhị phân | Windows (byte) | Linux (byte, bản debug có symbol) |
+|---|---|---|
+| `word` | 203 264 | 503 128 |
+| `excel` | 158 720 | 367 544 |
+| `slides` | 181 760 | 450 784 |
+| lõi (`core.dll` / `libcore.so`) | 210 432 | 499 208 |
+| plugin `pdf` | 39 424 | 82 104 |
+| plugin `tools` | 4 096 | 4 616 |
+| `assets/` (font Noto, bảng Unicode) | 5,5 MB dùng chung | |
+
+Kích thước Linux lớn hơn vì bản dựng mặc định còn giữ thông tin gỡ lỗi; chưa có bước `strip` cho bản phát hành.
+
 Sandbox (`seccomp-bpf` / Job Object) là ranh giới bảo mật: cần người rà soát trước khi tin cậy nó với plugin lạ, kể cả khi test đã xanh.
 
 ## 6. Giai đoạn nâng cao (sau MVP)
