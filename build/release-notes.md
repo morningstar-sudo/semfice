@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel`:** Sort A-Z and Z-A by the cursor's column: the selected rows, or the
+block around the cursor with its header row left in place.
+
 **`slides`:** numbered thumbnails; drag one to move that slide; duplicate a slide
 (button or `Ctrl+J`).
 

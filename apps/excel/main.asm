@@ -58,6 +58,9 @@ extern sheet_set
 extern sheet_typed
 extern sheet_display
 extern sheet_copy
+extern sort_rows
+extern load_cell
+extern shift_formula
 extern sheet_recalc
 extern sheet_range_total
 extern sheet_serialize
@@ -2690,6 +2693,8 @@ PROC paste
 ENDPROC paste
 
 ; fill_down(): the first selected row into the rows below it
+%include "apps/excel/sort.inc"
+
 PROC fill_down, 32
   lea rdi, [LOC]
   call selection
@@ -3189,6 +3194,8 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_OPEN, .open
   ON CMD_SAVE, .save
   ON CMD_SAVEAS, .saveas
+  ON CMD_SORT_AZ, .sort_az
+  ON CMD_SORT_ZA, .sort_za
   ON CMD_THEME, .theme
   ON CMD_IME, .ime
   EPILOG
@@ -3296,6 +3303,14 @@ PROC command                      ; edi=CMD_* or tab
 .saveas:
   mov edi, 1
   call save_command
+  EPILOG
+.sort_az:
+  xor edi, edi
+  call sort_block
+  EPILOG
+.sort_za:
+  mov edi, 1
+  call sort_block
   EPILOG
 .theme:
   call ui_theme

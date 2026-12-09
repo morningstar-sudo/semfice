@@ -51,6 +51,9 @@ g_colour:  db "Colour", 0
 g_zoom:    db "Zoom", 0
 s_none:    db 0
 s_sum:      db "Sum", 0
+s_sort_az:  db "Sort A-Z", 0
+s_sort_za:  db "Sort Z-A", 0
+g_sort:     db "Sort", 0
 s_line:     db "Line", 0
 s_bold_cell:   db "Bold", 0
 s_italic_cell: db "Italic", 0
@@ -166,6 +169,9 @@ sheet_home:
   ITEM R_BUTTON, CMD_SUM, s_sum
   ITEM R_BUTTON, CMD_FILL, s_fill
   ITEM R_GROUP, 0, g_calc
+  ITEM R_BUTTON, CMD_SORT_AZ, s_sort_az
+  ITEM R_BUTTON, CMD_SORT_ZA, s_sort_za
+  ITEM R_GROUP, 0, g_sort
   ITEM R_BUTTON, CMD_ROW_INSERT, s_addrow
   ITEM R_BUTTON, CMD_ROW_DELETE, s_delrow
   ITEM R_BUTTON, CMD_COL_INSERT, s_addcol

@@ -4,7 +4,7 @@ CMD = dict(SAVE=1, EXPORT=2, UNDO=3, REDO=4, CUT=5, COPY=6, PASTE=7, FIND=8, REP
            SPACING=26, ZOOMIN=27, ZOOMOUT=28, INDENT=29, OUTDENT=30, PAGES=31, SLIDE_NEW=40, SLIDE_DEL=41,
            SLIDE_UP=42, SLIDE_DOWN=43, ADD_TEXT=44, ADD_RECT=45, ADD_ELLIPSE=46, FRONT=47, BACKWARD=48,
            PRESENT=49, SUM=50, FILL=51, ADD_LINE=52, ADD_ARROW=53, ADD_PICTURE=54, ROW_INSERT=55,
-           ROW_DELETE=56, COL_INSERT=57, COL_DELETE=58, PAPER=72, MARGINS=73, FONT=74, ADDINS=75, MARK=77, SLIDE_DUP=78)
+           ROW_DELETE=56, COL_INSERT=57, COL_DELETE=58, PAPER=72, MARGINS=73, FONT=74, ADDINS=75, MARK=77, SLIDE_DUP=78, SORT_AZ=79, SORT_ZA=80)
 L = lambda x0, y0, x1, y1: [(1, x0, y0, x1, y1)]
 R = lambda x, y, w, h: [(2, x, y, w, h)]
 F = lambda x, y, w, h: R(x, y, w, 1) + R(x, y + h - 1, w, 1) + R(x, y + 1, 1, h - 2) + R(x + w - 1, y + 1, 1, h - 2)
@@ -23,7 +23,7 @@ plus = lambda x, y: R(x, y + 2, 5, 1) + R(x + 2, y, 1, 5)
 page = F(3, 1, 10, 14)
 floppy = F(2, 2, 12, 12) + R(5, 3, 6, 3) + F(4, 8, 8, 6)
 grid = F(1, 3, 11, 11) + R(2, 8, 9, 1) + R(6, 4, 1, 9)
-ALONE = {"MARK", "SLIDE_DUP", "CUT", "COPY", "LEFT", "CENTER", "RIGHT", "JUSTIFY", "BULLETS", "NUMBERS", "INDENT", "OUTDENT",
+ALONE = {"SORT_AZ", "SORT_ZA", "MARK", "SLIDE_DUP", "CUT", "COPY", "LEFT", "CENTER", "RIGHT", "JUSTIFY", "BULLETS", "NUMBERS", "INDENT", "OUTDENT",
          "ZOOMIN", "ZOOMOUT", "SLIDE_DEL", "SLIDE_UP", "SLIDE_DOWN", "ADD_TEXT", "ADD_RECT", "ADD_ELLIPSE",
          "ADD_LINE", "ADD_ARROW", "ADD_PICTURE", "FRONT", "BACKWARD"}
 ICONS = {
@@ -73,6 +73,10 @@ ICONS = {
     "FRONT": F(1, 1, 9, 9) + A + R(6, 6, 9, 9),
     "BACKWARD": R(1, 1, 9, 9) + A + F(6, 6, 9, 9),
     "PRESENT": F(1, 1, 14, 11) + R(7, 12, 2, 3) + A + P((6, 3), (11, 6), (6, 9), (6, 3)),
+    "SORT_AZ": P((1, 6), (3, 1), (6, 6)) + R(2, 4, 3, 1) + R(1, 9, 6, 1) + L(6, 9, 1, 14) + R(1, 14, 6, 1)
+               + A + R(11, 2, 1, 12) + P((8, 11), (11, 14), (14, 11)),
+    "SORT_ZA": R(1, 1, 6, 1) + L(6, 1, 1, 6) + R(1, 6, 6, 1) + P((1, 14), (3, 9), (6, 14)) + R(2, 12, 3, 1)
+               + A + R(11, 2, 1, 12) + P((8, 11), (11, 14), (14, 11)),
     "SUM": P((12, 4), (12, 2), (3, 2), (8, 8), (3, 14), (12, 14), (12, 12)),
     "FILL": F(2, 1, 12, 5) + A + R(8, 7, 1, 8) + P((4, 11), (8, 15), (12, 11)),
     "ROW_INSERT": grid + A + plus(11, 11),
