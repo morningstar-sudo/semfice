@@ -13,6 +13,14 @@ TAB = 0x100
 RIBBON = 80
 
 
+ENTRIES = (17, 18, SAVE, 19, EXPORT, 76, THEME)   # the backstage panel, top down
+
+
+def entry(command):
+    """Where the File tab's panel shows a command."""
+    return 90, 34 + 34 * ENTRIES.index(command) + 17
+
+
 @pytest.fixture(scope="module")
 def ui(lib):
     p, i = ctypes.c_void_p, ctypes.c_int32
@@ -52,7 +60,7 @@ def test_each_tab_offers_its_commands(ui):
     assert set(buttons(ui)) == tabs | {CUT, COPY, PASTE, FIND, REPLACE,
                                        BOLD, ITALIC, UNDERLINE, GROW, SHRINK, 63}
     ui.of_ui_set_tab(1)
-    assert set(buttons(ui)) == tabs | {EXPORT, 17, 18, 19}
+    assert set(buttons(ui)) == tabs                            # the backstage is its own panel
     ui.of_ui_set_tab(2)
     assert set(buttons(ui)) == tabs | {THEME, IME, 27, 28, 31, 72, 73, 74, 75}
     ui.of_ui_set_tab(3)
@@ -99,10 +107,7 @@ def test_clicking_buttons_runs_commands(ui, tmp_path):
     assert text(tmp_path, "one two" + press(at[UNDO]) + press(at[REDO]), b"") == "one two"
     select = "\x1c\x02" * 2
     assert text(tmp_path, select + press(at[CUT]) + "\x06" + press(at[PASTE]), b"abcd") == "cdab"
-    ui.of_ui_set_tab(1)
-    file_tab = buttons(ui, 640)
-    ui.of_ui_set_tab(0)
-    code, _ = run(tmp_path, "pdf" + press(at[TAB + 1]) + press(file_tab[EXPORT]), name="r.txt")
+    code, _ = run(tmp_path, "pdf" + press(at[TAB + 1]) + press(entry(EXPORT)), name="r.txt")
     assert code == 0 and (tmp_path / "r.pdf").read_bytes().startswith(b"%PDF-")
     # switching tab then pressing the input method button turns Telex on
     ui.of_ui_set_tab(2)

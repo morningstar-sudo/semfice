@@ -64,6 +64,7 @@
 %define CMD_MARGINS    73
 %define CMD_FONT       74          ; the list of installed families
 %define CMD_ADDINS     75          ; the commands of the add-ins
+%define CMD_PLUGINS    76          ; the File tab's plugin page
 %define UI_TAB_BASE  0x100        ; tab n was hit
 
 ; dialogs and their results

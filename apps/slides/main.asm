@@ -74,6 +74,12 @@ extern win_set_timer
 extern win_fullscreen
 extern win_close
 extern ui_ribbon
+extern ui_backstage_click
+extern ui_backstage_draw
+extern ui_backstage_key
+extern ui_backstage_open
+extern ui_pointer
+extern ui_pointer_at
 extern ui_set_tab
 extern ui_set_profile
 extern ui_set_theme
@@ -1281,6 +1287,9 @@ PROC type_char, 16
   call dlg_char
   EPILOG
 .no_dialog:
+  call ui_backstage_open
+  test eax, eax
+  jnz .done
   cmp dword [presenting], 0
   je .editing
   cmp r12d, ' '
@@ -1903,6 +1912,11 @@ PROC key
   call dialog_done
   EPILOG
 .no_dialog:
+  mov edi, r12d
+  mov esi, r13d
+  call ui_backstage_key
+  test eax, eax
+  jnz .done
   cmp dword [presenting], 0
   jne .showing
   mov dword [nkeys], 0
@@ -2318,6 +2332,19 @@ PROC pointer_down, 16
   call show_slide
   EPILOG
 .editor:
+  mov edi, r12d
+  mov esi, r13d
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_backstage_click
+  cmp eax, -1
+  je .no_backstage
+  test eax, eax
+  jz .done
+  mov edi, eax
+  call command
+  EPILOG
+.no_backstage:
   cmp r13d, RIBBON_H
   jge .below
   xor edi, edi
@@ -3319,12 +3346,17 @@ PROC redraw
   inc r12d
   jmp .thumb
 .thumbs_done:
+  call ui_pointer_at
+  mov ecx, edx
+  mov edx, eax
   mov rdi, [cmds]
   mov esi, [view_w]
-  mov edx, -1
-  mov ecx, -1
   call ui_ribbon
   call draw_status
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
+  call ui_backstage_draw
   mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]
@@ -3848,7 +3880,16 @@ PROC app_main, 48
   cmp eax, EV_MOUSEMOVE
   jne .not_move
   test ebx, ebx
+  jnz .dragging
+  mov edi, [LOC + 4]              ; hover
+  mov esi, [LOC + 8]
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_pointer
+  test eax, eax
   jz .loop
+  jmp .draw
+.dragging:
   mov edi, [LOC + 4]
   mov esi, [LOC + 8]
   call drag_to

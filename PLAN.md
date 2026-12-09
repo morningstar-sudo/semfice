@@ -438,7 +438,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Lõi Word | B-Tree piece table (CoW + epoch), cache dòng theo đoạn | Đo và giữ < 2 ms/phím trên 100+ trang |
 | ✅ AVX2 | Pha alpha, `SUM`/`AVERAGE`, dispatch bằng CPUID | |
 | 🟡 File picker | Windows `GetOpen/SaveFileNameW` + `OFN_NOCHANGEDIR`; Linux tự vẽ (`getdents64` + `stat`) | Linux dùng `statx` |
-| 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, theme sáng/tối | Backstage, thanh trạng thái có zoom và nút bộ gõ |
+| 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối | Thanh trạng thái có zoom và nút bộ gõ |
 | 🟡 Word: trang | A4/Letter, lề, xem theo trang | Nền xám + bóng trang, thước kẻ, ngắt trang thủ công |
 | 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Highlight, dropdown font/cỡ, `Tab` thụt lề |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay, `.adoc`, `.txt`, PDF | Tô sáng mọi kết quả tìm, ảnh nội dòng (BMP/PNG), bảng |

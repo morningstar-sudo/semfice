@@ -36,6 +36,12 @@
 extern g_tokens
 extern g_palette
 extern ui_ribbon
+extern ui_backstage_click
+extern ui_backstage_draw
+extern ui_backstage_key
+extern ui_backstage_open
+extern ui_pointer
+extern ui_pointer_at
 extern ui_set_tab
 extern ui_set_theme
 extern ui_theme
@@ -3612,6 +3618,9 @@ PROC type_char, 16
   call dlg_char
   EPILOG
 .no_dialog:
+  call ui_backstage_open
+  test eax, eax
+  jnz .done
   cmp dword [bar], BAR_CLOSED
   je .document
   call bar_char
@@ -3899,6 +3908,17 @@ PROC click
   call menu_click
   EPILOG
 .no_menu:
+  mov edi, r12d
+  mov esi, r13d
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_backstage_click
+  cmp eax, -1
+  je .no_backstage
+  mov edi, eax
+  call ribbon_command             ; 0 does nothing
+  EPILOG
+.no_backstage:
   mov eax, [view_w]
   sub eax, SCROLL_W + 6
   cmp r12d, eax
@@ -4190,6 +4210,11 @@ PROC key
   call dialog_done
   jmp .done
 .no_dialog:
+  mov edi, r12d
+  mov esi, r13d
+  call ui_backstage_key
+  test eax, eax
+  jnz .done
   cmp dword [font_menu], 0
   je .no_menu
   mov edi, -10
@@ -5233,6 +5258,10 @@ PROC redraw
   mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]
+  call ui_backstage_draw
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
   call dlg_draw
   call surface_now
   mov rsi, rax
@@ -5834,6 +5863,9 @@ PROC app_main, 48
   call dlg_active
   test eax, eax
   jnz .ribbon_down                ; a single click, never a drag
+  call ui_backstage_open
+  test eax, eax
+  jnz .ribbon_down
   cmp dword [LOC + 8], RIBBON_H
   jl .ribbon_down
   mov dword [dragging], 1
@@ -5868,14 +5900,13 @@ PROC app_main, 48
 .no_bar_drag:
   cmp dword [dragging], 0
   jne .drag
-  xor edi, edi
-  mov esi, [view_w]
-  mov edx, [mouse_x]
-  mov ecx, [mouse_y]
-  call ui_ribbon
-  cmp eax, [hover]
-  je .loop
-  mov [hover], eax                ; repaint only when the highlight changes
+  mov edi, [mouse_x]
+  mov esi, [mouse_y]
+  mov edx, [view_w]
+  mov ecx, [view_h]
+  call ui_pointer
+  test eax, eax
+  jz .loop                        ; repaint only when the highlight changes
   call redraw
   jmp .loop
 .drag:

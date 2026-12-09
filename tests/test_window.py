@@ -77,7 +77,8 @@ def test_windows_uses_the_system_file_dialog(tmp_path, lib):
         xs, ys = [h[0] for h in hits], [h[1] for h in hits]
         return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
 
-    file_tab, save_as = centre(0x101, 0), centre(19, 1)
+    from test_ui import entry                   # here: test_ui imports this module
+    file_tab, save_as = centre(0x101, 0), entry(19)
     lib.of_text_set_font(None, 0)
 
     target = tmp_path / "tài liệu mới.txt"          # does not exist yet

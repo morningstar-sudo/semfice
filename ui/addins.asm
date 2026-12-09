@@ -289,6 +289,25 @@ PROC addin_complain               ; rdi=cstr to stderr -> eax=1
   EPILOG
 ENDPROC addin_complain
 
+; addin_name(edi=number) -> rax=the plugin's name or 0
+LEAF addin_name
+  lea rax, [known]
+.plugin:
+  cmp byte [rax], 0
+  je .none
+  test edi, edi
+  jz .done
+.skip:
+  inc rax
+  cmp byte [rax - 1], 0
+  jne .skip
+  dec edi
+  jmp .plugin
+.none:
+  xor eax, eax
+.done:
+  ret
+
 ; addin_command(rdi=action, rsi=plugin name) -> eax=exit code, for
 ; "APP plugin ..."
 PROC addin_command

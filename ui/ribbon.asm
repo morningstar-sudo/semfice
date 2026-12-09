@@ -153,13 +153,7 @@ home:
   ITEM R_BUTTON, CMD_REPLACE, s_replace
   ITEM R_GROUP, 0, g_search
   ITEM R_END, 0, s_home
-filetab:
-  ITEM R_BUTTON, CMD_NEW, s_new
-  ITEM R_BUTTON, CMD_OPEN, s_open
-  ITEM R_BUTTON, CMD_SAVE, s_save
-  ITEM R_BUTTON, CMD_SAVEAS, s_saveas
-  ITEM R_BUTTON, CMD_EXPORT, s_export
-  ITEM R_GROUP, 0, g_file
+filetab:                          ; the File tab is the backstage panel
   ITEM R_END, 0, s_filetab
 sheet_home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -225,20 +219,7 @@ slide_home:
   ITEM R_BUTTON, CMD_PRESENT, s_present
   ITEM R_GROUP, 0, g_show
   ITEM R_END, 0, s_home
-slide_file:
-  ITEM R_BUTTON, CMD_NEW, s_new
-  ITEM R_BUTTON, CMD_OPEN, s_open
-  ITEM R_BUTTON, CMD_SAVE, s_save
-  ITEM R_BUTTON, CMD_SAVEAS, s_saveas
-  ITEM R_GROUP, 0, g_file
-  ITEM R_END, 0, s_filetab
 deck_file:
-  ITEM R_BUTTON, CMD_NEW, s_new
-  ITEM R_BUTTON, CMD_OPEN, s_open
-  ITEM R_BUTTON, CMD_SAVE, s_save
-  ITEM R_BUTTON, CMD_SAVEAS, s_saveas
-  ITEM R_BUTTON, CMD_EXPORT, s_export
-  ITEM R_GROUP, 0, g_file
   ITEM R_END, 0, s_filetab
 view_slides:
   ITEM R_BUTTON, CMD_THEME, s_theme
@@ -311,6 +292,22 @@ LEAF ui_set_tab
   cmp edi, eax
   jae .done
   mov [active_tab], edi
+.done:
+  ret
+
+; ui_tab() -> eax=the tab that is showing
+LEAF ui_tab
+  mov eax, [active_tab]
+  ret
+
+; ui_icon(edi=command) -> rax=its icon (the flags byte; 0 operations if none)
+LEAF ui_icon
+  lea rax, [icons]
+  cmp edi, ICON_COMMANDS
+  jae .done
+  lea rcx, [icon_of]
+  movzx ecx, word [rcx + rdi * 2]
+  add rax, rcx
 .done:
   ret
 
