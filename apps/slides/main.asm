@@ -46,6 +46,7 @@ extern addin_command
 extern export_pages
 extern pdf_beside
 extern text_set_font
+extern text_set_face
 extern text_measure
 extern cmd_new
 extern cmd_reset
@@ -131,6 +132,13 @@ extern g_palette
 %define FLIP_H    8               ; in O_COLOR: the line starts on the right
 %define FLIP_V    16              ; ... at the bottom
 %define ROUND     32              ; in O_COLOR of a rectangle: with rounded corners
+; the text of a text box or a shape, also in O_COLOR
+%define TS_BOLD   0x40
+%define TS_ITALIC 0x80
+%define TS_UNDER  0x100
+%define TS_ALIGN  0x600           ; 0 left, 1 centre, 2 right (<< 9)
+%define TS_SIZE   0x3800          ; a step of the size table, xor 3 (<< 11)
+%define TS_ALL    0x3FC0
 %define LINE_UNITS 5
 
 ; object (32 bytes)
@@ -174,6 +182,12 @@ s_cannot:    db "Cannot open that file (not a presentation, or damaged)", 0
 s_empty:     db 0
 ext_asld:    db ".asld", 0
 font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
+font_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
+font_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
+font_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
+align 8
+face_paths:  dq font_bold, font_italic, font_both
+size_units:  dd 16, 20, 24, 28, 36, 44, 60, 80       ; the text sizes, in slide units
 graph_path:  db "assets/unicode/grapheme.bin", 0
 break_path:  db "assets/unicode/linebreak.bin", 0
 magic:       db "SFSLD1", 0, 0
@@ -749,7 +763,7 @@ PROC check_image, 16
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
   mov eax, [rbx + 20]             ; a palette number, and perhaps rounded corners
-  and eax, ~(7 | ROUND)
+  and eax, ~(7 | ROUND | TS_ALL)
   jnz .bad
   jmp .sized
 .a_picture:
@@ -1728,6 +1742,85 @@ PROC present                      ; edi=1 start, 0 stop
 ENDPROC present
 
 ; set_colour(edi=palette index)
+; text_object() -> rax=the selected object if it has text to format (a text box
+; or a shape), else 0
+PROC text_object
+  call chosen
+  test rax, rax
+  jz .none
+  mov ecx, [rax + O_TYPE]
+  cmp ecx, T_TEXT
+  jb .none
+  cmp ecx, T_ELLIPSE
+  ja .none
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC text_object
+
+; toggle_text(edi=TS_BOLD, TS_ITALIC or TS_UNDER)
+PROC toggle_text
+  mov ebx, edi
+  call text_object
+  test rax, rax
+  jz .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call text_object
+  xor [rax + O_COLOR], ebx
+.done:
+  EPILOG
+ENDPROC toggle_text
+
+; set_align(edi=0 left, 1 centre, 2 right)
+PROC set_align
+  mov ebx, edi
+  call text_object
+  test rax, rax
+  jz .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call text_object
+  and dword [rax + O_COLOR], ~TS_ALIGN
+  shl ebx, 9
+  or [rax + O_COLOR], ebx
+.done:
+  EPILOG
+ENDPROC set_align
+
+; size_step(edi=+1 or -1): a step up or down the table of sizes
+PROC size_step
+  mov ebx, edi
+  call text_object
+  test rax, rax
+  jz .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call text_object
+  mov ecx, [rax + O_COLOR]
+  mov edx, ecx
+  shr edx, 11
+  and edx, 7
+  xor edx, 3                      ; the step (a field of 0 is the usual size)
+  add edx, ebx
+  jns .not_below
+  xor edx, edx
+.not_below:
+  cmp edx, 7
+  jbe .not_above
+  mov edx, 7
+.not_above:
+  xor edx, 3
+  shl edx, 11
+  and ecx, ~TS_SIZE
+  or ecx, edx
+  mov [rax + O_COLOR], ecx
+.done:
+  EPILOG
+ENDPROC size_step
+
+
 PROC set_colour
   mov ebx, edi
   cmp dword [selected], -1
@@ -1737,7 +1830,7 @@ PROC set_colour
   call chosen
   cmp dword [rax + O_TYPE], T_PICTURE
   je .done
-  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND
+  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL
   or [rax + O_COLOR], ebx
 .done:
   EPILOG
@@ -1824,6 +1917,14 @@ PROC command
   ON CMD_ADD_RECT, .add_rect
   ON CMD_ADD_ELLIPSE, .add_ellipse
   ON CMD_ADD_ROUND, .add_round
+  ON CMD_BOLD, .bold
+  ON CMD_ITALIC, .italic
+  ON CMD_UNDERLINE, .underline
+  ON CMD_GROW, .grow
+  ON CMD_SHRINK, .shrink
+  ON CMD_LEFT, .align_left
+  ON CMD_CENTER, .align_centre
+  ON CMD_RIGHT, .align_right
   ON CMD_ADD_LINE, .add_line
   ON CMD_ADD_ARROW, .add_arrow
   ON CMD_ADD_PICTURE, .add_picture
@@ -1870,6 +1971,38 @@ PROC command
 .add_rect:
   mov edi, T_RECT
   call add_object
+  EPILOG
+.bold:
+  mov edi, TS_BOLD
+  call toggle_text
+  EPILOG
+.italic:
+  mov edi, TS_ITALIC
+  call toggle_text
+  EPILOG
+.underline:
+  mov edi, TS_UNDER
+  call toggle_text
+  EPILOG
+.grow:
+  mov edi, 1
+  call size_step
+  EPILOG
+.shrink:
+  mov edi, -1
+  call size_step
+  EPILOG
+.align_left:
+  xor edi, edi
+  call set_align
+  EPILOG
+.align_centre:
+  mov edi, 1
+  call set_align
+  EPILOG
+.align_right:
+  mov edi, 2
+  call set_align
   EPILOG
 .add_round:
   mov edi, T_RECT
@@ -2819,13 +2952,15 @@ LEAF release
 %define P_PX     16
 %define P_COLOUR 20
 %define P_CARET  24
+%define P_ALIGN  28               ; 0 left, 1 centre, 2 right
+%define P_UNDER  32               ; 1: underline
 PROC draw_text, 48
   mov rbx, rdi
   lea rdi, [scratch]
   mov esi, [rbx + P_LEN]
   lea rdx, [breaks]
   call linebreak
-  mov eax, [rbx + P_PX]
+  movzx eax, word [rbx + P_PX]   ; (the face is in the upper half)
   imul eax, eax, 13
   xor edx, edx
   mov ecx, 9
@@ -2893,18 +3028,65 @@ PROC draw_text, 48
   mov [LOC + 8], eax
   mov dword [LOC + 12], -1
 .emit:                            ; the line r13 .. [LOC + 8]
+  xor eax, eax
+  mov [LOC + 20], eax             ; its width, and how far in it starts
+  mov [LOC + 24], eax
   mov eax, [LOC + 8]
   sub eax, r13d
   jz .caret
+  cmp dword [rbx + P_ALIGN], 0
+  jne .measure_line
+  cmp dword [rbx + P_UNDER], 0
+  je .draw_line
+.measure_line:
+  lea rdi, [scratch]
+  add rdi, r13
+  mov esi, eax
+  mov edx, [rbx + P_PX]
+  call text_measure
+  mov [LOC + 20], eax
+  mov ecx, [rbx + P_W]
+  sub ecx, eax
+  jns .roomy
+  xor ecx, ecx
+.roomy:
+  cmp dword [rbx + P_ALIGN], 1
+  jne .not_centre
+  shr ecx, 1
+  jmp .start
+.not_centre:
+  cmp dword [rbx + P_ALIGN], 2
+  je .start
+  xor ecx, ecx
+.start:
+  mov [LOC + 24], ecx
+.draw_line:
+  mov eax, [LOC + 8]
+  sub eax, r13d
   mov rdi, [cmds]
   mov esi, [rbx + P_X]
+  add esi, [LOC + 24]
   mov edx, [LOC + 4]
-  add edx, [rbx + P_PX]
+  movzx ecx, word [rbx + P_PX]
+  add edx, ecx
   lea rcx, [scratch]
   add rcx, r13
   mov r8d, eax
   mov r9d, [rbx + P_COLOUR]
   call cmd_text
+  cmp dword [rbx + P_UNDER], 0
+  je .caret
+  mov rdi, [cmds]
+  mov esi, [rbx + P_X]
+  add esi, [LOC + 24]
+  mov edx, [LOC + 4]
+  movzx ecx, word [rbx + P_PX]
+  add edx, ecx
+  add edx, 2
+  mov ecx, [LOC + 20]
+  mov r8d, 2
+  mov r9d, [rbx + P_COLOUR]
+  call cmd_rect
 .caret:
   mov eax, [rbx + P_CARET]
   cmp eax, -1
@@ -2930,6 +3112,7 @@ PROC draw_text, 48
   mov edx, [rbx + P_PX]
   call text_measure
   add eax, [rbx + P_X]
+  add eax, [LOC + 24]
   mov r9d, [g_tokens + TK_ACCENT * 4]
   mov esi, eax
   mov edx, [LOC + 4]
@@ -3188,13 +3371,31 @@ PROC draw_slide, 96
   shr eax, 8
   add [DS_P + P_Y], eax
 .placed:
-  mov eax, TEXT_UNITS
+  mov eax, [r14 + O_COLOR]        ; the size this object's text asks for
+  shr eax, 11
+  and eax, 7
+  xor eax, 3
+  lea rcx, [size_units]
+  mov eax, [rcx + rax * 4]
   mov ecx, [DS_W]
   call scaled
   mov ecx, 2
   cmp eax, ecx
   cmovl eax, ecx
+  mov edx, [r14 + O_COLOR]        ; bold and italic choose the face
+  shr edx, 6
+  and edx, 3
+  shl edx, 16
+  or eax, edx
   mov [DS_P + P_PX], eax
+  mov eax, [r14 + O_COLOR]
+  shr eax, 9
+  and eax, 3
+  mov [DS_P + P_ALIGN], eax
+  xor eax, eax
+  test dword [r14 + O_COLOR], TS_UNDER
+  setnz al
+  mov [DS_P + P_UNDER], eax
   mov eax, r15d                   ; text box: its colour, black by default
   cmp dword [r14 + O_TYPE], T_TEXT
   je .ink
@@ -3952,6 +4153,22 @@ PROC app_main, 48
   mov rdi, rax
   mov rsi, rdx
   call text_set_font
+  mov ebx, 1                      ; bold, italic, bold italic
+.face:
+  lea rax, [face_paths]
+  mov rdi, [rax + rbx * 8 - 8]
+  call asset_map
+  mov rcx, rbx
+  shl rcx, 4
+  lea r8, [face_files]
+  mov [r8 + rcx], rax
+  mov [r8 + rcx + 8], rdx
+  mov edi, ebx
+  mov rsi, rax
+  call text_set_face
+  inc ebx
+  cmp ebx, 3
+  jbe .face
   call cmd_new
   mov [cmds], rax
 

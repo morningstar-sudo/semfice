@@ -609,7 +609,7 @@ def test_rounded_rectangles(ui, tmp_path):  # noqa: F811
     added = edit(tmp_path, ribbon_button(ui, 88), build([[]]))
     assert [(o["type"], o["colour"] & ROUND, o["colour"] & 7) for o in added[0]] == [(RECT, ROUND, 4)]
     # damaged colour fields are refused
-    bad = build([[dict(type=RECT, colour=ROUND << 1)]])
+    bad = build([[dict(type=RECT, colour=1 << 14)]])
     path = tmp_path / "bad.asld"
     path.write_bytes(bad)
     assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
@@ -634,3 +634,104 @@ def test_rounded_rectangles_reach_the_pdf(tmp_path):
     content = page.get_contents().get_data().decode()
     assert content.count(" c\n") + content.count(" c ") >= 4 and " re f" not in content.split("W n")[-1].split("BT")[0].replace(" re W n", "")
     assert page.extract_text().split() == ["bo", "góc"]
+
+
+# --------------------------------------------------- the text of a shape
+BOLD_T, ITALIC_T, UNDER_T, GROW_T, SHRINK_T, LEFT_T, CENTRE_T, RIGHT_T = 12, 13, 14, 15, 16, 20, 21, 22
+TS_BOLD, TS_ITALIC, TS_UNDER = 0x40, 0x80, 0x100
+TS_ALIGN, TS_SIZE = 0x600, 0x3800
+
+
+_format_cache = {}
+
+
+def format_tab(ui_lib, command):
+    if command not in _format_cache:
+        _format_cache[command] = _format_tab(ui_lib, command)
+    return _format_cache[command]
+
+
+def _format_tab(ui_lib, command):
+    """Open the Format tab (the fourth) of the slides and press a button there."""
+    ui_lib.of_ui_set_profile.argtypes = [ctypes.c_int]
+    ui_lib.of_ui_set_profile(1)
+    try:
+        ui_lib.of_ui_set_tab(0)
+        tab = [(x, 12) for x in range(0, 960, 2) if ui_lib.of_ui_ribbon(None, 960, x, 12) == 0x103][0]
+        ui_lib.of_ui_set_tab(3)
+        points = [(x, y) for y in range(28, 76, 4) for x in range(0, 960, 2)
+                  if ui_lib.of_ui_ribbon(None, 960, x, y) == command]
+    finally:
+        ui_lib.of_ui_set_tab(0)
+        ui_lib.of_ui_set_profile(0)
+    assert points, command
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    click = lambda px, py: pointer("\x1d", px, py) + RELEASE
+    return click(*tab) + click((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2)
+
+
+def one_shape(colour=4, text="chữ"):
+    return build([[dict(type=RECT, x=100, y=100, w=400, h=150, colour=colour, text=text)]])
+
+
+def test_text_style_buttons(ui, tmp_path):  # noqa: F811
+    deck = one_shape()
+    select = click(300, 160)                                    # the shape
+    got = lambda keys: edit(tmp_path, select + keys, deck)[0][0]["colour"]
+    assert got(format_tab(ui, BOLD_T)) == 4 | TS_BOLD
+    assert got(format_tab(ui, BOLD_T) + format_tab(ui, BOLD_T)) == 4
+    assert got(format_tab(ui, ITALIC_T) + format_tab(ui, UNDER_T)) == 4 | TS_ITALIC | TS_UNDER
+    assert got(format_tab(ui, CENTRE_T)) == 4 | (1 << 9)
+    assert got(format_tab(ui, RIGHT_T) + format_tab(ui, LEFT_T)) == 4
+    # sizes: one step is a field of 0 xor 3; up from the usual and down from it
+    up, down = got(format_tab(ui, GROW_T)), got(format_tab(ui, SHRINK_T))
+    assert (up & TS_SIZE) >> 11 == 4 ^ 3 and (down & TS_SIZE) >> 11 == 2 ^ 3
+    most = got(format_tab(ui, GROW_T) * 12)
+    least = got(format_tab(ui, SHRINK_T) * 12)
+    assert (most & TS_SIZE) >> 11 == 7 ^ 3 and (least & TS_SIZE) >> 11 == 0 ^ 3
+    # the colour buttons keep the formatting; undo takes a step back
+    colour = pointer("", 30, 12) + RELEASE + ribbon_button(ui, 32 + 1)           # back on Home
+    assert got(format_tab(ui, BOLD_T) + colour) == 1 | TS_BOLD
+    assert got(format_tab(ui, BOLD_T) + format_tab(ui, ITALIC_T) + ctrl("z")) == 4 | TS_BOLD
+    # nothing happens with nothing selected, or a picture or a line
+    assert edit(tmp_path, format_tab(ui, BOLD_T), deck)[0][0]["colour"] == 4
+
+
+def shape_pixels(tmp_path, colour, text="Hamburgefons"):
+    """The pixels of the shape's box that are not its fill: its text."""
+    deck = tmp_path / "r.asld"
+    deck.write_bytes(one_shape(colour, text))
+    subprocess.run([EXE, "render", str(deck), str(tmp_path / "r.bmp")], check=True)
+    raw = (tmp_path / "r.bmp").read_bytes()
+    offset = struct.unpack_from("<I", raw, 10)[0]
+    width, height = struct.unpack_from("<ii", raw, 18)
+    rows = []
+    for y in range(100, 250):
+        start = offset + ((y if height < 0 else -height - 1 - y) * 0 + y) * width * 4
+        rows.append(raw[start + 100 * 4:start + 500 * 4])
+    fill = rows[140][(480 - 100) * 4:(480 - 100) * 4 + 4]
+    return [(x + 100, y + 100) for y, row in enumerate(rows) for x in range(400) if row[x * 4:x * 4 + 4] != fill]
+
+
+def test_text_style_is_drawn(tmp_path):
+    plain = shape_pixels(tmp_path, 4)
+    bold, italic = shape_pixels(tmp_path, 4 | TS_BOLD), shape_pixels(tmp_path, 4 | TS_ITALIC)
+    assert plain and len(bold) > len(plain) and italic != plain
+    # larger text takes more room, centred text starts further in, right text further still
+    assert len(shape_pixels(tmp_path, 4 | ((4 ^ 3) << 11))) > len(plain) * 1.5
+    left, centre, right = (min(x for x, _ in shape_pixels(tmp_path, 4 | (a << 9))) for a in (0, 1, 2))
+    assert left < centre < right
+    flat, under = shape_pixels(tmp_path, 4, "MIM"), shape_pixels(tmp_path, 4 | TS_UNDER, "MIM")   # no descenders
+    ys = sorted({y for _, y in under} - {y for _, y in flat})
+    assert len(under) > len(flat) and ys and max(ys) - min(ys) <= 2     # a thin line below the text
+
+
+def test_text_style_in_the_pdf(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    deck = tmp_path / "t.asld"
+    deck.write_bytes(one_shape(4 | TS_BOLD | TS_ITALIC | (1 << 9), "Chữ đậm nghiêng"))
+    subprocess.run([EXE, "export", str(deck), str(tmp_path / "t.pdf")], check=True, timeout=30)
+    page = pypdf.PdfReader(str(tmp_path / "t.pdf"), strict=True).pages[0]
+    assert page.extract_text().split() == ["Chữ", "đậm", "nghiêng"]
+    names = sorted(f.get_object()["/BaseFont"] for f in page["/Resources"]["/Font"].values())
+    assert any("BoldItalic" in n for n in names), names

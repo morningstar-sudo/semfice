@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` text:** a Format tab: bold, italic, underline, larger and smaller, and left, centre
+or right, for the selected text box or shape (the whole text of it). Decks that use them
+cannot be opened by earlier versions.
+
 **`slides`:** rounded rectangle (Home, Insert). A deck that has one cannot be opened by
 earlier versions.
 

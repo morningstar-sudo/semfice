@@ -140,12 +140,14 @@ quick_names: dw s_save - strings, s_undo - strings, s_redo - strings
 tabs:
   dw s_home - strings, s_filetab - strings, s_view - strings, s_layout - strings
 %define TAB_COUNT 4
+slide_tabs:                       ; the presentation's fourth tab
+  dw s_home - strings, s_filetab - strings, s_view - strings, s_format - strings
 sheet_tabs:                       ; the spreadsheet's fourth tab
   dw s_home - strings, s_filetab - strings, s_view - strings, s_format - strings
 tab_items:
   dw home - items, filetab - items, view - items, layout - items
 slide_tab_items:
-  dw slide_home - items, deck_file - items, view_slides - items
+  dw slide_home - items, deck_file - items, view_slides - items, slide_format - items
 sheet_tab_items:
   dw sheet_home - items, deck_file - items, view_slides - items, sheet_format - items
 items:
@@ -245,6 +247,18 @@ slide_home:
   ITEM R_END, 0, s_home
 deck_file:
   ITEM R_END, 0, s_filetab
+slide_format:                     ; the text of the selected shape
+  ITEM R_BUTTON, CMD_BOLD, s_bold
+  ITEM R_BUTTON, CMD_ITALIC, s_italic
+  ITEM R_BUTTON, CMD_UNDERLINE, s_under
+  ITEM R_BUTTON, CMD_GROW, s_grow
+  ITEM R_BUTTON, CMD_SHRINK, s_shrink
+  ITEM R_GROUP, 0, g_font
+  ITEM R_BUTTON, CMD_LEFT, s_left
+  ITEM R_BUTTON, CMD_CENTER, s_center
+  ITEM R_BUTTON, CMD_RIGHT, s_right
+  ITEM R_GROUP, 0, g_para
+  ITEM R_END, 0, s_format
 view_slides:
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look
@@ -304,10 +318,6 @@ LEAF ui_set_profile
 ; tab_count() -> eax
 LEAF tab_count
   mov eax, TAB_COUNT
-  cmp dword [profile], 1
-  jne .word
-  mov eax, 3                      ; slides have no fourth tab
-.word:
   ret
 
 ; ui_set_tab(edi=tab)
@@ -494,8 +504,13 @@ PROC ui_ribbon, 112
 .tab:
   lea rax, [tabs]
   cmp dword [profile], 2
-  jne .names
+  jne .not_sheet
   lea rax, [sheet_tabs]
+  jmp .names
+.not_sheet:
+  cmp dword [profile], 1
+  jne .names
+  lea rax, [slide_tabs]
 .names:
   movzx eax, word [rax + r12 * 2]
   lea rdi, [strings]
