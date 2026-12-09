@@ -33,6 +33,11 @@
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
 %include "inc/addin.inc"
+extern popup_open
+extern popup_is_open
+extern popup_close
+extern popup_click
+extern popup_draw
 extern recent_watch
 extern recent_copy
 extern g_tokens
@@ -234,6 +239,26 @@ extern text_find
 %endmacro
 
 section .rodata
+menu_cut:    db "Cut", 0
+menu_copy:   db "Copy", 0
+menu_paste:  db "Paste", 0
+menu_find:   db "Find", 0
+menu_replace: db "Replace", 0
+align 8
+text_menu:
+  dd CMD_CUT, 0
+  dq menu_cut
+  dd CMD_COPY, 0
+  dq menu_copy
+  dd CMD_PASTE, 0
+  dq menu_paste
+  dd 0, 0
+  dq 0
+  dd CMD_FIND, 0
+  dq menu_find
+  dd CMD_REPLACE, 0
+  dq menu_replace
+%define TEXT_MENU_ITEMS 6
 newline_byte: db 10
 table_rows:   db 9, 9, 10, 9, 9, 10, 9, 9, 10
 align 16
@@ -3613,6 +3638,42 @@ PROC toggle_list
   EPILOG
 ENDPROC toggle_list
 
+; right_click(edi=x, esi=y): the menu of the text under the pointer; with nothing selected,
+; the caret goes there first
+PROC right_click
+  mov r12d, edi
+  mov r13d, esi
+  call dlg_active
+  test eax, eax
+  jnz .done
+  call ui_backstage_open
+  test eax, eax
+  jnz .done
+  cmp r13d, RIBBON_H
+  jl .done
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r13d, eax
+  jge .done
+  call selection
+  cmp rax, rdx
+  jne .open                       ; a selection is kept as it is
+  mov edi, r12d
+  mov esi, r13d
+  xor edx, edx
+  call click
+.open:
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [text_menu]
+  mov ecx, TEXT_MENU_ITEMS
+  mov r8d, [view_w]
+  mov r9d, [view_h]
+  call popup_open
+.done:
+  EPILOG
+ENDPROC right_click
+
 ; table_row() -> rax=start of the cursor's paragraph, rdx=its end, ecx=its tabs
 ; (0: not a row of a table); the text must be synced
 LEAF table_row
@@ -4868,6 +4929,7 @@ ENDPROC print_markdown
 ; type_char(edi=codepoint)
 PROC type_char, 16
   mov r12d, edi
+  call popup_close
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -5204,6 +5266,19 @@ PROC click
   mov r14d, edx
   mov r12d, edi
   mov r13d, esi
+  call popup_is_open
+  test eax, eax
+  jz .no_popup
+  mov edi, r12d                   ; the menu of a right click: an item, or nothing
+  mov esi, r13d
+  call popup_click
+  test eax, eax
+  jz .popup_done
+  mov edi, eax
+  call ribbon_command
+.popup_done:
+  EPILOG
+.no_popup:
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -5696,6 +5771,7 @@ ENDPROC save
 PROC key
   mov r12d, edi
   mov r13d, esi
+  call popup_close
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -7383,6 +7459,8 @@ PROC redraw
 .paint:
   call draw_font_menu
   mov rdi, [cmds]
+  call popup_draw
+  mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]
   call ui_backstage_draw
@@ -7801,6 +7879,8 @@ PROC run_script
   je .mouse
   cmp eax, 0x1A                   ; a click with Ctrl down (for the tests)
   je .mouse
+  cmp eax, 0x18                   ; a right click (for the tests)
+  je .mouse
   cmp eax, 10
   je .enter
   cmp eax, 8
@@ -7898,6 +7978,16 @@ PROC run_script
   lea rcx, [r12 + 2]
   cmp rcx, r13
   ja .save
+  cmp eax, 0x18
+  jne .not_right_click
+  movzx edi, byte [r12]
+  movzx esi, byte [r12 + 1]
+  shl edi, 3
+  shl esi, 2
+  add r12, 2
+  call right_click
+  jmp .next
+.not_right_click:
   cmp eax, 0x1A
   jne .normal_press
   movzx edi, byte [r12]           ; a click with Ctrl: a web address opens, else it is a click
@@ -8171,6 +8261,14 @@ PROC app_main, 48
   xor eax, eax
   EPILOG
 .mouse_down:
+  cmp dword [LOC + 12], 3         ; the right button opens a menu
+  jne .not_right
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call right_click
+  call redraw
+  jmp .loop
+.not_right:
   cmp dword [LOC + 12], 1         ; left button
   jne .loop
   call dlg_active

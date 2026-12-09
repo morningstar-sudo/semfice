@@ -47,6 +47,7 @@ s_tips:    db "Keyboard shortcuts", 0
 s_recent:  db "Recent files", 0
 s_nothing: db "Nothing opened yet", 0
 tips_word:
+  db "Right click: Cut, Copy, Paste, Find, Replace", 0
   db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
   db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
   db "Ctrl+A Select all   Ctrl+F Find   Ctrl+H Replace (Tab: next field)", 0
@@ -57,6 +58,7 @@ tips_word:
   db "Ctrl+E Vietnamese input (Telex, VNI)   Ctrl+T Light / dark", 0
   db 0
 tips_slides:
+  db "Right click an object: Cut, Copy, Paste, order", 0
   db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
   db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
   db "Ctrl+M New slide   Ctrl+J Duplicate slide   Ctrl+D Delete slide", 0
@@ -66,6 +68,7 @@ tips_slides:
   db "Ctrl+E Vietnamese input (Telex, VNI)   Ctrl+T Light / dark", 0
   db 0
 tips_excel:
+  db "Right click a cell: Cut, Copy, Paste, insert or delete rows and columns", 0
   db "Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+P PDF", 0
   db "Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X Cut   Ctrl+C Copy   Ctrl+V Paste", 0
   db "Ctrl+A Select all   Ctrl+F Find   Ctrl+H Replace (Tab: next field)", 0

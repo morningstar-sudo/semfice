@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Right click menus** in Word (Cut, Copy, Paste, Find, Replace), Excel (Cut, Copy, Paste, insert and delete rows and columns, merge, filter) and
+Slides (Cut, Copy, Paste, bring to front, send backward, new slide): the object or cell under the pointer is chosen first (a selection is kept
+as it is); a click elsewhere, a key or the wheel closes the menu. Windows now delivers the right button to the programs.
+
 **`slides` find and replace** (Ctrl+F, Ctrl+H, or the two buttons on the View tab): the bar over the left of the status bar works as in Excel. Enter goes to the
 next object (slide by slide, round to the first) whose text has the words, case ignored for A-Z; with Ctrl+H, Tab switches to the replacement,
 Enter replaces in the chosen object and goes on, Ctrl+A replaces in every object as one undo step, Esc closes.

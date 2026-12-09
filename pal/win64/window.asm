@@ -130,6 +130,8 @@ PROC wndproc
   je .down
   cmp r12d, 0x0202
   je .up
+  cmp r12d, 0x0204                ; WM_RBUTTONDOWN
+  je .right_down
   cmp r12d, 0x0113                ; WM_TIMER
   je .timer
   cmp r12d, 0x020A                ; WM_MOUSEWHEEL
@@ -167,6 +169,12 @@ PROC wndproc
   mov esi, r13d
   mov edi, EV_MOUSEDOWN
   jmp .mouse
+.right_down:                      ; the right button: a press of button 3
+  mov edi, EV_MOUSEDOWN
+  mov edx, r15d
+  mov ecx, 3
+  call ev_push
+  jmp .zero
 .up:
   mov r13d, esi
   WCALL ReleaseCapture

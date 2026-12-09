@@ -14,6 +14,11 @@
 %include "inc/abi.inc"
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
+extern popup_open
+extern popup_is_open
+extern popup_close
+extern popup_click
+extern popup_draw
 extern recent_watch
 extern recent_copy
 extern heap_alloc
@@ -1646,6 +1651,7 @@ ENDPROC delete_text
 PROC type_char, 16
   mov r12d, edi
   call fontmenu_close
+  call popup_close
   cmp dword [find_bar], 0
   je .no_find_bar
   mov edi, r12d
@@ -2807,6 +2813,31 @@ LEAF ctrl_command
 section .rodata
 s_nofont:   db "This font is not on this computer: showing Noto Sans", 0
 s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
+menu_cut:    db "Cut", 0
+menu_copy:   db "Copy", 0
+menu_paste:  db "Paste", 0
+menu_front:  db "Bring to front", 0
+menu_back:   db "Send backward", 0
+menu_new:    db "New slide", 0
+align 8
+object_menu:
+  dd CMD_CUT, 0
+  dq menu_cut
+  dd CMD_COPY, 0
+  dq menu_copy
+  dd CMD_PASTE, 0
+  dq menu_paste
+  dd 0, 0
+  dq 0
+  dd CMD_FRONT, 0
+  dq menu_front
+  dd CMD_BACKWARD, 0
+  dq menu_back
+  dd 0, 0
+  dq 0
+  dd CMD_SLIDE_NEW, 0
+  dq menu_new
+%define OBJECT_MENU_ITEMS 8
 s_find_label: db "Find: ", 0
 s_repl_label: db "Replace with: ", 0
 s_not_found: db "Not found", 0
@@ -2826,6 +2857,7 @@ PROC key
   mov r12d, edi
   mov r13d, esi
   call fontmenu_close
+  call popup_close
   cmp dword [find_bar], 0
   je .no_find_bar
   mov edi, r12d
@@ -3319,6 +3351,19 @@ LEAF handle_point
 PROC pointer_down, 16
   mov r12d, edi
   mov r13d, esi
+  call popup_is_open
+  test eax, eax
+  jz .no_popup
+  mov edi, r12d                   ; the menu of a right click: an item, or nothing
+  mov esi, r13d
+  call popup_click
+  test eax, eax
+  jz .popup_done
+  mov edi, eax
+  call command
+.popup_done:
+  EPILOG
+.no_popup:
   mov dword [drag], DRAG_NONE
   call fontmenu_is_open
   test eax, eax
@@ -3869,6 +3914,34 @@ PROC replace_in
   mov edx, ebx
   EPILOG
 ENDPROC replace_in
+
+; right_click(edi=x, esi=y): the menu of what is under the pointer on the slide, which is
+; chosen first
+PROC right_click
+  mov r12d, edi
+  mov r13d, esi
+  cmp r12d, PANEL_W
+  jl .done
+  cmp r13d, RIBBON_H
+  jl .done
+  mov eax, [view_h]
+  sub eax, STATUS_H + NOTES_H
+  cmp r13d, eax
+  jge .done
+  mov edi, r12d                   ; the same hit test as a left press: it chooses the object
+  mov esi, r13d
+  call pointer_down
+  call release
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [object_menu]
+  mov ecx, OBJECT_MENU_ITEMS
+  mov r8d, [view_w]
+  mov r9d, [view_h]
+  call popup_open
+.done:
+  EPILOG
+ENDPROC right_click
 
 ; set_object_text(rdi=object, rsi=text, rdx=length): all of its text replaced
 PROC set_object_text
@@ -5409,6 +5482,8 @@ PROC redraw
   mov esi, [view_h]
   call fontmenu_draw
   mov rdi, [cmds]
+  call popup_draw
+  mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]
   call ui_backstage_draw
@@ -5753,6 +5828,8 @@ PROC run_script
   je .mouse
   cmp eax, 0x1E
   je .mouse
+  cmp eax, 0x18                   ; a right click (for the tests)
+  je .mouse
   cmp eax, 0x1F
   jne .not_escape
   mov edi, K_ESCAPE
@@ -5793,9 +5870,14 @@ PROC run_script
   shl edi, 3
   shl esi, 3
   add r12, 2
+  cmp eax, 0x18
+  je .right
   cmp eax, 0x1E
   je .drag
   call pointer_down
+  jmp .next
+.right:
+  call right_click
   jmp .next
 .drag:
   call drag_to
@@ -5970,6 +6052,13 @@ PROC app_main, 48
 .not_key:
   cmp eax, EV_MOUSEDOWN
   jne .not_down
+  cmp dword [LOC + 12], 3
+  jne .not_right
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call right_click
+  jmp .draw
+.not_right:
   cmp dword [LOC + 12], 1
   jne .loop
   mov ebx, 1

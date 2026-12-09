@@ -14,6 +14,11 @@
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
 %include "inc/sheet.inc"
+extern popup_open
+extern popup_is_open
+extern popup_close
+extern popup_click
+extern popup_draw
 extern recent_watch
 extern recent_copy
 extern heap_alloc
@@ -226,6 +231,40 @@ extern g_tokens
 %define ACT_RECENT 4              ; open the file in recent_path
 
 section .rodata
+menu_cut:    db "Cut", 0
+menu_copy:   db "Copy", 0
+menu_paste:  db "Paste", 0
+menu_row_in: db "Insert row", 0
+menu_row_out: db "Delete row", 0
+menu_col_in: db "Insert column", 0
+menu_col_out: db "Delete column", 0
+menu_merge:  db "Merge or split cells", 0
+menu_filter: db "Filter by this cell", 0
+align 8
+cell_menu:
+  dd CMD_CUT, 0
+  dq menu_cut
+  dd CMD_COPY, 0
+  dq menu_copy
+  dd CMD_PASTE, 0
+  dq menu_paste
+  dd 0, 0
+  dq 0
+  dd CMD_ROW_INSERT, 0
+  dq menu_row_in
+  dd CMD_ROW_DELETE, 0
+  dq menu_row_out
+  dd CMD_COL_INSERT, 0
+  dq menu_col_in
+  dd CMD_COL_DELETE, 0
+  dq menu_col_out
+  dd 0, 0
+  dq 0
+  dd CMD_MERGE, 0
+  dq menu_merge
+  dd CMD_FILTER, 0
+  dq menu_filter
+%define CELL_MENU_ITEMS 11
 s_find_label: db "Find: ", 0
 s_repl_label: db "Replace with: ", 0
 s_not_found: db "Not found", 0
@@ -1411,6 +1450,7 @@ ENDPROC clear_selection
 PROC type_char, 16
   mov r12d, edi
   call fontmenu_close
+  call popup_close
   cmp dword [find_bar], 0
   je .no_find_bar
   mov edi, r12d
@@ -4220,6 +4260,7 @@ PROC key
   mov r12d, edi
   mov r13d, esi
   call fontmenu_close
+  call popup_close
   cmp dword [find_bar], 0
   je .no_find_bar
   mov edi, r12d
@@ -4580,6 +4621,19 @@ ENDPROC edge_at
 PROC pointer_down
   mov r12d, edi
   mov r13d, esi
+  call popup_is_open
+  test eax, eax
+  jz .no_popup
+  mov edi, r12d                   ; the menu of a right click: an item, or nothing
+  mov esi, r13d
+  call popup_click
+  test eax, eax
+  jz .popup_done
+  mov edi, eax
+  call command
+.popup_done:
+  EPILOG
+.no_popup:
   mov dword [dragging], 0
   mov dword [hdr_drag], 0
   mov dword [chart_drag], 0
@@ -5031,6 +5085,52 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+; right_click(edi=x, esi=y): the menu of the cell under the pointer; that cell is chosen first
+; unless it is in the selection
+PROC right_click, 48
+  mov r12d, edi
+  mov r13d, esi
+  call commit
+  cmp r13d, GRID_Y
+  jl .done
+  cmp r12d, HEAD_W
+  jl .done
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r13d, eax
+  jge .done
+  mov edi, r12d
+  mov esi, r13d
+  call cell_at
+  mov r14d, eax                   ; row
+  mov r15d, edx                   ; column
+  lea rdi, [LOC]
+  call selection
+  cmp r14d, [LOC]
+  jb .outside
+  cmp r14d, [LOC + 8]
+  ja .outside
+  cmp r15d, [LOC + 4]
+  jb .outside
+  cmp r15d, [LOC + 12]
+  jbe .open
+.outside:
+  mov edi, r14d
+  mov esi, r15d
+  xor edx, edx
+  call move_to
+.open:
+  mov edi, r12d
+  mov esi, r13d
+  lea rdx, [cell_menu]
+  mov ecx, CELL_MENU_ITEMS
+  mov r8d, [view_w]
+  mov r9d, [view_h]
+  call popup_open
+.done:
+  EPILOG
+ENDPROC right_click
+
 ; filter_by_cell(): hide the rows, under the first, whose text in this column differs
 ; from the cell under the cursor (a second filter narrows the first)
 PROC filter_by_cell
@@ -6807,6 +6907,8 @@ PROC redraw
   mov rdi, [cmds]
   mov esi, [view_h]
   call fontmenu_draw
+  mov rdi, [cmds]
+  call popup_draw
   call ui_pointer_at
   mov ecx, edx
   mov edx, eax
@@ -7503,6 +7605,8 @@ PROC run_script
   je .mouse
   cmp eax, 0x1E
   je .mouse
+  cmp eax, 0x18                   ; a right click (for the tests)
+  je .mouse
   cmp eax, 0x1F
   jne .not_escape
   mov edi, K_ESCAPE
@@ -7543,9 +7647,14 @@ PROC run_script
   shl edi, 3
   shl esi, 3
   add r12, 2
+  cmp eax, 0x18
+  je .right
   cmp eax, 0x1E
   je .drag
   call pointer_down
+  jmp .next
+.right:
+  call right_click
   jmp .next
 .drag:
   call drag_to
@@ -7704,6 +7813,13 @@ PROC app_main, 32
 .not_key:
   cmp eax, EV_MOUSEDOWN
   jne .not_down
+  cmp dword [LOC + 12], 3
+  jne .not_right
+  mov edi, [LOC + 4]
+  mov esi, [LOC + 8]
+  call right_click
+  jmp .draw
+.not_right:
   cmp dword [LOC + 12], 1
   jne .loop
   mov ebx, 1
