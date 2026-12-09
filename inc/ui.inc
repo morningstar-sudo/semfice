@@ -94,6 +94,8 @@
 %define CMD_LAYOUT_TITLE 111       ; Slides: add a title
 %define CMD_LAYOUT_BODY  112       ; Slides: add a title and a bulleted body
 %define CMD_NEXT_FONT  113         ; Excel, Slides: the next installed font family
+%define CMD_XFIND      114         ; Excel: find (an icon only)
+%define CMD_XREPLACE   115         ; Excel: find and replace
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` find and replace** (Ctrl+F, Ctrl+H or the two buttons on Home): a bar over the left of the status bar. Enter goes to the next cell
+whose text has the words (letters A-Z match in either case; formulas are searched as typed), round to the first; Ctrl+H adds a
+replacement field (Tab switches): Enter replaces in the cell and goes on, Ctrl+A replaces in every cell as one undo step, Esc closes.
+The row and column buttons of Home are icon-only now, to make room.
+
 **`slides` copy, cut and paste** (Ctrl+C, Ctrl+X, Ctrl+V and the Home tab): an object is copied with its formatting and text, pasted a little lower and to
 the right; the text also goes to the system clipboard, so it can be pasted into Word or a text box; while typing, copy takes the box's text
 and paste inserts the clipboard at the caret. Paste, Cut, Copy, New slide are icon-only buttons now.
