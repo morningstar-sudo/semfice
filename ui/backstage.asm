@@ -70,7 +70,7 @@ tips_excel:
   db "Drag the corner of a selection to fill; drag a border to resize", 0
   db "Ctrl+E Vietnamese input (Telex, VNI)   Ctrl+T Light / dark", 0
   db 0
-tip_lists: dq tips_word, tips_slides, tips_excel
+tip_lists: dd tips_word - tip_lists, tips_slides - tip_lists, tips_excel - tip_lists   ; (no absolute addresses in a library)
 s_head:    db "Plugins", 0
 s_later:   db "A change applies the next time a program starts.", 0
 s_on:      db "Enabled", 0
@@ -248,7 +248,8 @@ PROC backstage, 48
   BTEXT PAGE_X, TAB_H + 30, r15, TK_INK
   call ui_profile
   lea rcx, [tip_lists]
-  mov r15, [rcx + rax * 8]
+  movsxd rax, dword [rcx + rax * 4]   ; (the list is before the table: a negative offset)
+  lea r15, [rcx + rax]
   mov r12d, TAB_H + 68
 .tip:
   cmp byte [r15], 0
