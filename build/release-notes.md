@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Pictures:** `slides` takes PNG and JPEG (also progressive, greyscale and with
+transparency, laid over white) as well as BMP. A deck with such pictures cannot be
+opened by earlier versions. Decoding uses stb_image (MIT or public domain), with
+limits on size; pictures bigger than 8192 pixels a side are refused.
+
 **`excel`:** Sort A-Z and Z-A by the cursor's column: the selected rows, or the
 block around the cursor with its header row left in place.
 

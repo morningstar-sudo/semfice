@@ -278,6 +278,20 @@ Yêu cầu kỹ thuật:
 
 ---
 
+### 3.9 Thư viện ngoài (quyết định ngày 2026-12-09)
+
+Mặc định tự viết bằng asm; chỉ nhúng mã ngoài khi tự viết quá tốn công hoặc quá rủi ro. Quy tắc:
+
+- Chép **mã nguồn** vào `third_party/<tên>/`, kèm `README.md` ghi phiên bản, nguồn, giấy phép và mọi chỗ đã sửa. Không tải khi build.
+- **Không libc.** C chỉ được biên dịch `-ffreestanding`; `shim/` chứa vài header giả, `mem*` và bộ nhớ lấy từ heap của chương trình (`heap_alloc`). Không đưa libc vào `pal/linux`.
+- Trình biên dịch: `clang`, hoặc `zig cc` trong gói `ziglang` khi máy không có clang (`build/build.py`). CI Linux cài `clang`; CI Windows dùng `ziglang` đã có trong `requirements.txt`.
+- Dữ liệu vào từ file lạ: **kiểm tra kích thước trước khi giải mã** (tối đa 8192 px mỗi cạnh, 16 triệu điểm ảnh), và có test fuzz bằng file hỏng và bị cắt (`tests/test_pictures.py`, `SEMFICE_FUZZ_ROUNDS`).
+- Khi mã ngoài sai, ưu tiên sửa nhỏ có chú thích `SEMFICE` và ghi vào README, kèm test hồi quy.
+
+Đã dùng: **`stb_image` 2.34, chỉ PNG và JPEG** (BMP vẫn là mã của mình). Chưa dùng: `miniz` (chỉ khi làm `.docx`/`.xlsx`).
+
+**Không làm:** video (ngoài phạm vi). **Hoãn sau mốc production:** sandbox, Protected View, đối tượng nhúng; hiện chỉ nạp plugin đi kèm bản phát hành.
+
 ## 4. Thiết kế text engine (dùng chung cho Word và textbox PPT)
 
 - **Hai vùng nhớ tuyến tính:**
@@ -441,9 +455,9 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối | Thanh trạng thái có zoom và nút bộ gõ cho Excel và Slides (Word đã có) |
 | 🟡 Word: trang | A4/Letter, lề, trang trên nền xám có viền và bóng, thước kẻ (kéo để chọn 1 trong 3 mức lề), thanh trạng thái đầy đủ, ngắt trang `Ctrl+Enter` | |
 | 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font/cỡ |
-| 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, `.adoc`, `.txt`, PDF | Ảnh nội dòng (BMP/PNG), bảng |
+| 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, `.adoc`, `.txt`, PDF | Ảnh nội dòng (BMP/PNG/JPEG), bảng |
 | 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder, ghi chú diễn giả |
-| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, BMP, 8 handle, thứ tự lớp | Rounded rect, PNG, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
+| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Rounded rect, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%` | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền, tăng/giảm số lẻ, tiền tệ, ngày |
@@ -451,7 +465,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | ✅ Excel: dữ liệu | Average, Count, Sum trên thanh trạng thái; Sort A-Z/Z-A (giữ dòng tiêu đề, tối đa 65.536 ô) | |
 | 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk, PDF vừa chiều ngang |
 | 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |
-| 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Widget chung, đối tượng nhúng, sandbox, Protected View |
+| 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Hoãn sau mốc production: widget chung, đối tượng nhúng, sandbox, Protected View |
 | 🟡 Test | Lõi, CLI, golden Word/Slides/ribbon, Windows + Linux | Golden giao diện đầy đủ cho cả 3 app |
 
 Sandbox (`seccomp-bpf` / Job Object) là ranh giới bảo mật: cần người rà soát trước khi tin cậy nó với plugin lạ, kể cả khi test đã xanh.

@@ -558,3 +558,39 @@ def test_dragging_thumbnails_reorders_slides(tmp_path):
     # one drag is one undo step
     keys = pointer("\x1d", *thumb(0)) + pointer("\x1e", *thumb(1)) + pointer("\x1e", *thumb(3)) + RELEASE
     assert [s[0]["text"] for s in edit(tmp_path, keys + ctrl("z"), start)] == list("abcd")
+
+
+def test_png_and_jpeg_pictures(ui, tmp_path):  # noqa: F811
+    PIL = pytest.importorskip("PIL.Image")
+    import io
+    from test_pictures import png
+    rows = [[(x * 6) & 255, (y * 8) & 255, 90] for y in range(30) for x in [0]]
+    rows = [sum(([(x * 6) & 255, (y * 8) & 255, 90] for x in range(40)), []) for y in range(30)]
+    as_png = png(40, 30, 2, 8, rows)
+    out = io.BytesIO()
+    PIL.new("RGB", (40, 30), (200, 30, 30)).save(out, "JPEG", quality=90)
+    for name, source in (("a.png", as_png), ("b.jpg", out.getvalue())):
+        (tmp_path / name).write_bytes(source)
+        code, data = run(tmp_path, ribbon_button(ui, 54) + name + ENTER, name=name + ".asld")
+        assert code == 0
+        assert pictures_in(data) == [(PICTURE, (460, 255, 40, 30), source)], name
+        # and it shows, when the file is opened again
+        width, height, pixel = rendered(tmp_path, data)
+        x, y = 480, 270                       # the render is the slide itself, 960 x 540
+        assert pixel(x, y) != (255, 255, 255), name
+    assert pixel(480, 270)[0] > 150                          # the red JPEG
+
+
+def test_png_pictures_reach_the_pdf(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    from test_pictures import png
+    source = png(5, 3, 6, 8, [[255, 0, 0, 255] * 5, [0, 255, 0, 128] * 5, [0, 0, 255, 0] * 5])
+    one = struct.pack("<IiiiiII", PICTURE, 10, 20, 130, 70, 0, len(source)) + source
+    deck, out = tmp_path / "d.asld", tmp_path / "d.pdf"
+    deck.write_bytes(b"SFSLD1\0\0" + struct.pack("<II", 1, 1) + one)
+    subprocess.run([EXE, "export", str(deck), str(out)], check=True, timeout=30)
+    image = pypdf.PdfReader(str(out), strict=True).pages[0]["/Resources"]["/XObject"]["/Im0"]
+    rgb = image.get_data()
+    assert (image["/Width"], image["/Height"]) == (5, 3)
+    # the half-transparent green and the clear blue are laid over white
+    assert rgb[:3] == bytes((255, 0, 0)) and rgb[15:18] == bytes((127, 255, 127)) and rgb[30:33] == bytes((255, 255, 255))

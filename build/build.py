@@ -42,6 +42,18 @@ def find_tool(name):
     return [sys.executable, "-m", "ziglang", name]
 
 
+def find_cc():
+    """clang from PATH, else the one inside the ziglang wheel (`zig cc`)."""
+    found = shutil.which("clang")
+    if found:
+        return [found]
+    try:
+        import ziglang  # noqa: F401
+    except ImportError:
+        sys.exit("clang not found (install clang, or: pip install ziglang)")
+    return [sys.executable, "-m", "ziglang", "cc"]
+
+
 def find_ar():
     for name in ("llvm-ar", "ar"):
         found = shutil.which(name)
@@ -107,6 +119,38 @@ def assemble(target, files, release):
     return objects
 
 
+# C sources: only third-party code, with no libc behind it (see PLAN.md, 3.9)
+C_DIRS = ["third_party/stb"]
+
+
+def compile_c(target, release):
+    """third_party/*/*.c -> objects. -nostdlibinc keeps the compiler's own
+    headers (stddef.h...) and drops every libc one; the shims stand in."""
+    objects = []
+    triple = "x86_64-windows-gnu" if target == "win64" else "x86_64-linux-gnu"
+    ext = "obj" if target == "win64" else "o"
+    for d in C_DIRS:
+        for src in sorted(glob.glob(os.path.join(ROOT, d, "*.c"))):
+            rel = os.path.relpath(src, ROOT).replace(os.sep, "/")
+            obj = f"out/{target}/obj/{rel.replace('/', '_')[:-2]}.{ext}"
+            cmd = find_cc() + ["-target", triple, "-c", rel, "-o", obj, "-O2", "-std=c11",
+                               "-ffreestanding", "-fno-builtin", "-nostdlibinc",
+                               "-isystem", f"{d}/shim", "-I", d,
+                               "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
+                               "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                               "-Wno-unused-parameter", "-Wno-sign-compare",
+                               "-Wframe-larger-than=12000"]
+            if target == "win64":
+                cmd += ["-D_WIN32"]
+            else:
+                cmd += ["-fPIC", "-fvisibility=hidden"]
+            if not release and target == "linux":
+                cmd += ["-g"]
+            run(cmd)
+            objects.append(obj)
+    return objects
+
+
 def import_libs():
     libs = []
     for path in sorted(glob.glob(os.path.join(ROOT, "build", "defs", "*.def"))):
@@ -158,7 +202,7 @@ def build(target, release=False):
     os.makedirs(os.path.join(OUT, target), exist_ok=True)
     pal = "pal/win64" if target == "win64" else "pal/linux"
     lib_files = sources(pal, *[d for d in LIB_DIRS])
-    lib_objs = assemble(target, lib_files, release)
+    lib_objs = assemble(target, lib_files, release) + compile_c(target, release)
     entry_objs = assemble(target, sources(pal + "/entry"), release)
     core_lib = static_library(target, lib_objs)
 

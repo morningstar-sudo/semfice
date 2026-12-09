@@ -6,9 +6,10 @@ the MVP test matrix in [docs/MVP_TESTS.md](docs/MVP_TESTS.md).
 
 ## Build and test
 
-Needs NASM and LLVM lld, plus Python 3 with `build/requirements.txt` (which
-includes lld via `ziglang`): pytest, fonttools
-and pypdf.
+Needs NASM, LLVM lld and clang (for the PNG/JPEG decoder in `third_party/`), plus
+Python 3 with `build/requirements.txt`. That file includes `ziglang`, which brings
+lld and, as `zig cc`, a clang when none is installed. The tests use pytest,
+fonttools, pypdf and Pillow.
 
     python build/build.py linux win64   # either OS can build both
     python -m pytest -q                 # builds, then tests the host OS

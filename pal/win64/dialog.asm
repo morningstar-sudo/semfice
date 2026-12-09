@@ -19,7 +19,7 @@ filter_sheet:
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
 ext_sheet: dw __utf16__("asht"), 0
 filter_picture:
-  dw __utf16__("Pictures (*.bmp)"), 0, __utf16__("*.bmp"), 0
+  dw __utf16__("Pictures (*.bmp, *.png, *.jpg)"), 0, __utf16__("*.bmp;*.png;*.jpg;*.jpeg"), 0
   dw __utf16__("All files"), 0, __utf16__("*.*"), 0, 0
 ext_picture: dw __utf16__("bmp"), 0
 ext_doc:  dw __utf16__("adoc"), 0

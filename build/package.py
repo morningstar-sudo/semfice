@@ -54,7 +54,7 @@ def main():
             for f in sorted(files):
                 full = os.path.join(folder, f)
                 add(archive, full, os.path.relpath(full, ROOT).replace(os.sep, "/"))
-        for doc in ("LICENSE", "README.md", "VERSION"):
+        for doc in ("LICENSE", "THIRD_PARTY.md", "README.md", "VERSION"):
             add(archive, os.path.join(ROOT, doc), doc)
     print(path)
 

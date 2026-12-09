@@ -55,8 +55,8 @@ extern cmd_text
 extern cmd_font_size
 extern cmd_line
 extern cmd_image
-extern bmp_check
-extern bmp_decode
+extern picture_check
+extern picture_decode
 extern cmd_clip_push
 extern cmd_clip_pop
 extern gfx_execute
@@ -197,7 +197,7 @@ c_plugin:    db "plugin", 0
 c_script:    db "--script", 0
 c_export:    db "export", 0
 ext_bmp:     db ".bmp", 0
-s_nopicture: db "Not a picture that can be inserted (uncompressed BMP, 24 or 32 bit)", 0
+s_nopicture: db "Not a picture that can be inserted (BMP 24 or 32 bit, PNG or JPEG)", 0
 c_dash_o:    db "-o", 0
 s_exported:  db "Exported the PDF next to the file", 0
 s_savefirst: db "Save the presentation first", 0
@@ -464,7 +464,7 @@ PROC image_add
   mov r13, rsi
   cmp dword [image_count], MAX_IMAGES
   jae .no
-  call bmp_decode
+  call picture_decode
   test rax, rax
   jz .no
   mov ebx, [image_count]
@@ -763,7 +763,7 @@ PROC check_image, 16
   ja .bad
   mov rdi, rbx
   mov rsi, r15
-  call bmp_check
+  call picture_check
   test eax, eax
   jz .bad
 .picture_ok:
