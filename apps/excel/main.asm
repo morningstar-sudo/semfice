@@ -14,6 +14,10 @@
 %include "inc/gfx.inc"
 %include "inc/ui.inc"
 %include "inc/sheet.inc"
+extern recovery_data_path
+extern recovery_note
+extern recovery_clear
+extern recovery_pending
 extern popup_open
 extern popup_is_open
 extern popup_close
@@ -267,6 +271,9 @@ cell_menu:
   dd CMD_FILTER, 0
   dq menu_filter
 %define CELL_MENU_ITEMS 11
+rec_tag:    db "excel", 0
+rec_ext:    db ".excf", 0
+s_restored: db "Restored the work that was not saved", 0
 s_find_label: db "Find: ", 0
 s_repl_label: db "Replace with: ", 0
 s_not_found: db "Not found", 0
@@ -374,6 +381,9 @@ pending:     resd 1
 view_w:      resd 1
 view_h:      resd 1
 recent_path: resb 4200            ; the file to open from the recent list
+orig_path:  resb 4200             ; the name a recovered document had
+autosave_ticks: resd 1
+rec_active: resd 1                ; a copy of the document has been written and may be out of date
 offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
@@ -5109,6 +5119,85 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+%define AUTOSAVE_TICKS 110        ; about a minute of the caret's blinking
+
+; autosave_now(): a copy of the document with changes in the settings folder
+PROC autosave_now
+  cmp dword [dirty], 0
+  je .done
+  lea rdi, [rec_tag]
+  lea rsi, [rec_ext]
+  call recovery_data_path
+  test rax, rax
+  jz .done
+  mov r12, [filename]
+  mov r13d, [dirty]
+  mov r14, [message]
+  mov [filename], rax
+  call save                       ; (in the format the name says)
+  mov [filename], r12
+  mov [dirty], r13d
+  mov [message], r14
+  lea rdi, [rec_tag]
+  mov rsi, r12
+  call recovery_note
+  mov dword [rec_active], 1
+.done:
+  EPILOG
+ENDPROC autosave_now
+
+; autosave_tick(): once a blink; a minute apart, the copy is brought up to date, and once
+; everything is saved the copy is let go
+PROC autosave_tick
+  inc dword [autosave_ticks]
+  cmp dword [autosave_ticks], AUTOSAVE_TICKS
+  jb .done
+  mov dword [autosave_ticks], 0
+  call dlg_active
+  test eax, eax
+  jnz .done
+  cmp dword [dirty], 0
+  jne .write
+  cmp dword [rec_active], 0
+  je .done
+  lea rdi, [rec_tag]
+  call recovery_clear
+  mov dword [rec_active], 0
+  EPILOG
+.write:
+  call autosave_now
+.done:
+  EPILOG
+ENDPROC autosave_tick
+
+; restore_recovered() -> eax=1 if work that was not saved came back
+PROC restore_recovered
+  lea rdi, [rec_tag]
+  lea rsi, [rec_ext]
+  lea rdx, [orig_path]
+  call recovery_pending
+  test eax, eax
+  jz .none
+  lea rdi, [rec_tag]
+  lea rsi, [rec_ext]
+  call recovery_data_path
+  mov rdi, rax
+  call load
+  test eax, eax
+  jz .none
+  lea rdi, [orig_path]            ; it has its own name again, and is not saved
+  call set_filename
+  mov dword [dirty], 1
+  lea rax, [s_restored]
+  mov [message], rax
+  mov dword [rec_active], 1
+  mov eax, 1
+  EPILOG
+.none:
+  xor eax, eax
+  EPILOG
+ENDPROC restore_recovered
+
 ; right_click(edi=x, esi=y): the menu of the cell under the pointer; that cell is chosen first
 ; unless it is in the selection
 PROC right_click, 48
@@ -7700,6 +7789,12 @@ PROC run_script
   je .mouse
   cmp eax, 0x18                   ; a right click (for the tests)
   je .mouse
+  cmp eax, 0x0B                   ; (for the tests) stop at once, as if it had crashed
+  je .crash
+  cmp eax, 0x0E                   ; bring back what was not saved
+  je .recover
+  cmp eax, 0x0F                   ; write the copy now
+  je .autosave
   cmp eax, 0x1F
   jne .not_escape
   mov edi, K_ESCAPE
@@ -7730,6 +7825,15 @@ PROC run_script
   lea edi, [rax + K_PGUP - 0x14]
   xor esi, esi
   call key
+  jmp .next
+.crash:
+  xor eax, eax
+  EPILOG
+.recover:
+  call restore_recovered
+  jmp .next
+.autosave:
+  call autosave_now
   jmp .next
 .mouse:
   lea rcx, [r12 + 2]
@@ -7859,6 +7963,11 @@ PROC app_main, 32
   lea rax, [s_cannot]
   mov [message], rax
 .opened:
+  mov rax, [filename]
+  cmp byte [rax], 0
+  jne .no_recovery
+  call restore_recovered          ; started with no file: what was not saved last time
+.no_recovery:
   mov edi, 960
   mov esi, 640
   lea rdx, [app_suffix + 3]
@@ -7876,6 +7985,7 @@ PROC app_main, 32
   mov eax, [LOC]
   cmp eax, EV_TIMER
   jne .not_timer
+  call autosave_tick
   cmp dword [editing], 0
   je .loop
   xor dword [caret_off], 1
@@ -7988,6 +8098,8 @@ PROC app_main, 32
   jne .quit
   jmp .draw
 .quit:
+  lea rdi, [rec_tag]              ; leaving as it should: nothing is left to recover
+  call recovery_clear
   call win_close
   xor eax, eax
   EPILOG

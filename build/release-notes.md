@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Recovery of unsaved work** in Word, Excel and Slides: about once a minute, while there are changes, the program writes a copy to the settings folder
+(`recovery-<program>.*`); a normal exit, or a minute with everything saved, removes it. If the program is started with no file after a crash or
+a power cut, the copy comes back under its own name, marked as not saved.
+
 **`slides` find and replace in the speaker notes**: the notes of each slide come after its objects; a match there takes you to the slide and
 puts the cursor in the notes (typing goes on there); replace changes them too, in the same undo step.
 
