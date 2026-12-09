@@ -1,7 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
-**Font family for Excel and Slides** (View tab, Next font): steps through the installed families and back to the built-in
-Noto Sans; the whole document uses it (cells and shapes without the serif switch), the name is kept in the file
+**`excel` headers select**: a click on a column letter or a row number selects the whole column or row (the used part, or what the
+screen shows if that is more), dragging along the letters or numbers selects several, the corner selects everything.
+
+**Font family for Excel and Slides** (View tab, Choose font): a list of the installed families (the built-in Noto Sans first) opens
+under the ribbon; click one, or click elsewhere to close it; the whole document uses it (cells and shapes without the serif switch), the name is kept in the file
 (`.excf` record kind 11, a trailing `FONT` block in `.pptf`, as in Word's `.docf`) and the PDF embeds it when its licence allows.
 Files that name a font cannot be opened by earlier versions.
 

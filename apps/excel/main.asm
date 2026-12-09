@@ -90,6 +90,12 @@ extern fonts_scan
 extern fonts_name
 extern fonts_find
 extern fonts_apply
+extern fontmenu_open
+extern fontmenu_is_open
+extern fontmenu_close
+extern fontmenu_wheel
+extern fontmenu_click
+extern fontmenu_draw
 extern sheet_font
 extern g_palette
 extern g_fills
@@ -258,7 +264,6 @@ s_savefirst: db "Save the sheet first", 0
 s_pages:     db "Too large for a PDF (more than 2000 pages)", 0
 s_nofont:   db "This font is not on this computer: showing Noto Sans", 0
 s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
-s_default_font: db "Font: Noto Sans (built in)", 0
 c_query:     db "query", 0
 c_convert:   db "convert", 0
 c_render:    db "render", 0
@@ -293,6 +298,7 @@ view_h:      resd 1
 offscreen:   resd 1
 caret_off:   resd 1
 dragging:    resd 1
+hdr_drag:    resd 1               ; selecting by the headers: 1 columns, 2 rows
 scroll_drag: resd 1               ; 1 dragging the vertical bar, 2 the horizontal
 printing:    resd 1               ; drawing for paper: no selection
 print_pct:   resd 1               ; paper: the scale that fits the columns across a page
@@ -762,6 +768,26 @@ PROC show_cursor
 .done:
   EPILOG
 ENDPROC show_cursor
+
+; sel_extent() -> eax=last row, edx=last column that a whole row or column covers:
+; the used part of the sheet, or what is on the screen if that is more
+PROC sel_extent
+  mov rdi, [sheet]
+  call extent                     ; -1 for an empty sheet
+  mov r12d, eax
+  mov r13d, edx
+  call grid_rows
+  add eax, [top_row]
+  cmp r12d, eax
+  cmovl r12d, eax
+  call grid_cols
+  add eax, [left_col]
+  cmp r13d, eax
+  cmovl r13d, eax
+  mov eax, r12d
+  mov edx, r13d
+  EPILOG
+ENDPROC sel_extent
 
 ; move_to(edi=row, esi=column, edx=extend the selection)
 PROC move_to
@@ -1313,6 +1339,7 @@ ENDPROC clear_selection
 ; type_char(edi=code point)
 PROC type_char, 16
   mov r12d, edi
+  call fontmenu_close
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -3866,7 +3893,7 @@ PROC command                      ; edi=CMD_* or tab
   call toggle_merge
   EPILOG
 .next_font:
-  call next_font
+  call fontmenu_open
   EPILOG
 .cell_serif:
   mov edi, CS_SERIF
@@ -4046,6 +4073,7 @@ section .text
 PROC key
   mov r12d, edi
   mov r13d, esi
+  call fontmenu_close
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -4389,6 +4417,23 @@ PROC pointer_down
   mov r12d, edi
   mov r13d, esi
   mov dword [dragging], 0
+  mov dword [hdr_drag], 0
+  call fontmenu_is_open
+  test eax, eax
+  jz .no_font_menu
+  call sheet_font                 ; a click while the list of fonts is open picks or closes it
+  mov rcx, rax
+  mov edi, r12d
+  mov esi, r13d
+  call fontmenu_click
+  test eax, eax
+  jz .font_menu_done
+  call apply_doc_font
+  mov dword [dirty], 1
+  mov qword [message], 0
+.font_menu_done:
+  EPILOG
+.no_font_menu:
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -4517,7 +4562,7 @@ PROC pointer_down
   mov edi, r12d                   ; the header: drag a border to resize
   call edge_at
   cmp eax, -1
-  je .done
+  je .select_column
   mov r14d, eax                   ; the column
   mov r15d, edx
   call pal_ticks
@@ -4544,10 +4589,46 @@ PROC pointer_down
   mov edi, r13d                   ; the row numbers: drag a border
   call row_edge_at
   cmp eax, -1
-  je .done
+  je .select_row
   inc eax
   mov [sizing_row], eax
   mov [size_left], edx
+  EPILOG
+.select_column:                   ; a click on a column's letter: the whole column
+  call commit
+  call sel_extent                 ; eax=last row to show, edx=last column
+  mov r15d, eax
+  cmp r12d, HEAD_W
+  jl .select_all
+  mov edi, r12d
+  mov esi, GRID_Y + 1
+  call cell_at
+  mov [anc_row], r15d
+  mov dword [cur_row], 0
+  mov [anc_col], edx
+  mov [cur_col], edx
+  mov dword [hdr_drag], 1
+  mov dword [dragging], 1
+  EPILOG
+.select_all:                      ; the corner above the row numbers
+  mov [anc_row], r15d
+  mov [anc_col], edx
+  mov dword [cur_row], 0
+  mov dword [cur_col], 0
+  EPILOG
+.select_row:                      ; a click on a row's number: the whole row
+  call commit
+  call sel_extent
+  mov r15d, edx
+  mov edi, HEAD_W + 1
+  mov esi, r13d
+  call cell_at
+  mov [anc_row], eax
+  mov [cur_row], eax
+  mov [anc_col], r15d
+  mov dword [cur_col], 0
+  mov dword [hdr_drag], 2
+  mov dword [dragging], 1
   EPILOG
 .a_cell:
   mov edi, r12d
@@ -4632,6 +4713,20 @@ PROC drag_to
 .selecting:
   cmp dword [dragging], 0
   je .done
+  cmp dword [hdr_drag], 0
+  je .cell_drag
+  cmp dword [hdr_drag], 1
+  jne .row_drag
+  mov esi, GRID_Y + 1             ; along the column letters
+  call cell_at
+  mov [cur_col], edx
+  EPILOG
+.row_drag:
+  mov edi, HEAD_W + 1             ; down the row numbers
+  call cell_at
+  mov [cur_row], eax
+  EPILOG
+.cell_drag:
   call cell_at
   mov esi, edx
   mov edi, eax
@@ -4642,6 +4737,7 @@ PROC drag_to
 ENDPROC drag_to
 
 PROC release
+  mov dword [hdr_drag], 0
   mov dword [scroll_drag], 0
   mov dword [sizing_row], 0
   mov dword [sizing], 0
@@ -4765,51 +4861,6 @@ PROC apply_doc_font
   EPILOG
 ENDPROC apply_doc_font
 
-; next_font(): the next installed family, after the last the built-in one again
-PROC next_font
-  call fonts_scan
-  mov r12d, eax                   ; families
-  call sheet_font
-  mov r13, rax
-  xor r14d, r14d                  ; the one to take: the first
-  cmp byte [r13], 0
-  je .chosen
-  mov rdi, r13
-  call fonts_find
-  lea r14d, [rax + 1]             ; the one after it (-1: the first)
-.chosen:
-  cmp r14d, r12d
-  jae .built_in
-  mov edi, r14d
-  call fonts_name
-  mov rsi, rax
-  mov rdi, r13
-  mov ecx, 63
-.copy:
-  mov al, [rsi]
-  mov [rdi], al
-  test al, al
-  jz .set
-  inc rsi
-  inc rdi
-  dec ecx
-  jnz .copy
-  mov byte [rdi], 0
-  jmp .set
-.built_in:
-  mov byte [r13], 0
-.set:
-  call apply_doc_font
-  mov dword [dirty], 1
-  cmp byte [r13], 0
-  jne .named
-  lea rax, [s_default_font]
-  mov [message], rax
-  EPILOG
-.named:
-  mov [message], r13
-  EPILOG
-ENDPROC next_font
 
 ; wrap_line(rdi=text, rsi=length > 0, edx=size | face << 16, ecx=width) -> eax=bytes
 ; of the first line: as many whole words as fit, or as many letters when one
@@ -5914,6 +5965,9 @@ PROC redraw
   call draw_bar
   call draw_status
   call draw_ime_button
+  mov rdi, [cmds]
+  mov esi, [view_h]
+  call fontmenu_draw
   call ui_pointer_at
   mov ecx, edx
   mov edx, eax
@@ -6837,6 +6891,16 @@ PROC app_main, 32
   call dlg_wheel
   jmp .draw
 .scroll:
+  call fontmenu_is_open
+  test eax, eax
+  jz .real_scroll
+  mov eax, [LOC + 8]              ; the wheel moves the list of fonts instead
+  imul eax, eax, -3
+  mov edi, eax
+  mov esi, [view_h]
+  call fontmenu_wheel
+  jmp .draw
+.real_scroll:
   mov eax, [LOC + 8]
   imul eax, eax, -3
   movsxd rax, eax

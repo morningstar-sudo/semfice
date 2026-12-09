@@ -51,6 +51,12 @@ extern fonts_scan
 extern fonts_name
 extern fonts_find
 extern fonts_apply
+extern fontmenu_open
+extern fontmenu_is_open
+extern fontmenu_close
+extern fontmenu_wheel
+extern fontmenu_click
+extern fontmenu_draw
 extern text_measure
 extern cmd_new
 extern cmd_reset
@@ -1580,6 +1586,7 @@ ENDPROC delete_text
 ; type_char(edi=code point)
 PROC type_char, 16
   mov r12d, edi
+  call fontmenu_close
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -2053,50 +2060,6 @@ PROC apply_doc_font
   EPILOG
 ENDPROC apply_doc_font
 
-; next_font(): the next installed family, after the last the built-in one again
-PROC next_font
-  call fonts_scan
-  mov r12d, eax                   ; families
-  lea r13, [doc_font]
-  xor r14d, r14d                  ; the one to take: the first
-  cmp byte [r13], 0
-  je .chosen
-  mov rdi, r13
-  call fonts_find
-  lea r14d, [rax + 1]             ; the one after it (-1: the first)
-.chosen:
-  cmp r14d, r12d
-  jae .built_in
-  mov edi, r14d
-  call fonts_name
-  mov rsi, rax
-  mov rdi, r13
-  mov ecx, 63
-.copy:
-  mov al, [rsi]
-  mov [rdi], al
-  test al, al
-  jz .set
-  inc rsi
-  inc rdi
-  dec ecx
-  jnz .copy
-  mov byte [rdi], 0
-  jmp .set
-.built_in:
-  mov byte [r13], 0
-.set:
-  call apply_doc_font
-  mov dword [dirty], 1
-  cmp byte [r13], 0
-  jne .named
-  lea rax, [s_default_font]
-  mov [message], rax
-  EPILOG
-.named:
-  mov [message], r13
-  EPILOG
-ENDPROC next_font
 
 ; apply_layout(edi=0 a title, 1 a title and a bulleted body): empty text boxes in
 ; the usual places; the title is the one left ready for typing
@@ -2287,7 +2250,7 @@ PROC command
   call apply_layout
   EPILOG
 .next_font:
-  call next_font
+  call fontmenu_open
   EPILOG
 .serif:
   mov edi, TS_SERIF
@@ -2507,7 +2470,6 @@ LEAF ctrl_command
 section .rodata
 s_nofont:   db "This font is not on this computer: showing Noto Sans", 0
 s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
-s_default_font: db "Font: Noto Sans (built in)", 0
 hint_text:   db "Click to add text"
 %define HINT_LEN 17
 bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
@@ -2522,6 +2484,7 @@ section .text
 PROC key
   mov r12d, edi
   mov r13d, esi
+  call fontmenu_close
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -3008,6 +2971,21 @@ PROC pointer_down, 16
   mov r12d, edi
   mov r13d, esi
   mov dword [drag], DRAG_NONE
+  call fontmenu_is_open
+  test eax, eax
+  jz .no_font_menu
+  lea rcx, [doc_font]             ; a click while the list of fonts is open picks or closes it
+  mov edi, r12d
+  mov esi, r13d
+  call fontmenu_click
+  test eax, eax
+  jz .font_menu_done
+  call apply_doc_font
+  mov dword [dirty], 1
+  mov qword [message], 0
+.font_menu_done:
+  EPILOG
+.no_font_menu:
   call dlg_active
   test eax, eax
   jz .no_dialog
@@ -4541,6 +4519,9 @@ PROC redraw
   call draw_notes
   call draw_ime_button
   mov rdi, [cmds]
+  mov esi, [view_h]
+  call fontmenu_draw
+  mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]
   call ui_backstage_draw
@@ -5143,6 +5124,16 @@ PROC app_main, 48
   call dlg_wheel
   jmp .draw
 .wheel_slides:
+  call fontmenu_is_open
+  test eax, eax
+  jz .wheel_slide_or_pan
+  mov eax, [LOC + 8]              ; the wheel moves the list of fonts instead
+  imul eax, eax, -3
+  mov edi, eax
+  mov esi, [view_h]
+  call fontmenu_wheel
+  jmp .draw
+.wheel_slide_or_pan:
   cmp dword [zoom_index], 0
   jg .wheel_pan                   ; zoomed in: the wheel scrolls the slide
   mov edi, [current]

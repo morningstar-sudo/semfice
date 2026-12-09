@@ -69,7 +69,7 @@ s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
-s_next_font: db "Next font", 0
+s_next_font: db "Choose font", 0
 g_fontfam:  db "Font family", 0
 s_layout_title: db "Title", 0
 s_layout_body: db "Title + body", 0

@@ -42,6 +42,15 @@ def view_next_font(ui):  # noqa: F811
     return press(tabs[0x102]) + press((x, y))
 
 
+def pick(row):
+    """A click on a row of the list of families (row 0 is the built-in one)."""
+    return bs_press(300, 80 + 4 + 22 * row + 11)
+
+
+def bs_press(x, y):
+    return "" + chr(x // 8) + chr(y // 8) + ""
+
+
 def font_record(path):
     data = path.read_bytes()
     count, pos = struct.unpack_from("<Q", data, 8)[0], 16
@@ -63,15 +72,18 @@ def run_excel(tmp_path, keys, folder, name="f.excf"):
 
 def test_the_button_steps_through_the_families_and_back(ui, folder, tmp_path):  # noqa: F811
     step = view_next_font(ui)
-    assert font_record(run_excel(tmp_path, "Hamburg" + ENTER + step, folder, "a.excf")) == "Noto Serif"
-    # after the last family the built-in one is back, and nothing is written
-    assert font_record(run_excel(tmp_path, "Hamburg" + ENTER + step * 2, folder, "b.excf")) is None
+    assert font_record(run_excel(tmp_path, "Hamburg" + ENTER + step + pick(1), folder, "a.excf")) == "Noto Serif"
+    # the first row is the built-in family again, and nothing is written
+    keys = "Hamburg" + ENTER + step + pick(1) + step + pick(0)
+    assert font_record(run_excel(tmp_path, keys, folder, "b.excf")) is None
+    # a click outside the list only closes it
+    assert font_record(run_excel(tmp_path, "Hamburg" + ENTER + step + bs_press(700, 300), folder, "d.excf")) is None
     assert font_record(run_excel(tmp_path, "Hamburg" + ENTER, folder, "c.excf")) is None
 
 
 def test_the_family_is_kept_and_reaches_the_pdf(ui, folder, tmp_path):  # noqa: F811
     pypdf = pytest.importorskip("pypdf")
-    path = run_excel(tmp_path, "Hamburg" + ENTER + view_next_font(ui), folder)
+    path = run_excel(tmp_path, "Hamburg" + ENTER + view_next_font(ui) + pick(1), folder)
     env = dict(os.environ, SEMFICE_FONT_DIR=str(folder))
     # saved again without touching the font: still there
     path = run_excel(tmp_path, "x" + ENTER, folder)
@@ -129,7 +141,7 @@ def test_slides_keep_the_family_and_use_it_in_the_pdf(ui, folder, tmp_path):  # 
     from test_slides import RECT
     deck = build([[dict(type=RECT, x=100, y=100, w=400, h=200, colour=4, text="Hamburgefons")]])
     step = slides_next_font(ui)
-    path = run_slides(tmp_path, step, folder, deck)
+    path = run_slides(tmp_path, step + pick(1), folder, deck)
     data = path.read_bytes()
     assert data.endswith(b"FONT" + (10).to_bytes(4, "little") + b"Noto Serif")
     assert parse(data[:-18])[0][0]["text"] == "Hamburgefons"            # the deck itself is untouched
@@ -140,7 +152,7 @@ def test_slides_keep_the_family_and_use_it_in_the_pdf(ui, folder, tmp_path):  # 
     page = pypdf.PdfReader(str(tmp_path / "f.pdf"), strict=True).pages[0]
     assert sorted(f.get_object()["/BaseFont"] for f in page["/Resources"]["/Font"].values()) == ["/SEMFIC+NotoSerif"]
     # a second press goes back to the built-in family: no block
-    assert b"FONT" not in run_slides(tmp_path, step * 2, folder, deck).read_bytes()[-20:]
+    assert b"FONT" not in run_slides(tmp_path, step + pick(1) + step + pick(0), folder, deck).read_bytes()[-20:]
 
 
 def test_damaged_font_blocks_are_refused(tmp_path):
