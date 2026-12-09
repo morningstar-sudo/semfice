@@ -17,15 +17,23 @@ section .text
 PROC handle_corner
   mov rbx, rdi
   mov eax, [rbx + 12]             ; last column
+  cmp eax, [frozen_cols]
+  jb .col_slot
   sub eax, [left_col]
   jb .hidden
+  add eax, [frozen_cols]
+.col_slot:
   mov r12d, eax
   call grid_cols
   cmp r12d, eax
   jae .hidden
   mov eax, [rbx + 8]              ; last row
+  cmp eax, [frozen_rows]
+  jb .row_slot
   sub eax, [top_row]
   jb .hidden
+  add eax, [frozen_rows]
+.row_slot:
   mov r12d, eax
   call grid_rows
   cmp r12d, eax

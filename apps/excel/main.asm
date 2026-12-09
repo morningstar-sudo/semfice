@@ -135,6 +135,27 @@ extern g_tokens
 %define HEAD_W    64              ; row numbers
 %define FIELD_X   150             ; where the formula's text starts, after the buttons
 %define BAR_BTN   24
+
+; The screen has "slots" of rows and of columns. The first frozen_rows slots
+; show rows 0, 1, ...; the rest show the rows from top_row on. Likewise columns.
+%macro SROW 2                     ; dst, slot register: dst = the row shown there
+  mov %1, %2
+  cmp %1, [frozen_rows]
+  jb %%frozen
+  add %1, [top_row]
+  sub %1, [frozen_rows]
+%%frozen:
+%endmacro
+%macro SCOL 2
+  mov %1, %2
+  cmp %1, [frozen_cols]
+  jb %%frozen
+  add %1, [left_col]
+  sub %1, [frozen_cols]
+%%frozen:
+%endmacro
+%define MAX_FROZEN_ROWS 40
+%define MAX_FROZEN_COLS 12
 %define IME_BUTTON_W 84           ; the input method button of the status bar
 %define SB        12              ; width of a scrollbar
 %define SB_SPARE  20              ; rows or columns beyond the last used one
@@ -240,6 +261,8 @@ cur_col:     resd 1
 anc_row:     resd 1               ; other corner of the selection
 anc_col:     resd 1
 top_row:     resd 1
+frozen_rows: resd 1               ; see SROW
+frozen_cols: resd 1
 left_col:    resd 1
 editing:     resd 1
 dirty:       resd 1
@@ -509,12 +532,12 @@ LEAF cells_in
   ret
 
 ; visible(): grid size in whole cells
-PROC grid_rows                    ; -> eax: whole rows that fit (>= 1)
-  mov r12d, [top_row]
+PROC grid_rows                    ; -> eax: slots of rows that fit, whole (>= 1)
+  xor r12d, r12d
   mov ebx, GRID_Y
   xor r13d, r13d
 .next:
-  mov edi, r12d
+  SROW edi, r12d
   call height_of
   add ebx, eax
   mov eax, [view_h]
@@ -531,12 +554,12 @@ PROC grid_rows                    ; -> eax: whole rows that fit (>= 1)
   EPILOG
 ENDPROC grid_rows
 
-PROC grid_cols                    ; -> eax: whole columns that fit (>= 1)
-  mov r12d, [left_col]
+PROC grid_cols                    ; -> eax: slots of columns that fit, whole (>= 1)
+  xor r12d, r12d
   mov ebx, HEAD_W
   xor r13d, r13d
 .next:
-  mov edi, r12d
+  SCOL edi, r12d
   call width_of
   add ebx, eax
   cmp ebx, [view_w]
@@ -563,14 +586,15 @@ ENDPROC height_of
 ; window
 PROC row_y
   mov r12d, edi
-  mov r13d, [top_row]
+  xor r13d, r13d                  ; slot
   mov ebx, GRID_Y
 .next:
-  cmp r13d, r12d
-  jae .done
+  SROW r14d, r13d
+  cmp r14d, r12d
+  je .done
   cmp ebx, [view_h]
   jg .done
-  mov edi, r13d
+  mov edi, r14d
   call height_of
   add ebx, eax
   inc r13d
@@ -592,14 +616,15 @@ ENDPROC width_of
 ; past the window
 PROC column_x
   mov r12d, edi
-  mov r13d, [left_col]
+  xor r13d, r13d
   mov ebx, HEAD_W
 .next:
-  cmp r13d, r12d
-  jae .done
+  SCOL r14d, r13d
+  cmp r14d, r12d
+  je .done
   cmp ebx, [view_w]
   jg .done
-  mov edi, r13d
+  mov edi, r14d
   call width_of
   add ebx, eax
   inc r13d
@@ -612,6 +637,8 @@ ENDPROC column_x
 ; show_cursor(): scroll so the current cell is visible
 PROC show_cursor
   mov eax, [cur_row]
+  cmp eax, [frozen_rows]
+  jb .across                      ; a frozen row is always there
   cmp eax, [top_row]
   jae .down
   mov [top_row], eax
@@ -641,6 +668,8 @@ PROC show_cursor
   jmp .fit_row
 .across:
   mov eax, [cur_col]
+  cmp eax, [frozen_cols]
+  jb .done
   cmp eax, [left_col]
   jae .right
   mov [left_col], eax
@@ -1351,6 +1380,21 @@ LEAF take_view
   lea rcx, [book]
   mov rax, [rcx + rax * 8]
   mov [sheet], rax
+  mov ecx, [rax + SH_FROZEN]
+  movzx edx, cx
+  mov [frozen_rows], edx
+  shr ecx, 16
+  mov [frozen_cols], ecx
+  mov eax, [frozen_rows]          ; what scrolls starts after what is frozen
+  cmp [top_row], eax
+  jae .rows_ok
+  mov [top_row], eax
+.rows_ok:
+  mov eax, [frozen_cols]
+  cmp [left_col], eax
+  jae .cols_ok
+  mov [left_col], eax
+.cols_ok:
   ret
 
 ; show_sheet(edi=index < book_count)
@@ -2708,6 +2752,47 @@ ENDPROC paste
 ; fill_down(): the first selected row into the rows below it
 %include "apps/excel/sort.inc"
 
+; toggle_freeze(): freeze the rows above and the columns left of the cursor,
+; or let go of what is frozen
+PROC toggle_freeze
+  mov eax, [frozen_rows]
+  or eax, [frozen_cols]
+  jnz .let_go
+  mov eax, [cur_row]
+  cmp eax, MAX_FROZEN_ROWS
+  jbe .rows_ok
+  mov eax, MAX_FROZEN_ROWS
+.rows_ok:
+  mov [frozen_rows], eax
+  mov eax, [cur_col]
+  cmp eax, MAX_FROZEN_COLS
+  jbe .cols_ok
+  mov eax, MAX_FROZEN_COLS
+.cols_ok:
+  mov [frozen_cols], eax
+  mov eax, [frozen_rows]
+  cmp [top_row], eax
+  jae .top_ok
+  mov [top_row], eax
+.top_ok:
+  mov eax, [frozen_cols]
+  cmp [left_col], eax
+  jae .stored
+  mov [left_col], eax
+  jmp .stored
+.let_go:
+  mov dword [frozen_rows], 0
+  mov dword [frozen_cols], 0
+.stored:
+  mov ecx, [frozen_cols]
+  shl ecx, 16
+  or ecx, [frozen_rows]
+  mov rax, [sheet]
+  mov [rax + SH_FROZEN], ecx
+  mov dword [dirty], 1
+  EPILOG
+ENDPROC toggle_freeze
+
 PROC draw_ime_button
   mov rdi, [cmds]
   mov esi, [view_w]
@@ -2781,14 +2866,26 @@ PROC scroll_metrics
   call grid_cols
   mov r13d, eax
   mov r14d, [left_col]
+  mov r15d, [frozen_cols]
   jmp .sum
 .rows:
   call grid_rows
   mov r13d, eax
   mov r14d, [top_row]
+  mov r15d, [frozen_rows]
 .sum:
+  sub r13d, r15d                  ; the bar covers what scrolls, after the frozen ones
+  cmp r13d, 1
+  jge .shown
+  mov r13d, 1
+.shown:
+  sub r14d, r15d
   mov eax, r12d
   inc eax                         ; -1 becomes 0
+  sub eax, r15d
+  jns .have
+  xor eax, eax
+.have:
   lea ecx, [r14 + r13]
   cmp eax, ecx
   cmovb eax, ecx
@@ -2985,9 +3082,11 @@ PROC scroll_to
   cmova eax, ecx
   test ebx, ebx
   jnz .column
+  add eax, [frozen_rows]
   mov [top_row], eax
   EPILOG
 .column:
+  add eax, [frozen_cols]
   mov [left_col], eax
   EPILOG
 ENDPROC scroll_to
@@ -3290,8 +3389,22 @@ PROC reset_state
   mov [cur_col], eax
   mov [anc_row], eax
   mov [anc_col], eax
+  mov [frozen_rows], eax          ; what the file froze, if it did
+  mov [frozen_cols], eax
+  mov rcx, [sheet]
+  test rcx, rcx
+  jz .unfrozen
+  mov ecx, [rcx + SH_FROZEN]
+  movzx edx, cx
+  mov [frozen_rows], edx
+  shr ecx, 16
+  mov [frozen_cols], ecx
+.unfrozen:
+  mov eax, [frozen_rows]
   mov [top_row], eax
+  mov eax, [frozen_cols]
   mov [left_col], eax
+  xor eax, eax
   mov [editing], eax
   mov [dirty], eax
   mov [copied], eax
@@ -3519,6 +3632,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_ITALIC, .italic
   ON CMD_UNDERLINE, .underline
   ON CMD_BORDERS, .borders
+  ON CMD_FREEZE, .freeze
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
   ON CMD_RIGHT, .right
@@ -3592,6 +3706,9 @@ PROC command                      ; edi=CMD_* or tab
 .borders:
   mov edi, CS_BORDER
   call toggle_style
+  EPILOG
+.freeze:
+  call toggle_freeze
   EPILOG
 .left:
   mov esi, 1 << 2
@@ -3945,6 +4062,11 @@ PROC key
   EPILOG
 .page_up:
   call grid_rows
+  sub eax, [frozen_rows]
+  cmp eax, 1
+  jge .up_page
+  mov eax, 1
+.up_page:
   neg eax
   mov edi, eax
   xor esi, esi
@@ -3953,6 +4075,11 @@ PROC key
   EPILOG
 .page_down:
   call grid_rows
+  sub eax, [frozen_rows]
+  cmp eax, 1
+  jge .down_page
+  mov eax, 1
+.down_page:
   mov edi, eax
   xor esi, esi
   mov edx, r14d
@@ -3965,10 +4092,10 @@ ENDPROC key
 PROC cell_at
   mov r12d, edi
   mov r13d, esi
-  mov r14d, [left_col]
+  xor r14d, r14d                  ; slot of the column
   mov ebx, HEAD_W
 .column:
-  mov edi, r14d
+  SCOL edi, r14d
   call width_of
   add ebx, eax
   cmp r12d, ebx
@@ -3976,10 +4103,11 @@ PROC cell_at
   inc r14d
   jmp .column
 .found:
-  mov r15d, [top_row]
+  SCOL r14d, r14d
+  xor r15d, r15d
   mov ebx, GRID_Y
 .row:
-  mov edi, r15d
+  SROW edi, r15d
   call height_of
   add ebx, eax
   cmp r13d, ebx
@@ -3987,6 +4115,7 @@ PROC cell_at
   inc r15d
   jmp .row
 .done:
+  SROW r15d, r15d
   mov eax, r15d
   mov edx, r14d
   EPILOG
@@ -3996,10 +4125,10 @@ ENDPROC cell_at
 ;     edx=that row's top edge
 PROC row_edge_at
   mov r12d, edi
-  mov r13d, [top_row]
+  xor r13d, r13d
   mov ebx, GRID_Y
 .row:
-  mov edi, r13d
+  SROW edi, r13d
   call height_of
   mov edx, ebx
   add ebx, eax
@@ -4013,7 +4142,7 @@ PROC row_edge_at
   inc r13d
   jmp .row
 .found:
-  mov eax, r13d
+  SROW eax, r13d
   EPILOG
 .none:
   mov eax, -1
@@ -4024,10 +4153,10 @@ ENDPROC row_edge_at
 ;     edx=that column's left edge
 PROC edge_at
   mov r12d, edi
-  mov r13d, [left_col]
+  xor r13d, r13d
   mov ebx, HEAD_W
 .column:
-  mov edi, r13d
+  SCOL edi, r13d
   call width_of
   mov edx, ebx
   add ebx, eax
@@ -4041,7 +4170,7 @@ PROC edge_at
   inc r13d
   jmp .column
 .found:
-  mov eax, r13d
+  SCOL eax, r13d
   EPILOG
 .none:
   mov eax, -1
@@ -4656,34 +4785,28 @@ PROC draw_grid, 96
   ; selection background
   xor r12d, r12d                  ; visible row
 .sel_row:
-  mov r13d, [top_row]
-  add r13d, r12d
+  SROW r13d, r12d
   cmp r13d, [G_R0]
   jb .sel_next
   cmp r13d, [G_R0 + 8]
   ja .sel_next
   xor r14d, r14d
 .sel_col:
-  mov eax, [left_col]
-  add eax, r14d
+  SCOL eax, r14d
   cmp eax, [G_R0 + 4]
   jb .sel_col_next
   cmp eax, [G_R0 + 12]
   ja .sel_col_next
-  mov edi, [left_col]
-  add edi, r14d
+  SCOL edi, r14d
   call column_x
   mov r15d, eax
-  mov edi, [left_col]
-  add edi, r14d
+  SCOL edi, r14d
   call width_of
   mov [G_X], eax
-  mov edi, [top_row]
-  add edi, r12d
+  SROW edi, r12d
   call row_y
   mov ebx, eax
-  mov edi, [top_row]
-  add edi, r12d
+  SROW edi, r12d
   call height_of
   mov [G_Y], eax
   RECT r15d, ebx, [G_X], [G_Y], [g_tokens + TK_SELECTION * 4]
@@ -4701,18 +4824,14 @@ PROC draw_grid, 96
 .row:
   xor r13d, r13d
 .column:
-  mov edi, [top_row]
-  add edi, r12d
+  SROW edi, r12d
   call row_y
   mov r15d, eax
-  mov edi, [left_col]
-  add edi, r13d
+  SCOL edi, r13d
   call column_x
   mov edx, eax
-  mov edi, [top_row]
-  add edi, r12d
-  mov esi, [left_col]
-  add esi, r13d
+  SROW edi, r12d
+  SCOL esi, r13d
   mov ecx, r15d
   call draw_cell
   inc r13d
@@ -4732,13 +4851,11 @@ PROC draw_grid, 96
   RECT 0, GRID_Y, HEAD_W, ebx, [g_tokens + TK_RIBBON * 4]
   xor r12d, r12d
 .hline:
-  mov edi, [top_row]
-  add edi, r12d
+  SROW edi, r12d
   call row_y
   mov r13d, eax
   RECT 0, r13d, [view_w], 1, [g_tokens + TK_BORDER * 4]
-  mov eax, [top_row]
-  add eax, r12d
+  SROW eax, r12d
   inc rax
   mov rsi, rax
   lea rdi, [number]
@@ -4746,8 +4863,7 @@ PROC draw_grid, 96
   mov rbx, rax
   lea rdi, [number]
   sub rbx, rdi
-  mov edi, [top_row]
-  add edi, r12d
+  SROW edi, r12d
   call height_of
   lea ecx, [r13 + rax - (ROW_H - 16)]
   lea rdi, [number]
@@ -4760,22 +4876,19 @@ PROC draw_grid, 96
   jbe .hline
   xor r12d, r12d
 .vline:
-  mov edi, [left_col]
-  add edi, r12d
+  SCOL edi, r12d
   call column_x
   mov r13d, eax
   mov ebx, [view_h]
   sub ebx, RIBBON_H + BAR_H
   RECT r13d, RIBBON_H + BAR_H, 1, ebx, [g_tokens + TK_BORDER * 4]
   lea rdi, [number]
-  mov esi, [left_col]
-  add esi, r12d
+  SCOL esi, r12d
   call put_column
   mov rbx, rax
   lea rdi, [number]
   sub rbx, rdi
-  mov edi, [left_col]
-  add edi, r12d
+  SCOL edi, r12d
   call width_of
   shr eax, 1
   lea edx, [r13 + rax - 5]
@@ -4788,10 +4901,33 @@ PROC draw_grid, 96
   cmp r12d, [G_COLS]
   jbe .vline
 
+  mov eax, [frozen_rows]          ; a stronger line under the frozen rows and beside the columns
+  test eax, eax
+  jz .no_frozen_rows
+  mov edi, [top_row]
+  call row_y
+  lea r13d, [rax - 1]
+  RECT 0, r13d, [view_w], 2, [g_tokens + TK_MUTED * 4]
+.no_frozen_rows:
+  mov eax, [frozen_cols]
+  test eax, eax
+  jz .no_frozen_cols
+  mov edi, [left_col]
+  call column_x
+  lea r13d, [rax - 1]
+  mov ebx, [view_h]
+  sub ebx, RIBBON_H + BAR_H
+  RECT r13d, RIBBON_H + BAR_H, 2, ebx, [g_tokens + TK_MUTED * 4]
+.no_frozen_cols:
+
   ; frame around the current cell, then the editor over it
   mov eax, [cur_col]
+  cmp eax, [frozen_cols]
+  jb .col_slot
   sub eax, [left_col]
   jb .done
+  add eax, [frozen_cols]
+.col_slot:
   cmp eax, [G_COLS]
   jae .done
   mov edi, [cur_col]
@@ -4801,8 +4937,12 @@ PROC draw_grid, 96
   call width_of
   mov [G_W], eax
   mov eax, [cur_row]
+  cmp eax, [frozen_rows]
+  jb .row_slot
   sub eax, [top_row]
   jb .done
+  add eax, [frozen_rows]
+.row_slot:
   cmp eax, [G_ROWS]
   jae .done
   mov edi, [cur_row]
@@ -6037,6 +6177,8 @@ PROC app_main, 32
   xor ecx, ecx
   test rax, rax
   cmovs rax, rcx
+  cmp eax, [frozen_rows]
+  cmovb eax, [frozen_rows]
   mov [top_row], eax
 .draw:
   call redraw

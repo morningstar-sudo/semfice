@@ -67,6 +67,8 @@ s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
+s_freeze:   db "Freeze", 0
+g_panes:    db "Panes", 0
 s_sizes:    db "Size", 0
 s_borders:  db "Borders", 0
 s_picture_w: db "Picture", 0
@@ -151,7 +153,7 @@ tab_items:
 slide_tab_items:
   dw slide_home - items, deck_file - items, view_slides - items, slide_format - items
 sheet_tab_items:
-  dw sheet_home - items, deck_file - items, view_slides - items, sheet_format - items
+  dw sheet_home - items, deck_file - items, view_sheet - items, sheet_format - items
 items:
 home:
   ITEM R_BUTTON, CMD_PASTE, s_paste
@@ -264,6 +266,14 @@ slide_format:                     ; the text of the selected shape
   ITEM R_BUTTON, CMD_RIGHT, s_right
   ITEM R_GROUP, 0, g_para
   ITEM R_END, 0, s_format
+view_sheet:
+  ITEM R_BUTTON, CMD_FREEZE, s_freeze
+  ITEM R_GROUP, 0, g_panes
+  ITEM R_BUTTON, CMD_THEME, s_theme
+  ITEM R_GROUP, 0, g_look
+  ITEM R_BUTTON, CMD_IME, s_ime
+  ITEM R_GROUP, 0, g_typing
+  ITEM R_END, 0, s_view
 view_slides:
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look

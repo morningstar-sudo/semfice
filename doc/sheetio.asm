@@ -10,6 +10,7 @@
 ;        kind 5: u32 height of a row (column 0);
 ;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
 ;        kind 7: the sheet's own name, when it has one
+;        kind 9: frozen panes: row = rows kept, column = columns kept, no payload
 %include "inc/abi.inc"
 %include "inc/sheet.inc"
 extern heap_alloc
@@ -297,6 +298,10 @@ PROC sheet_serialize, 64
   je .unnamed
   inc edx                         ; and one for a name
 .unnamed:
+  cmp dword [rbx + SH_FROZEN], 0
+  je .unfrozen
+  inc edx                         ; and one for the frozen panes
+.unfrozen:
   mov eax, [rbx + SH_NWIDTHS]
   add eax, edx
   mov ecx, [rbx + SH_NHEIGHTS]
@@ -470,6 +475,19 @@ PROC sheet_serialize, 64
   mov esi, [rbx + SH_NAMELEN]
   call put
 .name_done:
+  mov eax, [rbx + SH_FROZEN]
+  test eax, eax
+  jz .frozen_done
+  movzx ecx, ax
+  mov [LOC], ecx
+  shr eax, 16
+  mov [LOC + 4], eax
+  mov dword [LOC + 8], 9
+  mov dword [LOC + 12], 0
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+.frozen_done:
   cmp qword [LOC + 40], 0
   je .styles_done
   mov rdi, [rbx + SH_STYLES]
@@ -620,6 +638,21 @@ PROC sheet_deserialize, 48
   call heap_free
   jmp .damaged
 .not_chunk:
+  cmp dword [r12 + 8], 9
+  jne .not_frozen
+  test r14d, r14d
+  jnz .damaged
+  mov eax, [r12]
+  cmp eax, 1000
+  ja .damaged
+  mov ecx, [r12 + 4]
+  cmp ecx, 1000
+  ja .damaged
+  shl ecx, 16
+  or eax, ecx
+  mov [rbx + SH_FROZEN], eax
+  jmp .next
+.not_frozen:
   cmp dword [r12 + 8], 3
   jne .words
   cmp r14d, 4

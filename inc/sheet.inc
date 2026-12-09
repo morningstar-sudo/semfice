@@ -46,6 +46,7 @@
 %define SH_NPEERS   112
 %define SH_ID       116           ; "Sheet<id>" in formulas, stable for life
 %define SH_NAMELEN  120           ; 0: the usual "Sheet<id>"
+%define SH_FROZEN   124           ; rows kept on screen (low 16 bits), columns (high 16)
 %define SH_NAME     128
 %define SH_SIZE     160
 %define SHEET_NAME_MAX 31         ; bytes

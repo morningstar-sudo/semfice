@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` Freeze Panes** (View tab): keeps the rows above and the columns left of the cursor on screen
+while the rest scrolls; saved with the sheet. Files with frozen panes cannot be opened by earlier versions.
+
 **`.excf` closer to memory:** a 64 x 64 chunk of numbers that is at least a third full is saved as
 the program holds it and loaded with one copy: a million numbers take 9.4 MB instead of 24 MB and open
 about 3 times faster. Such files cannot be opened by earlier versions; older files open as before.
