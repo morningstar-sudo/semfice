@@ -70,6 +70,8 @@
 %define CMD_SORT_AZ    79
 %define CMD_SORT_ZA    80
 %define CMD_PICTURE    81          ; Word: insert a picture
+%define CMD_CANCEL_EDIT 82         ; Excel formula bar: cancel, accept
+%define CMD_ACCEPT_EDIT 83
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

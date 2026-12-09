@@ -7,6 +7,10 @@ icons:
 ic_mark:
   db 1, 4, 5, 8, 11, 2, 1, 11, 1, 14, 4, 1, 14, 4, 8, 10, 1, 8, 10, 5
   db 7, 1, 5, 7, 11, 1, 1, 5, 8, 4, 11, 5, 2, 1, 12, 14, 4, 0
+ic_cancel_edit:
+  db 0, 4, 3, 3, 12, 12, 4, 12, 3, 3, 12, 0
+ic_accept_edit:
+  db 0, 4, 2, 8, 6, 12, 4, 6, 12, 13, 3, 0
 ic_paste:
   db 0, 2, 2, 2, 11, 1, 2, 2, 14, 11, 1, 2, 2, 3, 1, 11, 2, 12, 3, 1
   db 11, 2, 5, 1, 5, 3, 3, 2, 7, 7, 8, 1, 2, 7, 14, 8, 1, 2, 7, 8
@@ -187,7 +191,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 82
+%define ICON_COMMANDS 84
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -271,3 +275,5 @@ icon_of:                          ; by command
   dw ic_sort_az - icons
   dw ic_sort_za - icons
   dw ic_picture - icons
+  dw ic_cancel_edit - icons
+  dw ic_accept_edit - icons

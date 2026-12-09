@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel`:** the formula bar has a name box, cancel, accept and fx buttons.
+
 **`word` pictures:** Home, Insert, Picture (BMP, PNG or JPEG). A picture sits on a line
 of its own, is kept inside the `.adoc` file, follows undo, and is in the PDF. A
 document with pictures cannot be opened by earlier versions; saving as `.txt` leaves

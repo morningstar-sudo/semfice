@@ -82,3 +82,22 @@ def test_random_columns_like_python(tmp_path, press, seed):
             return 1, 0.0, row[0].lower()
 
     assert got == sorted(rows, key=key)
+
+
+# ------------------------------------------------ the formula bar's buttons
+def bar(x):
+    return "\x1d" + chr(x // 8) + chr(94 // 8) + "\x16"
+
+
+CANCEL, ACCEPT, FX, FIELD = bar(76), bar(100), bar(124), bar(300)
+
+
+def test_accept_cancel_and_fx(tmp_path):
+    assert table(script(tmp_path, "12" + ACCEPT)) == [["12"]]
+    assert table(script(tmp_path, "12" + CANCEL, name="b.asht")) == []
+    assert table(script(tmp_path, "7\n" + "UP".replace("UP", "\x03") + "12" + CANCEL, name="c.asht")) == [["7"]]
+    assert table(script(tmp_path, FX + "1+2\n", name="d.asht")) == [["3"]]
+    # on a cell that has something, fx edits what is there
+    assert table(script(tmp_path, "=4*5\n\x03" + FX + "+1\n", name="e.asht")) == [["21"]]
+    # the field below the buttons still starts editing
+    assert table(script(tmp_path, "9\n\x03" + FIELD + "\x08" + "8\n", name="f.asht")) == [["8"]]

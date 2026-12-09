@@ -59,6 +59,8 @@ extern sheet_typed
 extern sheet_display
 extern sheet_copy
 extern sort_rows
+extern ui_icon
+extern draw_icon
 extern load_cell
 extern shift_formula
 extern sheet_recalc
@@ -129,6 +131,8 @@ extern g_tokens
 %define HEAD_H    22              ; column letters
 %define GRID_Y    (RIBBON_H + BAR_H + HEAD_H)
 %define HEAD_W    64              ; row numbers
+%define FIELD_X   150             ; where the formula's text starts, after the buttons
+%define BAR_BTN   24
 %define PAGE_W    842             ; A4 landscape, one point per pixel
 %define PAGE_H    595
 %define MARGIN    36
@@ -177,6 +181,7 @@ s_savedcsv:  db "Saved as CSV: only the shown values are kept", 0
 s_failed:    db "Could not save the file", 0
 s_cannot:    db "Cannot open that file (damaged, or not UTF-8)", 0
 s_toomuch:   db "Too many cells for one operation", 0
+s_fx:        db "fx", 0
 s_sum:       db "Sum: ", 0
 s_count:     db "   Count: ", 0
 s_average:   db "Average: ", 0
@@ -3727,8 +3732,33 @@ PROC pointer_down
 .below:
   cmp r13d, RIBBON_H + BAR_H
   jge .grid
-  cmp r12d, HEAD_W                ; the formula bar edits the cell
+  cmp r12d, HEAD_W                ; the formula bar: its buttons, then the cell
   jl .done
+  cmp r12d, HEAD_W + BAR_BTN
+  jge .not_cancel
+  cmp dword [editing], 0
+  je .done
+  mov dword [editing], 0          ; as Esc does
+  EPILOG
+.not_cancel:
+  cmp r12d, HEAD_W + BAR_BTN * 2
+  jge .not_accept
+  call commit
+  EPILOG
+.not_accept:
+  cmp r12d, HEAD_W + BAR_BTN * 3
+  jge .field
+  cmp dword [editing], 0          ; fx: a formula to be typed
+  jne .done
+  mov edi, 1
+  call start_edit
+  cmp qword [edit_len], 0
+  jne .done
+  mov byte [edit_buf], '='
+  mov qword [edit_len], 1
+  mov qword [caret], 1
+  EPILOG
+.field:
   cmp dword [editing], 0
   jne .done
   mov edi, 1
@@ -4357,9 +4387,38 @@ PROC draw_bar, 16
   mov ecx, RIBBON_H + 19
   mov r8d, [g_tokens + TK_RIBBON_INK * 4]
   call draw_str
+  ; the name box's frame, then cancel, accept and "fx"
+  RECT 2, RIBBON_H + 3, HEAD_W - 6, 1, [g_tokens + TK_BORDER * 4]
+  RECT 2, RIBBON_H + BAR_H - 4, HEAD_W - 6, 1, [g_tokens + TK_BORDER * 4]
+  mov r12d, CMD_CANCEL_EDIT
+  mov r13d, HEAD_W
+.button:
+  mov edi, r12d
+  call ui_icon
+  lea rcx, [rax + 1]
+  mov r8d, [g_tokens + TK_MUTED * 4]
+  cmp dword [editing], 0
+  je .icon
+  mov r8d, [g_tokens + TK_RIBBON_INK * 4]
+.icon:
+  mov rdi, [cmds]
+  lea esi, [r13 + 4]
+  mov edx, RIBBON_H + 6
+  call draw_icon
+  add r13d, BAR_BTN
+  inc r12d
+  cmp r12d, CMD_ACCEPT_EDIT
+  jbe .button
+  lea rdi, [s_fx]
+  mov esi, 2
+  mov edx, r13d
+  add edx, 3
+  mov ecx, RIBBON_H + 19
+  mov r8d, [g_tokens + TK_RIBBON_INK * 4]
+  call draw_str
   mov ebx, [view_w]
-  sub ebx, HEAD_W + 8
-  RECT HEAD_W, RIBBON_H + 3, ebx, BAR_H - 6, [g_tokens + TK_PAPER * 4]
+  sub ebx, FIELD_X + 8
+  RECT FIELD_X, RIBBON_H + 3, ebx, BAR_H - 6, [g_tokens + TK_PAPER * 4]
   cmp dword [editing], 0
   jne .editing
   mov edi, [cur_row]
@@ -4376,7 +4435,7 @@ PROC draw_bar, 16
   mov rcx, 1000
   cmp rsi, rcx
   cmova rsi, rcx
-  mov edx, HEAD_W + 6
+  mov edx, FIELD_X + 6
   mov ecx, RIBBON_H + 19
   mov r8d, [g_tokens + TK_INK * 4]
   call draw_str

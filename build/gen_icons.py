@@ -4,7 +4,7 @@ CMD = dict(SAVE=1, EXPORT=2, UNDO=3, REDO=4, CUT=5, COPY=6, PASTE=7, FIND=8, REP
            SPACING=26, ZOOMIN=27, ZOOMOUT=28, INDENT=29, OUTDENT=30, PAGES=31, SLIDE_NEW=40, SLIDE_DEL=41,
            SLIDE_UP=42, SLIDE_DOWN=43, ADD_TEXT=44, ADD_RECT=45, ADD_ELLIPSE=46, FRONT=47, BACKWARD=48,
            PRESENT=49, SUM=50, FILL=51, ADD_LINE=52, ADD_ARROW=53, ADD_PICTURE=54, ROW_INSERT=55,
-           ROW_DELETE=56, COL_INSERT=57, COL_DELETE=58, PAPER=72, MARGINS=73, FONT=74, ADDINS=75, MARK=77, SLIDE_DUP=78, SORT_AZ=79, SORT_ZA=80, PICTURE=81)
+           ROW_DELETE=56, COL_INSERT=57, COL_DELETE=58, PAPER=72, MARGINS=73, FONT=74, ADDINS=75, MARK=77, SLIDE_DUP=78, SORT_AZ=79, SORT_ZA=80, PICTURE=81, CANCEL_EDIT=82, ACCEPT_EDIT=83)
 L = lambda x0, y0, x1, y1: [(1, x0, y0, x1, y1)]
 R = lambda x, y, w, h: [(2, x, y, w, h)]
 F = lambda x, y, w, h: R(x, y, w, 1) + R(x, y + h - 1, w, 1) + R(x, y + 1, 1, h - 2) + R(x + w - 1, y + 1, 1, h - 2)
@@ -28,6 +28,8 @@ ALONE = {"PICTURE", "SORT_AZ", "SORT_ZA", "MARK", "SLIDE_DUP", "CUT", "COPY", "L
          "ADD_LINE", "ADD_ARROW", "ADD_PICTURE", "FRONT", "BACKWARD"}
 ICONS = {
     "MARK": T(5, 8, 11, 2) + P((11, 1), (14, 4), (8, 10), (5, 7), (11, 1)) + L(5, 8, 4, 11) + Y + R(1, 12, 14, 4),
+    "CANCEL_EDIT": T(3, 3, 12, 12) + T(12, 3, 3, 12),
+    "ACCEPT_EDIT": T(2, 8, 6, 12) + T(6, 12, 13, 3),
     "PASTE": F(2, 2, 11, 13) + R(5, 1, 5, 3) + A + F(7, 7, 8, 8),
     "CUT": L(4, 1, 11, 11) + L(11, 1, 4, 11) + A + F(2, 10, 4, 5) + F(10, 10, 4, 5),
     "COPY": F(2, 1, 9, 11) + A + F(6, 5, 9, 10),

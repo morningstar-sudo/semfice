@@ -459,7 +459,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder, ghi chú diễn giả |
 | 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Rounded rect, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
-| 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |
+| 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Thanh cuộn, auto-fit, Freeze Panes (Name Box và `✕ ✓ fx` đã có) |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%` | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền, tăng/giảm số lẻ, tiền tệ, ngày |
 | 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, phát hiện vòng | Fill handle |
 | ✅ Excel: dữ liệu | Average, Count, Sum trên thanh trạng thái; Sort A-Z/Z-A (giữ dòng tiêu đề, tối đa 65.536 ô) | |
