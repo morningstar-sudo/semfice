@@ -609,7 +609,7 @@ def test_rounded_rectangles(ui, tmp_path):  # noqa: F811
     added = edit(tmp_path, ribbon_button(ui, 88), build([[]]))
     assert [(o["type"], o["colour"] & ROUND, o["colour"] & 7) for o in added[0]] == [(RECT, ROUND, 4)]
     # damaged colour fields are refused
-    bad = build([[dict(type=RECT, colour=1 << 19)]])
+    bad = build([[dict(type=RECT, colour=1 << 20)]])
     path = tmp_path / "bad.pptf"
     path.write_bytes(bad)
     assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
@@ -781,3 +781,29 @@ def test_bullets_are_drawn_before_each_paragraph(tmp_path):
         return pypdf.PdfReader(str(tmp_path / "b.pdf"), strict=True).pages[0].extract_text().split()
     assert words(4) == ["one", "two"]
     assert words(4 | TS_BULLET).count("•") == 2                               # one for each paragraph
+
+
+TS_SERIF = 0x80000
+
+
+def test_serif_button_and_the_family_reaches_screen_and_pdf(ui, tmp_path):  # noqa: F811
+    deck = one_shape()
+    select = click(300, 160)
+    got = lambda keys: edit(tmp_path, select + keys, deck)[0][0]["colour"]
+    assert got(format_tab(ui, 63)) == 4 | TS_SERIF
+    assert got(format_tab(ui, 63) * 2) == 4
+    assert got(format_tab(ui, 63) + format_tab(ui, BOLD_T)) == 4 | TS_SERIF | TS_BOLD
+    # the letters differ on screen, and the PDF names the serif font
+    sans = build([[dict(type=RECT, x=100, y=100, w=400, h=200, colour=4, text="Hamburgefons")]])
+    serif = build([[dict(type=RECT, x=100, y=100, w=400, h=200, colour=4 | TS_SERIF, text="Hamburgefons")]])
+    def ink(deck):
+        width, height, pixel = rendered(tmp_path, deck)
+        return [pixel(x, y) for y in range(100, 160, 2) for x in range(100, 300, 2)]
+    assert ink(sans) != ink(serif)                                   # other letter shapes
+    a, b = tmp_path / "a.pptf", tmp_path / "b.pptf"
+    a.write_bytes(sans)
+    b.write_bytes(serif)
+    for name, source in (("a", a), ("b", b)):
+        subprocess.run([EXE, "export", str(source), str(tmp_path / (name + ".pdf"))], check=True, timeout=30)
+    assert b"NotoSerif" in (tmp_path / "b.pdf").read_bytes()
+    assert b"NotoSerif" not in (tmp_path / "a.pdf").read_bytes()

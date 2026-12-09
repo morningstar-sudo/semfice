@@ -519,7 +519,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font (có danh sách cỡ chữ; font cả tài liệu chọn ở tab View) |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, ảnh BMP/PNG/JPEG trên dòng riêng (lưu trong `.adoc`, có trong PDF), `.adoc`, `.txt`, PDF | (Bảng đã có ở mức hàng một dòng, ô rộng cố định; chưa có ô nhiều dòng, gộp ô, đổi độ rộng cột) |
 | 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder (đã có ghi chú diễn giả) |
-| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font (đã có bullet, B/I/U, cỡ chữ, căn lề, hình chữ nhật bo góc, màu nền và màu viền) |
+| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font tự chọn từ danh sách (đã có serif/sans, bullet, B/I/U, cỡ chữ, căn lề, hình chữ nhật bo góc, màu nền và màu viền) |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | (đã có Freeze Panes, gộp ô, gộp ô, thanh cuộn, auto-fit cột, Name Box và `✕ ✓ fx`) |
 | 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%`, tiền tệ, ngày, tăng/giảm số lẻ | Face font (đã có căn dọc, cỡ chữ 4 mức, wrap, gạch chân, viền và gộp ô; gộp ô còn để đường lưới cắt ngang) |

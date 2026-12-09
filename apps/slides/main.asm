@@ -140,6 +140,7 @@ extern g_palette
 %define TS_ALIGN  0x600           ; 0 left, 1 centre, 2 right (<< 9)
 %define TS_SIZE   0x3800          ; a step of the size table, xor 3 (<< 11)
 %define TS_ALL    0x3FC0
+%define TS_SERIF  0x80000         ; the serif family instead of the sans
 %define TS_BULLET 0x40000         ; a bullet in front of every paragraph
 %define OUTLINE   0x4000          ; in O_COLOR of a shape: with an outline ...
 %define OUTLINE_C 0x38000         ; ... of this palette colour (<< 15)
@@ -194,8 +195,12 @@ font_path:   db "assets/fonts/NotoSans-Regular.ttf", 0
 font_bold:   db "assets/fonts/NotoSans-Bold.ttf", 0
 font_italic: db "assets/fonts/NotoSans-Italic.ttf", 0
 font_both:   db "assets/fonts/NotoSans-BoldItalic.ttf", 0
+serif_regular: db "assets/fonts/NotoSerif-Regular.ttf", 0
+serif_bold:  db "assets/fonts/NotoSerif-Bold.ttf", 0
+serif_italic: db "assets/fonts/NotoSerif-Italic.ttf", 0
+serif_both:  db "assets/fonts/NotoSerif-BoldItalic.ttf", 0
 align 8
-face_paths:  dq font_bold, font_italic, font_both
+face_paths:  dq font_bold, font_italic, font_both, serif_regular, serif_bold, serif_italic, serif_both
 size_units:  dd 16, 20, 24, 28, 36, 44, 60, 80       ; the text sizes, in slide units
 graph_path:  db "assets/unicode/grapheme.bin", 0
 break_path:  db "assets/unicode/linebreak.bin", 0
@@ -812,7 +817,7 @@ PROC check_image, 16
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
   mov eax, [rbx + 20]             ; a palette number, and perhaps rounded corners
-  and eax, ~(7 | ROUND | TS_ALL | OUTLINE_ALL | TS_BULLET)
+  and eax, ~(7 | ROUND | TS_ALL | OUTLINE_ALL | TS_BULLET | TS_SERIF)
   jnz .bad
   jmp .sized
 .a_picture:
@@ -1952,7 +1957,7 @@ PROC set_colour
   call chosen
   cmp dword [rax + O_TYPE], T_PICTURE
   je .done
-  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL | OUTLINE_ALL | TS_BULLET
+  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL | OUTLINE_ALL | TS_BULLET | TS_SERIF
   or [rax + O_COLOR], ebx
 .done:
   EPILOG
@@ -2086,6 +2091,7 @@ PROC command
   ON CMD_IME, .ime
   ON CMD_ZOOMIN, .zoom_in
   ON CMD_BULLETS, .bullets
+  ON CMD_SERIF, .serif
   ON CMD_ZOOMOUT, .zoom_out
   lea eax, [rbx - CMD_LINECOL]
   cmp eax, 8
@@ -2098,6 +2104,10 @@ PROC command
   jae .done
   mov edi, eax
   call set_colour
+  EPILOG
+.serif:
+  mov edi, TS_SERIF
+  call toggle_text
   EPILOG
 .bullets:
   mov edi, TS_BULLET
@@ -3713,9 +3723,13 @@ PROC draw_slide, 112
   mov ecx, 2
   cmp eax, ecx
   cmovl eax, ecx
-  mov edx, [r14 + O_COLOR]        ; bold and italic choose the face
+  mov edx, [r14 + O_COLOR]        ; bold and italic choose the face, serif the family
   shr edx, 6
   and edx, 3
+  test dword [r14 + O_COLOR], TS_SERIF
+  jz .sans
+  or edx, 4
+.sans:
   shl edx, 16
   or eax, edx
   mov [DS_P + P_PX], eax
@@ -4772,7 +4786,7 @@ PROC app_main, 48
   mov rsi, rax
   call text_set_face
   inc ebx
-  cmp ebx, 3
+  cmp ebx, 7
   jbe .face
   call cmd_new
   mov [cmds], rax

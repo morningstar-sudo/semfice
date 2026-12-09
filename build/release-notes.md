@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` serif** (Format tab, Serif): a shape or text box can use the serif family (the same fonts as Word),
+also in the PDF. Decks that use it cannot be opened by earlier versions.
+
 **`word read --markdown`** writes the rows of a table as a Markdown table (the first row is the header).
 
 **`word` tables** (Home tab, Table; Tab and Enter): a paragraph with tabs in it is a row, drawn as cells 120 px wide with

@@ -69,6 +69,7 @@ s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
+g_family:   db "Font", 0
 g_outline:  db "Outline", 0
 s_merge:    db "Merge", 0
 s_wrap:     db "Wrap text", 0
@@ -284,6 +285,8 @@ slide_format:                     ; the text of the selected shape
   ITEM R_BUTTON, CMD_RIGHT, s_right
   ITEM R_BUTTON, CMD_BULLETS, s_bullets
   ITEM R_GROUP, 0, g_para
+  ITEM R_BUTTON, CMD_SERIF, s_serif
+  ITEM R_GROUP, 0, g_family
   ITEM R_BUTTON, CMD_NOLINE, s_noline
 %assign i 0
 %rep 8
