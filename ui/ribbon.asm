@@ -70,6 +70,8 @@ s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_merge:    db "Merge", 0
 s_wrap:     db "Wrap text", 0
+s_bigger:   db "Larger text", 0
+s_smaller:  db "Smaller text", 0
 g_panes:    db "Panes", 0
 s_sizes:    db "Size", 0
 s_borders:  db "Borders", 0
@@ -196,6 +198,8 @@ sheet_home:
   ITEM R_BUTTON, CMD_COL_DELETE, s_delcol
   ITEM R_BUTTON, CMD_MERGE, s_merge
   ITEM R_BUTTON, CMD_WRAP, s_wrap
+  ITEM R_BUTTON, CMD_SIZE_UP, s_bigger
+  ITEM R_BUTTON, CMD_SIZE_DOWN, s_smaller
   ITEM R_GROUP, 0, g_cells
   ITEM R_END, 0, s_home
 sheet_format:

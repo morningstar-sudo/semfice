@@ -71,7 +71,8 @@
 %define CS_UNDER   0x40000        ; underlined text
 %define CS_BORDER  0x80000        ; a thin line round the cell
 %define CS_WRAP    0x100000       ; long text continues on further lines
-%define CS_ALL     0x1FFFFF
+%define CS_SIZE    0x600000       ; 0 usual, 1 small, 2 large, 3 huge (see size_px)
+%define CS_ALL     0x7FFFFF
 
 ; formula record
 %define F_ROW      0

@@ -133,6 +133,12 @@ ic_slide_down:
 ic_add_text:
   db 1, 2, 1, 2, 14, 1, 2, 1, 13, 14, 1, 2, 1, 3, 1, 10, 2, 14, 3, 1
   db 10, 3, 2, 4, 5, 8, 1, 2, 7, 6, 2, 6, 0
+ic_size_up:
+  db 1, 2, 3, 4, 2, 9, 2, 8, 4, 2, 9, 2, 3, 4, 7, 2, 2, 3, 8, 7
+  db 2, 3, 2, 12, 3, 1, 5, 2, 10, 5, 5, 1, 0
+ic_size_down:
+  db 1, 2, 3, 4, 2, 9, 2, 8, 4, 2, 9, 2, 3, 4, 7, 2, 2, 3, 8, 7
+  db 2, 3, 2, 10, 5, 5, 1, 0
 ic_wrap:
   db 1, 2, 2, 3, 12, 1, 2, 2, 7, 9, 1, 3, 2, 11, 7, 1, 4, 2, 2, 11
   db 10, 1, 0
@@ -207,7 +213,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 94
+%define ICON_COMMANDS 96
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -303,3 +309,5 @@ icon_of:                          ; by command
   dw ic_freeze - icons
   dw ic_merge - icons
   dw ic_wrap - icons
+  dw ic_size_up - icons
+  dw ic_size_down - icons

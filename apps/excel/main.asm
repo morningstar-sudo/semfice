@@ -203,6 +203,8 @@ extern g_tokens
 %define ACT_CLOSE  3
 
 section .rodata
+size_px:     dd 14, 11, 18, 24      ; text sizes by CS_SIZE
+size_order:  dd 1, 0, 2, 3          ; small, usual, large, huge: value <-> place
 app_suffix:  db " - semfice excel", 0
 s_untitled:  db "Untitled", 0
 s_saved:     db "Saved", 0
@@ -3695,6 +3697,8 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_FREEZE, .freeze
   ON CMD_MERGE, .merge
   ON CMD_WRAP, .wrap
+  ON CMD_SIZE_UP, .size_up
+  ON CMD_SIZE_DOWN, .size_down
   ON CMD_LEFT, .left
   ON CMD_CENTER, .center
   ON CMD_RIGHT, .right
@@ -3774,6 +3778,14 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.size_up:
+  mov edi, 1
+  call cell_size
+  EPILOG
+.size_down:
+  mov edi, -1
+  call cell_size
   EPILOG
 .wrap:
   mov edi, CS_WRAP
@@ -4683,8 +4695,46 @@ PROC wrap_lines, 16
   EPILOG
 ENDPROC wrap_lines
 
+; style_px(edi=style) -> eax=the text size in pixels
+LEAF style_px
+  mov eax, edi
+  and eax, CS_SIZE
+  shr eax, 21
+  lea rcx, [size_px]
+  mov eax, [rcx + rax * 4]
+  ret
+
+; cell_size(edi=+1 or -1): the next larger or smaller size for the selection
+PROC cell_size
+  mov ebx, edi
+  mov rdi, [sheet]
+  mov esi, [cur_row]
+  mov edx, [cur_col]
+  call sheet_style
+  and eax, CS_SIZE
+  shr eax, 21
+  lea rcx, [size_order]
+  mov eax, [rcx + rax * 4]        ; its place from small to huge
+  add eax, ebx
+  jns .low_ok
+  xor eax, eax
+.low_ok:
+  cmp eax, 3
+  jbe .high_ok
+  mov eax, 3
+.high_ok:
+  lea rcx, [size_order]
+  mov eax, [rcx + rax * 4]        ; the order is its own inverse
+  shl eax, 21
+  mov esi, eax
+  mov edi, CS_SIZE
+  call apply_style
+  call wrap_fit
+  EPILOG
+ENDPROC cell_size
+
 ; wrap_fit(): the rows of the selection become tall enough for their wrapped cells
-PROC wrap_fit, 48
+PROC wrap_fit, 64
   lea rdi, [LOC]
   call selection
   lea rdi, [LOC]
@@ -4693,14 +4743,27 @@ PROC wrap_fit, 48
   ja .done
   mov r12d, [LOC]
 .row:
-  mov dword [LOC + 16], 1
+  mov dword [LOC + 16], ROW_H
   mov r13d, [LOC + 4]
 .column:
   mov rdi, [sheet]
   mov esi, r12d
   mov edx, r13d
   call sheet_style
-  test eax, CS_WRAP
+  mov [LOC + 28], eax
+  mov edi, eax
+  call style_px
+  add eax, 8                      ; one line of this size
+  cmp eax, ROW_H
+  jae .pitch
+  mov eax, ROW_H
+.pitch:
+  mov [LOC + 32], eax
+  cmp eax, [LOC + 16]
+  jbe .single
+  mov [LOC + 16], eax
+.single:
+  test dword [LOC + 28], CS_WRAP
   jz .next
   mov rdi, [sheet]
   mov esi, r12d
@@ -4717,8 +4780,15 @@ PROC wrap_fit, 48
   sub ecx, 8
   lea rdi, [cell_buf]
   mov rsi, [LOC + 24]
-  mov edx, FONT
+  mov edi, [LOC + 28]
+  mov r9d, ecx
+  call style_px
+  mov edx, eax
+  mov ecx, r9d
+  lea rdi, [cell_buf]
+  mov rsi, [LOC + 24]
   call wrap_lines
+  imul eax, [LOC + 32]
   cmp eax, [LOC + 16]
   jbe .next
   mov [LOC + 16], eax
@@ -4727,7 +4797,6 @@ PROC wrap_fit, 48
   cmp r13d, [LOC + 12]
   jbe .column
   mov eax, [LOC + 16]
-  imul eax, eax, ROW_H
   mov ecx, MAX_HEIGHT
   cmp eax, ecx
   cmova eax, ecx
@@ -4825,6 +4894,7 @@ PROC draw_cell, 112
   %define DC_PTR   LOC + 80       ; wrapped text: where the next line starts
   %define DC_LY    LOC + 88
   %define DC_N      LOC + 92
+  %define DC_PITCH  LOC + 96
   mov r12d, edi
   mov r13d, esi
   mov r14d, edx
@@ -4918,10 +4988,12 @@ PROC draw_cell, 112
   call number_styled
   mov rbx, rax
 .face:
-  mov eax, [DC_STYLE]
-  and eax, CS_BOLD | CS_ITALIC
-  shl eax, 16
-  or eax, FONT
+  mov edi, [DC_STYLE]
+  call style_px
+  mov ecx, [DC_STYLE]
+  and ecx, CS_BOLD | CS_ITALIC
+  shl ecx, 16
+  or eax, ecx
   mov [DC_SIZE], eax
   mov eax, [DC_STYLE]
   and eax, CS_COLOUR
@@ -5004,7 +5076,14 @@ PROC draw_cell, 112
 .wrapped:                         ; line after line, the first at the top
   lea rax, [cell_buf]
   mov [DC_PTR], rax
-  lea eax, [r15 + 16]
+  movzx eax, word [DC_SIZE]      ; the lines are a size and a little apart
+  add eax, 8
+  cmp eax, ROW_H
+  jae .pitch
+  mov eax, ROW_H
+.pitch:
+  mov [DC_PITCH], eax
+  lea eax, [r15 + rax - 6]
   mov [DC_LY], eax
 .wline:
   test rbx, rbx
@@ -5025,7 +5104,8 @@ PROC draw_cell, 112
   mov eax, [DC_N]
   add [DC_PTR], rax
   sub rbx, rax
-  add dword [DC_LY], ROW_H
+  mov eax, [DC_PITCH]
+  add [DC_LY], eax
   mov eax, r15d
   add eax, [DC_H]
   add eax, 16

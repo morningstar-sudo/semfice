@@ -42,3 +42,25 @@ def test_a_second_press_turns_wrapping_off(ui, tmp_path):  # noqa: F811
     keys = LONG + ENTER + UP + button(ui, WRAP) + button(ui, WRAP)
     got = styles(script(tmp_path, keys))
     assert not got.get((0, 0), 0) & 0x100000
+
+
+SIZE_UP, SIZE_DOWN = 94, 95
+
+
+def test_larger_text_grows_the_row_and_each_press_steps(ui, tmp_path):  # noqa: F811
+    keys = "big" + ENTER + UP + button(ui, SIZE_UP)
+    got = styles(script(tmp_path, keys))
+    assert got[(0, 0)] >> 21 & 3 == 2                               # usual -> large
+    assert got[("h", 0)] >= 26                                      # 18 pixels and some air
+    got = styles(script(tmp_path, "big" + ENTER + UP + button(ui, SIZE_UP) * 2))
+    assert got[(0, 0)] >> 21 & 3 == 3                               # huge
+    assert got[("h", 0)] >= 32                                      # 24 pixels and some air
+    got = styles(script(tmp_path, "big" + ENTER + UP + button(ui, SIZE_UP) * 9))
+    assert got[(0, 0)] >> 21 & 3 == 3                               # and no further
+
+
+def test_smaller_text_and_back(ui, tmp_path):  # noqa: F811
+    got = styles(script(tmp_path, "s" + ENTER + UP + button(ui, SIZE_DOWN)))
+    assert got[(0, 0)] >> 21 & 3 == 1                               # small
+    got = styles(script(tmp_path, "s" + ENTER + UP + button(ui, SIZE_DOWN) + button(ui, SIZE_UP)))
+    assert got.get((0, 0), 0) >> 21 & 3 == 0                        # usual again

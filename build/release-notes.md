@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel` text size per cell** (Home tab, Larger/Smaller text): four steps (11, 14, 18, 24 px), the row grows to fit;
+wrapped text uses the cell's size. Style bits 0x600000, so such files cannot be read by earlier versions.
+
 **`excel` wrap text** (Home tab, Wrap text): long text continues on further lines, breaking at spaces;
 the row grows to fit when it is switched on. Style bit 0x100000, so files with wrapping cannot be read by earlier versions.
 
