@@ -31,6 +31,7 @@ extern subset_font
 %define PAGE_MAX   20000
 %define IMAGE_MAX  256
 %define ST_UNDERLINE 4
+%define ST_MARK      0x80000
 %define ST_LIST      0x1800
 %define LIST_PT      20000        ; list indent, thousandths of a point
 %define INDENT_PT    24000        ; one indent step
@@ -151,6 +152,8 @@ t_gap:      db "> -", 0
 t_resume:   db " <", 0
 t_et:       db " ET", 10, 0
 t_re:       db " 0.6 re f", 10, 0
+t_hl_rg:    db " 1 0.93 0.35 rg ", 0   ; highlight
+t_hl_re:    db " re f", 10, 0
 t_xref:     db "xref", 10, "0 ", 0
 t_free:     db 10, "0000000000 65535 f ", 10, 0
 t_entry:    db " 00000 n ", 10, 0
@@ -188,6 +191,7 @@ present:    resd 8                ; face appears in the document
 base_obj:   resd 8                ; first of its five objects
 offsets:    resq 1                ; u64 per object
 page_start: resq 1                ; u64[PAGE_MAX + 1] into body
+break_now:  resd 1                ; the next line starts a page
 page_count: resq 1
 styles:     resq 1
 text_base:  resq 1
@@ -528,6 +532,59 @@ PROC emit_line, 32
   mov r12d, edi
   mov [LOC], esi
   call place_line
+  ; highlights go under the text
+  mov ebx, [indent]
+  add ebx, [margin_m]             ; x
+  xor r13d, r13d
+.mark:
+  cmp r13d, r12d
+  jae .marked
+  mov edi, r13d
+  mov esi, r12d
+  call run_end
+  mov r14d, eax
+  xor r15d, r15d                  ; width of the run
+  mov ecx, r13d
+.mark_sum:
+  lea rax, [line_adv]
+  add r15d, [rax + rcx * 4]
+  lea rdx, [line_sp]
+  cmp byte [rdx + rcx], 0
+  je .mark_counted
+  cmp ecx, [gap_end]
+  jae .mark_counted
+  add r15d, [gap_extra]
+.mark_counted:
+  inc ecx
+  cmp ecx, r14d
+  jb .mark_sum
+  lea rax, [line_sty]
+  test dword [rax + r13 * 4], ST_MARK
+  jz .mark_next
+  PUT body, t_hl_rg
+  lea rdi, [body]
+  mov esi, ebx
+  call putm
+  PUT body, t_space
+  mov eax, [LOC]
+  sub eax, 3
+  NUM body, rax
+  PUT body, t_space
+  lea rdi, [body]
+  mov esi, r15d
+  call putm
+  PUT body, t_space
+  lea rax, [line_sty]
+  mov edi, [rax + r13 * 4]
+  call pt_of
+  add eax, 3
+  NUM body, rax
+  PUT body, t_hl_re
+.mark_next:
+  add ebx, r15d
+  mov r13d, r14d
+  jmp .mark
+.marked:
   PUT body, t_bt
   lea rdi, [body]
   mov esi, [indent]
@@ -682,8 +739,12 @@ PROC flush_line
   div ecx
   mov r15d, eax
 
+  mov eax, [break_now]
+  mov dword [break_now], 0
   cmp qword [page_count], 0
   je .new_page
+  test eax, eax
+  jnz .new_page
   mov eax, [ypos]
   sub eax, r15d
   cmp eax, [margin]
@@ -966,6 +1027,11 @@ PROC lay_out, 16
 .started:
   cmp eax, 10
   je .newline
+  cmp eax, 12                     ; form feed: what follows starts a page
+  jne .not_break
+  mov dword [break_now], 1
+  jmp .next
+.not_break:
   cmp eax, 9
   je .tab
   cmp eax, 32
@@ -1625,6 +1691,7 @@ PROC prepare
   mov [wrapped], eax
   mov [numbering], eax
   mov [mark_len], eax
+  mov [break_now], eax
   mov [list_pad], eax
   mov eax, [width_m]
   mov [max_w], eax

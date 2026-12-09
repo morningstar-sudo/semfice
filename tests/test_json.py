@@ -24,7 +24,7 @@ def test_a_document(tmp_path):
     parts = [("Tiêu đề\n", 1 | (2 << 3) | (1 << 6)), ("mục ", 1 << 11), ("đỏ nghiêng\n", (1 << 11) | 2 | (1 << 8)),
              ("\n", 0), (AWKWARD, 4 | (1 << 18) | (3 << 15))]
     path.write_bytes(adoc("".join(p for p, _ in parts), parts) + b"PAGE" + struct.pack("<I", 3))
-    plain = dict(bold=False, italic=False, underline=False, serif=False, size=11, colour=0)
+    plain = dict(bold=False, italic=False, underline=False, serif=False, highlight=False, size=11, colour=0)
     got = run(WORD, "read", path, "--json")
     assert (got["paper"], got["margins"], got["font"]) == ("Letter", "narrow", None)
     title, item, blank, last = got["paragraphs"]

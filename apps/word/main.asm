@@ -129,6 +129,7 @@ extern win_set_timer
 extern win_readback
 extern win_set_topmost
 extern pal_ticks
+extern pal_arg
 extern fmt_dec
 extern pt_free
 extern hist_free
@@ -187,6 +188,9 @@ extern text_find
 %define ST_SPACING   0x6000        ; 1.0, 1.15, 1.5, 2.0   (<< 13)
 %define ST_INDENT    0x38000       ; 0..7 steps from the margin (<< 15)
 %define ST_SERIF     0x40000       ; Noto Serif instead of Noto Sans
+%define ST_MARK      0x80000       ; highlighted
+%define MARK_COLOUR  0x80FFE000
+%define FOUND_COLOUR 0x60FF9800    ; every match while the find bar is open
 %define INDENT_STEP  40
 %define LIST_INDENT  30
 %define SCROLL_W     8
@@ -238,6 +242,7 @@ j_bold:     db ',"bold":', 0
 j_italic:   db ',"italic":', 0
 j_under:    db ',"underline":', 0
 j_serif:    db ',"serif":', 0
+j_mark:     db ',"highlight":', 0
 j_size:     db ',"size":', 0
 j_colour:   db ',"colour":', 0
 j_close_run: db '}', 0
@@ -263,6 +268,7 @@ c_words:    db "words", 0            ; as the status bar counts them
 s_per_key:  db " us per key", 10, 0
 c_plugin:   db "plugin", 0
 c_flow:     db "--flow", 0          ; no pages
+c_findopt:  db "--find", 0          ; render with the find bar open
 c_pages:    db "--pages", 0         ; pages at 100%
 nfc_path:   db "assets/unicode/nfc.bin", 0
 plugin_tools: db "plugins/tools", 0
@@ -730,6 +736,29 @@ LEAF place_top
 .done:
   ret
 
+; break_top(rbx=line record after another, esi=its first byte,
+; ecx=where it would go) -> ecx: a line starting with a form feed goes to the
+; page after the previous line's; clobbers rax, rdx
+LEAF break_top
+  cmp dword [page_view], 0
+  je .done
+  mov eax, esi
+  cmp rax, [text_len]
+  jae .done
+  add rax, [text]
+  cmp byte [rax], 12
+  jne .done
+  mov eax, [rbx - 24]             ; top of the line before
+  xor edx, edx
+  mov ecx, [page_h]
+  add ecx, PAGE_GAP
+  div ecx
+  inc eax
+  imul eax, ecx
+  mov ecx, eax                    ; place_top adds the margin
+.done:
+  ret
+
 ; view_origin() -> ecx=document y at the top of the view
 LEAF view_origin
   mov rax, [top_line]
@@ -760,6 +789,8 @@ PROC add_line
   jz .first
   mov ecx, [rbx - 24]              ; previous top
   add ecx, [rbx - 20]              ; + previous height
+  mov esi, r12d
+  call break_top
 .first:
   mov edx, r15d
   call place_top
@@ -978,6 +1009,8 @@ PROC reuse_lines
   jz .top
   mov ecx, [rbx - 24]
   add ecx, [rbx - 20]
+  mov esi, [rbx]
+  call break_top
 .top:
   mov edx, [rbx + 12]
   call place_top
@@ -1919,6 +1952,7 @@ PROC print_json, 48
   FLAG j_italic, ST_ITALIC
   FLAG j_under, ST_UNDERLINE
   FLAG j_serif, ST_SERIF
+  FLAG j_mark, ST_MARK
   KEY j_size
   mov eax, r15d
   shr eax, 3
@@ -2555,6 +2589,30 @@ PROC cli
   jmp .picture
 .not_addin_list:
   mov rdi, r15
+  lea rsi, [c_findopt]
+  call str_eq
+  test eax, eax
+  jz .not_find_option
+  mov edi, 4                      ; word render FILE OUT --find TEXT
+  call pal_arg
+  test rax, rax
+  jz .usage
+  xor ecx, ecx
+  lea rdx, [query]
+.copy_query:
+  mov r8b, [rax + rcx]
+  test r8b, r8b
+  jz .query_done
+  mov [rdx + rcx], r8b
+  inc ecx
+  cmp ecx, FIELD_MAX - 1
+  jb .copy_query
+.query_done:
+  mov [query_len], ecx
+  mov dword [bar], BAR_FIND
+  jmp .picture
+.not_find_option:
+  mov rdi, r15
   lea rsi, [c_fonts]
   call str_eq
   test eax, eax
@@ -3157,6 +3215,12 @@ PROC extra_command
   call dlg_active
   test eax, eax
   jnz .done
+  cmp ebx, CMD_MARK
+  jne .not_mark
+  mov edi, ST_MARK
+  call toggle
+  jmp .done
+.not_mark:
   cmp ebx, CMD_SERIF
   jne .not_serif
   mov edi, ST_SERIF
@@ -3335,6 +3399,79 @@ LEAF word_count
   jmp .tail
 .done:
   ret
+
+; mark_found(rdi=line, esi=top): shade every match of the find bar's text
+PROC mark_found, 48
+  cmp dword [bar], BAR_CLOSED
+  je .done
+  cmp dword [query_len], 0
+  je .done
+  mov r14, rdi                    ; line
+  mov [LOC], esi
+  LINE_PTR rax, r14
+  mov ecx, [rax]
+  mov [LOC + 4], ecx              ; start
+  mov ecx, [rax + 4]
+  mov [LOC + 8], ecx              ; end
+  mov ecx, [rax + 12]
+  mov [LOC + 12], ecx             ; height
+  mov eax, [query_len]            ; a match may be longer than the query
+  lea eax, [rax * 4 + 16]         ; (accents ignored)
+  mov ecx, [LOC + 4]
+  sub ecx, eax
+  jns .from
+  xor ecx, ecx
+.from:
+  mov r12d, ecx                   ; search from here
+  mov r13d, [LOC + 8]
+  add r13d, eax                   ; and look no further than this
+  cmp r13, [text_len]
+  jbe .next
+  mov r13, [text_len]
+.next:
+  mov rdi, [text]
+  mov rsi, r13
+  lea rdx, [query]
+  mov ecx, [query_len]
+  mov r8, r12
+  call text_find
+  cmp rax, -1
+  je .done
+  cmp eax, [LOC + 8]
+  jae .done
+  mov r12d, edx                   ; carry on after it
+  cmp rdx, rax
+  jbe .done
+  mov ecx, [LOC + 4]
+  cmp eax, ecx
+  cmovb eax, ecx
+  mov ecx, [LOC + 8]
+  cmp edx, ecx
+  cmova edx, ecx
+  cmp eax, edx
+  jae .next
+  mov r15d, eax
+  mov ebx, edx
+  mov rdi, r14
+  mov rsi, r15
+  call x_of
+  mov r15d, eax
+  mov rdi, r14
+  mov rsi, rbx
+  call x_of
+  sub eax, r15d
+  mov rdi, [cmds]
+  mov esi, [left_x]
+  add esi, r15d
+  mov edx, [LOC]
+  mov ecx, eax
+  mov r8d, [LOC + 12]
+  mov r9d, FOUND_COLOUR
+  call cmd_rect
+  jmp .next
+.done:
+  EPILOG
+ENDPROC mark_found
 
 ; draw_page_number(): "Page X of Y", in page view
 PROC draw_page_number
@@ -5013,6 +5150,14 @@ PROC key
   call delete_range
   jmp .done
 .enter:
+  test r13d, MOD_CTRL
+  jz .plain_enter
+  mov edi, 10                     ; Ctrl+Enter: the new paragraph starts a page
+  call type_char
+  mov edi, 12
+  call type_char
+  jmp .done
+.plain_enter:
   call sync_text
   mov rbx, [cursor]
   mov rax, [text]
@@ -5321,6 +5466,22 @@ PROC draw_line, 48
   mov rdi, [cmds]
   mov esi, eax
   call cmd_font_size
+  test r15d, ST_MARK
+  jz .unmarked
+  mov rdi, r12
+  mov rsi, r14
+  sub rsi, r12
+  call width_of
+  mov ecx, eax
+  mov rax, [LOC + 16]
+  LINE_PTR rdx, rax
+  mov r8d, [rdx + 12]             ; the line's height
+  mov rdi, [cmds]
+  mov esi, ebx
+  mov edx, [LOC]
+  mov r9d, MARK_COLOUR
+  call cmd_rect
+.unmarked:
   mov rdi, [cmds]
   mov esi, ebx
   mov edx, [LOC + 4]
@@ -5747,6 +5908,9 @@ PROC redraw
   call highlight
   mov rdi, r14
   mov esi, r15d
+  call mark_found
+  mov rdi, r14
+  mov esi, r15d
   call draw_line
   inc r14
   jmp .line
@@ -5992,7 +6156,7 @@ PROC open_document
   jae .runs_checked
   mov ebx, [r15 + rax * 8 + 4]
   add rdx, rbx
-  cmp dword [r15 + rax * 8 + 8], 0x80000
+  cmp dword [r15 + rax * 8 + 8], ST_MARK * 2      ; no unknown bits
   jae .fail
   inc eax
   jmp .check_run
@@ -6158,7 +6322,13 @@ PROC run_script
   jae .save
   movzx edi, byte [r12]
   inc r12
+  cmp edi, 10                     ; Ctrl+Enter
+  jne .ctrl_letter
+  mov edi, K_ENTER
+  jmp .ctrl_key
+.ctrl_letter:
   and edi, ~32                    ; upper case letter
+.ctrl_key:
   mov esi, MOD_CTRL
   call key
   jmp .next

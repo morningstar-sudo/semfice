@@ -63,6 +63,7 @@ s_indent:   db "Indent", 0
 s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
+s_mark:     db "Highlight", 0
 s_paper:    db "Paper", 0
 s_fontmenu: db "Font", 0
 s_addins:   db "Add-ins", 0
@@ -147,6 +148,7 @@ home:
   ITEM R_BUTTON, CMD_UNDERLINE, s_under
   ITEM R_BUTTON, CMD_GROW, s_grow
   ITEM R_BUTTON, CMD_SHRINK, s_shrink
+  ITEM R_BUTTON, CMD_MARK, s_mark
   ITEM R_BUTTON, CMD_SERIF, s_serif
   ITEM R_GROUP, 0, g_font
   ITEM R_BUTTON, CMD_FIND, s_find
@@ -402,8 +404,13 @@ PROC draw_icon, 32
   test eax, eax
   jz .done
   cmp eax, 3
-  jne .shape
+  jne .not_accent
   mov r15d, [g_tokens + TK_ACCENT * 4]
+  jmp .next
+.not_accent:
+  cmp eax, 5
+  jne .shape
+  mov r15d, 0xFFFFC800            ; marker yellow
   jmp .next
 .shape:
   movzx ecx, byte [r14]

@@ -275,6 +275,8 @@ PROC text_walk, 48
   jne .have_cp
   mov eax, 0xFFFD
 .have_cp:
+  cmp eax, 12                     ; a form feed (page break) takes no room
+  je .next
   mov ebx, eax
   mov esi, [LOC]
   call face_of

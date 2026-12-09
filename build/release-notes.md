@@ -1,5 +1,9 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word`:** `Ctrl+Enter` starts a new page; a highlight button; while the find
+bar is open every match is shaded. A `.adoc` file with highlighting cannot be
+opened by earlier versions.
+
 **Faster typing in long documents:** about 1.2 ms a key at 113 pages (it was
 over twice that). New: `word words FILE` and `word bench FILE`.
 
