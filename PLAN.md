@@ -427,6 +427,35 @@ Còn nợ từ giai đoạn 0:
 
 ---
 
+## 5c. Production-Ready MVP: trạng thái
+
+Không làm: SmartArt, WordArt, PivotTable, Track Changes, Mail Merge, macro VBA, animation phức tạp.
+
+Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
+
+| Hạng mục | Đã có | Còn thiếu |
+|---|---|---|
+| 🟡 Lõi Word | B-Tree piece table (CoW + epoch), cache dòng theo đoạn | Đo và giữ < 2 ms/phím trên 100+ trang |
+| ✅ AVX2 | Pha alpha, `SUM`/`AVERAGE`, dispatch bằng CPUID | |
+| 🟡 File picker | Windows `GetOpen/SaveFileNameW` + `OFN_NOCHANGEDIR`; Linux tự vẽ (`getdents64` + `stat`) | Linux dùng `statx` |
+| ⬜ Giao diện chung | Ribbon, theme sáng/tối | Icon vector, Quick Access Toolbar, Backstage, thanh trạng thái có zoom và nút bộ gõ |
+| 🟡 Word: trang | A4/Letter, lề, xem theo trang | Nền xám + bóng trang, thước kẻ, ngắt trang thủ công |
+| 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Highlight, dropdown font/cỡ, `Tab` thụt lề |
+| 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay, `.adoc`, `.txt`, PDF | Tô sáng mọi kết quả tìm, ảnh nội dòng (BMP/PNG), bảng |
+| 🟡 Slides: quản lý | Thumbnail, thêm/xoá/đổi chỗ | Đánh số, nhân bản, kéo thả, placeholder, ghi chú diễn giả |
+| 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, BMP, 8 handle, thứ tự lớp | Rounded rect, PNG, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
+| 🟡 Slides: chiếu và file | Chiếu toàn màn hình (`Ctrl+R`), `.asld`, PDF | Phím `F5` |
+| 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |
+| 🟡 Excel: định dạng | Đậm, nghiêng, căn ngang, màu, `0.00`, `#,##0`, `0%` | Font/cỡ/gạch chân, căn dọc, merge, wrap, viền, tăng/giảm số lẻ, tiền tệ, ngày |
+| 🟡 Excel: công thức | `$A$1`, dán tương đối, `SUM AVERAGE MIN MAX COUNT IF ROUND ABS`, `&`, phát hiện vòng | `COUNTA AND OR CONCAT VLOOKUP XLOOKUP`, fill handle |
+| ⬜ Excel: dữ liệu | | Sort A-Z/Z-A, thống kê nhanh trên thanh trạng thái |
+| 🟡 Excel: file | `.asht`, `.csv`, PDF | Lazy-load chunk, PDF vừa chiều ngang |
+| 🟡 CLI | `read/edit/export`, `outline`, `query/eval/convert`, `plugin list/enable/disable` | `plugin install` |
+| 🟡 Plugin | HostAPI (nút lệnh, chèn chữ, selection, màu theme), plugin PDF | Widget chung, đối tượng nhúng, sandbox, Protected View |
+| 🟡 Test | Lõi, CLI, golden Word/Slides/ribbon, Windows + Linux | Golden giao diện đầy đủ cho cả 3 app |
+
+Sandbox (`seccomp-bpf` / Job Object) là ranh giới bảo mật: cần người rà soát trước khi tin cậy nó với plugin lạ, kể cả khi test đã xanh.
+
 ## 6. Giai đoạn nâng cao (sau MVP)
 
 ### Chung
