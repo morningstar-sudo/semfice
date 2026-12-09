@@ -67,6 +67,7 @@ s_outdent:  db "Outdent", 0
 s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
+s_sizes:    db "Size", 0
 s_borders:  db "Borders", 0
 s_picture_w: db "Picture", 0
 g_insert_w: db "Insert", 0
@@ -162,6 +163,7 @@ home:
   ITEM R_BUTTON, CMD_UNDERLINE, s_under
   ITEM R_BUTTON, CMD_GROW, s_grow
   ITEM R_BUTTON, CMD_SHRINK, s_shrink
+  ITEM R_BUTTON, CMD_SIZEMENU, s_sizes
   ITEM R_BUTTON, CMD_MARK, s_mark
   ITEM R_BUTTON, CMD_SERIF, s_serif
   ITEM R_GROUP, 0, g_font

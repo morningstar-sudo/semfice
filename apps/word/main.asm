@@ -2372,6 +2372,18 @@ PROC load_addins
   EPILOG
 ENDPROC load_addins
 
+; the sizes the menu offers, as codes of size_px (12, 14, 18, 24, 32, 44 pixels)
+size_menu_codes: db 6, 7, 0, 1, 2, 3
+s_size_labels:   db "12", 0, "14", 0, "18  (normal)", 0, "24", 0, "32", 0, "44", 0
+
+PROC open_size_menu
+  mov dword [nkeys], 0
+  mov dword [menu_rows], 6
+  mov dword [menu_top], 0
+  mov dword [font_menu], 3
+  EPILOG
+ENDPROC open_size_menu
+
 PROC open_addin_menu
   mov dword [nkeys], 0
   call load_addins
@@ -2519,6 +2531,15 @@ PROC menu_click
   cmp eax, [menu_rows]
   jae .done
   mov ebx, eax
+  cmp r14d, 3
+  jne .not_size
+  lea rax, [size_menu_codes]      ; a size for the selection, or the next typing
+  movzx esi, byte [rax + rbx]
+  shl esi, 3
+  mov edi, ST_SIZE
+  call restyle
+  EPILOG
+.not_size:
   cmp r14d, 2
   jne .a_font
   cmp ebx, [addin_n]
@@ -2588,6 +2609,20 @@ PROC draw_font_menu, 32
   jae .done
   mov r13d, [menu_top]
   add r13d, r12d
+  cmp dword [font_menu], 3
+  jne .not_sizes
+  lea r15, [s_size_labels]        ; the r13th label
+  mov ecx, r13d
+.next_label:
+  test ecx, ecx
+  jz .label
+.skip_label:
+  inc r15
+  cmp byte [r15 - 1], 0
+  jne .skip_label
+  dec ecx
+  jmp .next_label
+.not_sizes:
   cmp dword [font_menu], 2
   jne .a_family
   lea r15, [s_noaddins]
@@ -3525,6 +3560,11 @@ PROC extra_command
   call dlg_active
   test eax, eax
   jnz .done
+  cmp ebx, CMD_SIZEMENU
+  jne .not_size_menu
+  call open_size_menu
+  jmp .done
+.not_size_menu:
   cmp ebx, CMD_PICTURE
   jne .not_picture
   call pick_picture

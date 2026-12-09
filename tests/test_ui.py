@@ -58,7 +58,7 @@ def test_each_tab_offers_its_commands(ui):
     tabs = {TAB, TAB + 1, TAB + 2, TAB + 3, SAVE, UNDO, REDO}   # and the quick toolbar
     ui.of_ui_set_tab(0)
     assert set(buttons(ui)) == tabs | {CUT, COPY, PASTE, FIND, REPLACE,
-                                       BOLD, ITALIC, UNDERLINE, GROW, SHRINK, 63, 77, 81}   # serif, highlight, picture
+                                       BOLD, ITALIC, UNDERLINE, GROW, SHRINK, 63, 77, 81, 90}   # serif, highlight, picture, size list
     ui.of_ui_set_tab(1)
     assert set(buttons(ui)) == tabs                            # the backstage is its own panel
     ui.of_ui_set_tab(2)

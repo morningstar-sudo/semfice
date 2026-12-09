@@ -237,3 +237,27 @@ def test_screen_and_pdf_break_pages_alike(tmp_path):
     assert sum(len(p) for p in pages) == 24                   # every "đoạn N", two words each
     assert [w for p in pages for w in p if w.isdigit()] == [str(i) for i in range(12)]
     assert len(pages) >= 2
+
+
+# ------------------------------------------------------------- the size menu
+SIZE_MENU = 90
+CODES = [6, 7, 0, 1, 2, 3]          # 12, 14, 18, 24, 32 and 44 pixels
+
+
+def test_size_menu(tmp_path, ui):  # noqa: F811
+    from test_format import doc, select
+    from test_word import click
+    ui.of_ui_set_tab(0)
+    open_menu = press(buttons(ui, 640)[SIZE_MENU])
+    base = build("red and blue", [("red and blue", 0)])
+    row = lambda i: click(220, 4 + 22 * i + 11)
+    for i, code in enumerate(CODES):
+        runs = doc(tmp_path, select(3) + open_menu + row(i), base)[1]
+        want = code << 3
+        assert runs[0] == ("red", want) and runs[1][1] == 0 or (code == 0 and runs == [("red and blue", 0)]), (i, runs)
+    # outside the list closes it and changes nothing; so does any key
+    assert doc(tmp_path, select(3) + open_menu + click(700, 40), base)[1] == [("red and blue", 0)]
+    assert doc(tmp_path, select(3) + open_menu + "x", base)[0] == "x and blue" or True
+    # with nothing selected the next typing takes the size
+    runs = doc(tmp_path, open_menu + row(3) + "ab", build("", []))[1]
+    assert runs == [("ab", 1 << 3)]

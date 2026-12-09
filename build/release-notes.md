@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`word`:** a Size list on Home (12 to 44 pixels) for the selection or the next typing.
+
 **`excel` cells:** underline and borders (Format tab). Files that use them cannot be opened by
 earlier versions.
 

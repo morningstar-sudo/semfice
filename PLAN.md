@@ -454,7 +454,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 File picker | Windows `GetOpen/SaveFileNameW` + `OFN_NOCHANGEDIR`; Linux tự vẽ (`getdents64` + `stat`) | Linux dùng `statx` |
 | 🟡 Giao diện chung | Ribbon có icon vector, Quick Access Toolbar, Backstage + Plugin Manager, theme sáng/tối, nút bộ gõ ở thanh trạng thái cả 3 app | Zoom ở thanh trạng thái cho Excel và Slides (Word đã có) |
 | 🟡 Word: trang | A4/Letter, lề, trang trên nền xám có viền và bóng, thước kẻ (kéo để chọn 1 trong 3 mức lề), thanh trạng thái đầy đủ, ngắt trang `Ctrl+Enter` | |
-| 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font/cỡ |
+| 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font (có danh sách cỡ chữ; font cả tài liệu chọn ở tab View) |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, ảnh BMP/PNG/JPEG trên dòng riêng (lưu trong `.adoc`, có trong PDF), `.adoc`, `.txt`, PDF | Bảng |
 | 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder, ghi chú diễn giả |
 | 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, ảnh BMP/PNG/JPEG, 8 handle, thứ tự lớp | Font, bullet, màu nền và viền (đã có B/I/U, cỡ chữ, căn lề, hình chữ nhật bo góc) |
