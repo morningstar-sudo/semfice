@@ -1,5 +1,10 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**Font family for Excel and Slides** (View tab, Next font): steps through the installed families and back to the built-in
+Noto Sans; the whole document uses it (cells and shapes without the serif switch), the name is kept in the file
+(`.excf` record kind 11, a trailing `FONT` block in `.pptf`, as in Word's `.docf`) and the PDF embeds it when its licence allows.
+Files that name a font cannot be opened by earlier versions.
+
 **`slides` layouts** (Home tab, Layout): one button adds a centred bold title, the other a title and a bulleted body, as empty
 text boxes that say "Click to add text" in the editor (never in the PDF, the show or the thumbnails).
 

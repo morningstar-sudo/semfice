@@ -86,6 +86,11 @@ extern sheet_set_style
 extern sheet_value
 extern number_styled
 extern text_set_face
+extern fonts_scan
+extern fonts_name
+extern fonts_find
+extern fonts_apply
+extern sheet_font
 extern g_palette
 extern g_fills
 extern sheet_keys
@@ -251,6 +256,9 @@ c_export:    db "export", 0
 s_exported:  db "Exported the PDF next to the file", 0
 s_savefirst: db "Save the sheet first", 0
 s_pages:     db "Too large for a PDF (more than 2000 pages)", 0
+s_nofont:   db "This font is not on this computer: showing Noto Sans", 0
+s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
+s_default_font: db "Font: Noto Sans (built in)", 0
 c_query:     db "query", 0
 c_convert:   db "convert", 0
 c_render:    db "render", 0
@@ -315,6 +323,8 @@ old_name:    resb 40
 new_name:    resb 40
 alignb 8
 face_files:  resq 16              ; {pointer, length} of the faces
+noto_files:  resq 8               ; the built-in four, to go back to
+sys_data:    resq 4               ; the document's family, loaded
 page_ends:   resd MAX_PAGES
 page_count:  resd 1
 pdf_name:    resb 4200
@@ -2958,7 +2968,7 @@ PROC fit_column, 16
   jz .next
   lea rdi, [out_buf]
   mov rsi, rax
-  mov edx, FONT
+  mov edx, FONT | (8 << 16)
   call text_measure
   add eax, 14                     ; a margin each side
   cmp eax, r15d
@@ -3409,6 +3419,8 @@ ENDPROC separator_for
 ; read_sheet(rdi=path) -> rax=sheet, or 0 with rdx=0 for a missing file and
 ; rdx=1 for one that cannot be read or is damaged
 PROC read_sheet
+  call sheet_font
+  mov byte [rax], 0              ; until the file says otherwise
   mov r12, rdi
   call pal_read_file
   test rax, rax
@@ -3561,6 +3573,7 @@ PROC load
   mov rdi, r12
   call set_filename
   call reset_state
+  call apply_doc_font
   mov eax, 1
   EPILOG
 .failed:
@@ -3765,6 +3778,7 @@ PROC command                      ; edi=CMD_* or tab
   ON CMD_WRAP, .wrap
   ON CMD_SIZE_UP, .size_up
   ON CMD_VTOP, .v_top
+  ON CMD_NEXT_FONT, .next_font
   ON CMD_CELL_SERIF, .cell_serif
   ON CMD_VMID, .v_mid
   ON CMD_VBOT, .v_bottom
@@ -3850,6 +3864,9 @@ PROC command                      ; edi=CMD_* or tab
   EPILOG
 .merge:
   call toggle_merge
+  EPILOG
+.next_font:
+  call next_font
   EPILOG
 .cell_serif:
   mov edi, CS_SERIF
@@ -4727,6 +4744,73 @@ PROC draw_str
 ENDPROC draw_str
 
 ; draw_cell(edi=row, esi=column, edx=x, ecx=y)
+; apply_doc_font(): the document's family into the faces 8..11
+PROC apply_doc_font
+  call sheet_font
+  mov rdi, rax
+  lea rsi, [face_files]
+  lea rdx, [noto_files]
+  lea rcx, [sys_data]
+  call fonts_apply
+  cmp eax, 1
+  jne .not_missing
+  lea rax, [s_nofont]
+  mov [message], rax
+.not_missing:
+  cmp eax, 2
+  jne .done
+  lea rax, [s_noembed]
+  mov [message], rax
+.done:
+  EPILOG
+ENDPROC apply_doc_font
+
+; next_font(): the next installed family, after the last the built-in one again
+PROC next_font
+  call fonts_scan
+  mov r12d, eax                   ; families
+  call sheet_font
+  mov r13, rax
+  xor r14d, r14d                  ; the one to take: the first
+  cmp byte [r13], 0
+  je .chosen
+  mov rdi, r13
+  call fonts_find
+  lea r14d, [rax + 1]             ; the one after it (-1: the first)
+.chosen:
+  cmp r14d, r12d
+  jae .built_in
+  mov edi, r14d
+  call fonts_name
+  mov rsi, rax
+  mov rdi, r13
+  mov ecx, 63
+.copy:
+  mov al, [rsi]
+  mov [rdi], al
+  test al, al
+  jz .set
+  inc rsi
+  inc rdi
+  dec ecx
+  jnz .copy
+  mov byte [rdi], 0
+  jmp .set
+.built_in:
+  mov byte [r13], 0
+.set:
+  call apply_doc_font
+  mov dword [dirty], 1
+  cmp byte [r13], 0
+  jne .named
+  lea rax, [s_default_font]
+  mov [message], rax
+  EPILOG
+.named:
+  mov [message], r13
+  EPILOG
+ENDPROC next_font
+
 ; wrap_line(rdi=text, rsi=length > 0, edx=size | face << 16, ecx=width) -> eax=bytes
 ; of the first line: as many whole words as fit, or as many letters when one
 ; word alone is too long
@@ -4892,6 +4976,7 @@ PROC wrap_fit, 64
   mov edi, [LOC + 28]
   mov r9d, ecx
   call style_px
+  or eax, 8 << 16
   mov edx, eax
   mov ecx, r9d
   lea rdi, [cell_buf]
@@ -5106,7 +5191,10 @@ PROC draw_cell, 112
   test dword [DC_STYLE], CS_SERIF
   jz .sans
   or ecx, 4                       ; the serif faces follow the sans ones
+  jmp .family
 .sans:
+  or ecx, 8                       ; the document's own family
+.family:
   shl ecx, 16
   or eax, ecx
   mov [DC_SIZE], eax
@@ -5285,7 +5373,7 @@ PROC draw_editor, 32
   jne .done
   lea rdi, [edit_buf]
   mov rsi, [caret]
-  mov edx, FONT
+  mov edx, FONT | (8 << 16)
   call text_measure
   lea ebx, [r12 + 4]
   add ebx, eax
@@ -5504,11 +5592,11 @@ PROC draw_grid, 96
   cmp dword [editing], 0
   je .done
   mov rdi, [cmds]
-  mov esi, FONT
+  mov esi, FONT | (8 << 16)
   call cmd_font_size
   lea rdi, [edit_buf]
   mov rsi, [edit_len]
-  mov edx, FONT
+  mov edx, FONT | (8 << 16)
   call text_measure
   add eax, 16
   mov ecx, [G_W]
@@ -5938,6 +6026,7 @@ PROC export_to, 64
   %define X_ROWS  LOC + 24
   %define X_BACK  LOC + 28
   mov [X_PATH], rdi
+  call apply_doc_font
   mov dword [print_pct], 100
   call keep_view
   mov eax, [cur_sheet]
@@ -6613,6 +6702,17 @@ PROC app_main, 32
   FACE 5, serif_bold
   FACE 6, serif_italic
   FACE 7, serif_both
+  lea rsi, [face_files]
+  lea rdi, [noto_files]
+  mov ecx, 8
+  rep movsq
+%assign i 0
+%rep 4
+  mov rsi, [face_files + i * 16]
+  mov edi, 8 + i
+  call text_set_face
+%assign i i + 1
+%endrep
   call cmd_new
   mov [cmds], rax
 

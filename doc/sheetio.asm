@@ -10,6 +10,7 @@
 ;        kind 5: u32 height of a row (column 0);
 ;        kind 6: u32 number of the sheet ("Sheet<n>"), when not 1;
 ;        kind 7: the sheet's own name, when it has one
+;        kind 11: the document's font family (a name), for the whole workbook
 ;        kind 10: merged cells: row, column = first cell, payload u32 last row, last column
 ;        kind 9: frozen panes: row = rows kept, column = columns kept, no payload
 %include "inc/abi.inc"
@@ -42,6 +43,7 @@ section .rodata
 magic: db "SFSHT1", 0, 0
 
 section .bss
+doc_font:    resb 64
 alignb 16
 keys:      resq 1                 ; row << 32 | column of every cell, sorted
 key_count: resq 1
@@ -304,6 +306,11 @@ PROC sheet_serialize, 64
   je .unfrozen
   inc edx                         ; and one for the frozen panes
 .unfrozen:
+  lea rax, [doc_font]
+  cmp byte [rax], 0
+  je .no_font
+  inc edx                         ; and one for the font
+.no_font:
   add edx, [rbx + SH_NMERGES]     ; and one for each merged range
   mov eax, [rbx + SH_NWIDTHS]
   add eax, edx
@@ -491,6 +498,34 @@ PROC sheet_serialize, 64
   mov esi, 16
   call put
 .frozen_done:
+  lea rdi, [doc_font]
+  cmp byte [rdi], 0
+  je .font_done
+  xor ecx, ecx
+.font_length:
+  cmp byte [rdi + rcx], 0
+  je .font_measured
+  inc ecx
+  jmp .font_length
+.font_measured:
+  mov qword [LOC], 0
+  mov dword [LOC + 8], 11
+  mov [LOC + 12], ecx
+  lea rdi, [LOC]
+  mov esi, 16
+  call put
+  lea rdi, [doc_font]
+  lea rsi, [doc_font]
+  xor ecx, ecx
+.font_again:
+  cmp byte [rsi + rcx], 0
+  je .font_put
+  inc ecx
+  jmp .font_again
+.font_put:
+  mov esi, ecx
+  call put
+.font_done:
   xor r12d, r12d
 .merge_out:
   cmp r12d, [rbx + SH_NMERGES]
@@ -679,6 +714,24 @@ PROC sheet_deserialize, 48
   mov [rbx + SH_FROZEN], eax
   jmp .next
 .not_frozen:
+  cmp dword [r12 + 8], 11
+  jne .not_font
+  test r14d, r14d
+  jz .damaged
+  cmp r14d, 63
+  ja .damaged
+  lea rdi, [r12 + 16]
+  mov rsi, r14
+  call utf8_count
+  cmp rax, -1
+  je .damaged
+  lea rdi, [doc_font]
+  lea rsi, [r12 + 16]
+  mov ecx, r14d
+  rep movsb
+  mov byte [rdi], 0
+  jmp .next
+.not_font:
   cmp dword [r12 + 8], 10
   jne .not_merge
   cmp r14d, 8
@@ -1088,3 +1141,11 @@ PROC used_bounds
   mov [rbx + 4], ecx
   EPILOG
 ENDPROC used_bounds
+
+; sheet_font() -> rax=the 64 bytes holding the document's font family name ("" for
+; the built-in one): set by reading a file, written into every sheet saved
+LEAF sheet_font
+  lea rax, [doc_font]
+  ret
+
+EXPORT of_sheet_font, sheet_font

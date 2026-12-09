@@ -47,6 +47,10 @@ extern export_pages
 extern pdf_beside
 extern text_set_font
 extern text_set_face
+extern fonts_scan
+extern fonts_name
+extern fonts_find
+extern fonts_apply
 extern text_measure
 extern cmd_new
 extern cmd_reset
@@ -269,6 +273,9 @@ alignb 8
 images:      resb MAX_IMAGES * IM_SIZE
 alignb 8
 face_files:  resq 16              ; {pointer, length} of the faces
+noto_files:  resq 8               ; the built-in four, to go back to
+sys_data:    resq 4               ; the document's family, loaded
+doc_font:    resb 64              ; its name, "" for the built-in one
 page_ends:   resd MAX_SLIDES
 pdf_name:    resb 4200
 drag_saved:  resd 1               ; an undo step was recorded for it
@@ -669,6 +676,7 @@ PROC serialize, 16
   mov eax, [LOC + 8]
   lea r15, [r15 + rax + 8]
 .no_notes_room:
+  add r15, 72                     ; and the name of the font
   mov rdi, r15
   call heap_alloc
   test rax, rax
@@ -738,7 +746,7 @@ PROC serialize, 16
   jmp .slide
 .done:
   cmp dword [LOC + 12], 0
-  je .finished
+  je .font_block
   mov dword [rbx], "NOTE"
   mov eax, [LOC + 8]
   mov [rbx + 4], eax
@@ -746,7 +754,7 @@ PROC serialize, 16
   xor r12d, r12d
 .note_slide:
   cmp r12d, [deck_count]
-  jae .finished
+  jae .font_block
   lea rax, [deck]
   mov r13, [rax + r12 * 8]
   mov ecx, [r13 + S_NLEN]
@@ -758,6 +766,25 @@ PROC serialize, 16
   mov rbx, rdi
   inc r12d
   jmp .note_slide
+.font_block:                      ; the document's font, when it has one (not in undo steps)
+  cmp dword [snapshot], 0
+  jne .finished
+  lea rsi, [doc_font]
+  cmp byte [rsi], 0
+  je .finished
+  xor ecx, ecx
+.font_length:
+  cmp byte [rsi + rcx], 0
+  je .font_measured
+  inc ecx
+  jmp .font_length
+.font_measured:
+  mov dword [rbx], "FONT"
+  mov [rbx + 4], ecx
+  add rbx, 8
+  mov rdi, rbx
+  rep movsb
+  mov rbx, rdi
 .finished:
   mov rax, [LOC]
   mov rdx, rbx
@@ -866,15 +893,16 @@ PROC check_image, 16
   jnz .slide
   cmp rbx, r12
   je .sound
-  lea rax, [rbx + 8]              ; the speaker notes, which end the file
+  lea rax, [rbx + 8]              ; the speaker notes, then the font, end the file
   cmp rax, r12
   ja .bad
   cmp dword [rbx], "NOTE"
-  jne .bad
+  jne .font_check
   mov eax, [rbx + 4]
   lea rcx, [rbx + rax + 8]
   cmp rcx, r12
-  jne .bad
+  ja .bad
+  mov r14, rcx                    ; where the notes must end
   add rbx, 8
   mov r13d, [LOC + 8]
 .note:
@@ -899,8 +927,29 @@ PROC check_image, 16
   dec r13d
   jmp .note
 .notes_done:
-  cmp rbx, r12
+  cmp rbx, r14
   jne .bad
+  cmp rbx, r12
+  je .sound
+.font_check:
+  lea rax, [rbx + 8]
+  cmp rax, r12
+  ja .bad
+  cmp dword [rbx], "FONT"
+  jne .bad
+  mov eax, [rbx + 4]
+  test eax, eax
+  jz .bad
+  cmp eax, 63
+  ja .bad
+  lea rcx, [rbx + rax + 8]
+  cmp rcx, r12
+  jne .bad
+  lea rdi, [rbx + 8]
+  mov esi, eax
+  call utf8_count
+  cmp rax, -1
+  je .bad
 .sound:
   mov eax, 1
   EPILOG
@@ -918,6 +967,11 @@ PROC deserialize
   call check_image
   test eax, eax
   jz .done
+  cmp dword [snapshot], 0
+  jne .keep_font
+  lea rax, [doc_font]            ; a loaded file brings its own font, if any
+  mov byte [rax], 0
+.keep_font:
   call deck_clear
   lea rbx, [r12 + 12]
 .slide:
@@ -979,6 +1033,8 @@ PROC deserialize
   mov rax, [load_end]
   cmp rbx, rax
   jae .notes_loaded
+  cmp dword [rbx], "NOTE"
+  jne .notes_loaded
   add rbx, 8                      ; the notes: a length and the bytes for each slide
   xor r15d, r15d
 .note_slide:
@@ -996,6 +1052,19 @@ PROC deserialize
   inc r15d
   jmp .note_slide
 .notes_loaded:
+  mov rax, [load_end]
+  cmp rbx, rax
+  jae .no_font
+  cmp dword [snapshot], 0
+  jne .no_font
+  cmp dword [rbx], "FONT"
+  jne .no_font
+  mov ecx, [rbx + 4]
+  lea rsi, [rbx + 8]
+  lea rdi, [doc_font]
+  rep movsb
+  mov byte [rdi], 0
+.no_font:
   mov eax, [current]              ; stay on the same slide if it exists
   mov ecx, [deck_count]
   dec ecx
@@ -1680,6 +1749,7 @@ PROC load
   mov rdi, r12
   call set_filename
   call reset_state
+  call apply_doc_font
   mov eax, 1
   EPILOG
 .failed:
@@ -1963,6 +2033,71 @@ PROC set_colour
   EPILOG
 ENDPROC set_colour
 
+; apply_doc_font(): the document's family into the faces 8..11
+PROC apply_doc_font
+  lea rdi, [doc_font]
+  lea rsi, [face_files]
+  lea rdx, [noto_files]
+  lea rcx, [sys_data]
+  call fonts_apply
+  cmp eax, 1
+  jne .not_missing
+  lea rax, [s_nofont]
+  mov [message], rax
+.not_missing:
+  cmp eax, 2
+  jne .done
+  lea rax, [s_noembed]
+  mov [message], rax
+.done:
+  EPILOG
+ENDPROC apply_doc_font
+
+; next_font(): the next installed family, after the last the built-in one again
+PROC next_font
+  call fonts_scan
+  mov r12d, eax                   ; families
+  lea r13, [doc_font]
+  xor r14d, r14d                  ; the one to take: the first
+  cmp byte [r13], 0
+  je .chosen
+  mov rdi, r13
+  call fonts_find
+  lea r14d, [rax + 1]             ; the one after it (-1: the first)
+.chosen:
+  cmp r14d, r12d
+  jae .built_in
+  mov edi, r14d
+  call fonts_name
+  mov rsi, rax
+  mov rdi, r13
+  mov ecx, 63
+.copy:
+  mov al, [rsi]
+  mov [rdi], al
+  test al, al
+  jz .set
+  inc rsi
+  inc rdi
+  dec ecx
+  jnz .copy
+  mov byte [rdi], 0
+  jmp .set
+.built_in:
+  mov byte [r13], 0
+.set:
+  call apply_doc_font
+  mov dword [dirty], 1
+  cmp byte [r13], 0
+  jne .named
+  lea rax, [s_default_font]
+  mov [message], rax
+  EPILOG
+.named:
+  mov [message], r13
+  EPILOG
+ENDPROC next_font
+
 ; apply_layout(edi=0 a title, 1 a title and a bulleted body): empty text boxes in
 ; the usual places; the title is the one left ready for typing
 PROC apply_layout
@@ -2024,6 +2159,7 @@ ENDPROC set_outline
 ; Each slide is recorded at 960 x 540, the same commands the screen uses.
 PROC export_to
   mov r15, rdi
+  call apply_doc_font
   mov rdi, [cmds]
   call cmd_reset
   mov r12d, [current]
@@ -2126,6 +2262,7 @@ PROC command
   ON CMD_ZOOMIN, .zoom_in
   ON CMD_BULLETS, .bullets
   ON CMD_SERIF, .serif
+  ON CMD_NEXT_FONT, .next_font
   ON CMD_LAYOUT_TITLE, .layout_title
   ON CMD_LAYOUT_BODY, .layout_body
   ON CMD_ZOOMOUT, .zoom_out
@@ -2148,6 +2285,9 @@ PROC command
 .layout_body:
   mov edi, 1
   call apply_layout
+  EPILOG
+.next_font:
+  call next_font
   EPILOG
 .serif:
   mov edi, TS_SERIF
@@ -2365,6 +2505,9 @@ LEAF ctrl_command
   ret
 
 section .rodata
+s_nofont:   db "This font is not on this computer: showing Noto Sans", 0
+s_noembed:  db "This font may not be embedded: the PDF uses Noto Sans", 0
+s_default_font: db "Font: Noto Sans (built in)", 0
 hint_text:   db "Click to add text"
 %define HINT_LEN 17
 bullet_glyph: db 0xE2, 0x80, 0xA2    ; U+2022
@@ -3775,7 +3918,10 @@ PROC draw_slide, 112
   test dword [r14 + O_COLOR], TS_SERIF
   jz .sans
   or edx, 4
+  jmp .family
 .sans:
+  or edx, 8                       ; the document's own family
+.family:
   shl edx, 16
   or eax, edx
   mov [DS_P + P_PX], eax
@@ -4852,6 +4998,21 @@ PROC app_main, 48
   inc ebx
   cmp ebx, 7
   jbe .face
+  lea rsi, [face_files]
+  lea rdi, [noto_files]
+  mov ecx, 8
+  rep movsq
+  xor ebx, ebx
+.family_face:                     ; the document's family starts as the built-in one
+  mov ecx, ebx
+  shl ecx, 4
+  lea rax, [face_files]
+  mov rsi, [rax + rcx]
+  lea edi, [rbx + 8]
+  call text_set_face
+  inc ebx
+  cmp ebx, 4
+  jb .family_face
   call cmd_new
   mov [cmds], rax
 

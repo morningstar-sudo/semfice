@@ -93,6 +93,7 @@
 %define CMD_CELL_SERIF 110         ; Excel: serif text in the cell
 %define CMD_LAYOUT_TITLE 111       ; Slides: add a title
 %define CMD_LAYOUT_BODY  112       ; Slides: add a title and a bulleted body
+%define CMD_NEXT_FONT  113         ; Excel, Slides: the next installed font family
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

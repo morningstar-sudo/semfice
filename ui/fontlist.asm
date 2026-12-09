@@ -13,6 +13,7 @@ extern font_rights
 extern fmt_dec
 extern ttc_count
 extern ttc_extract
+extern text_set_face
 
 %define MAX_FAMILIES 800
 %define MAX_PENDING  8000
@@ -603,6 +604,88 @@ LEAF fonts_embeddable
   call family_record
   mov eax, [rax + FM_EMBED]
   ret
+
+; fonts_apply(rdi=family name or "", rsi=face files {pointer, length} x 4 for the PDF,
+;             rdx=the built-in files, same shape, rcx=4 pointers to the loaded fonts)
+;   -> eax: 0 done, 1 no such family, 2 shown but not for a PDF
+; The document's family goes into the faces 8..11 (regular, bold, italic, bold
+; italic); an empty name restores the built-in ones.
+PROC fonts_apply, 48
+  mov [LOC], rdi
+  mov [LOC + 8], rsi
+  mov [LOC + 16], rdx
+  mov [LOC + 24], rcx
+  xor ebx, ebx
+.release:
+  mov ecx, ebx
+  shl ecx, 4
+  mov rax, [LOC + 16]
+  mov rsi, [rax + rcx]
+  mov rdx, [rax + rcx + 8]
+  mov rax, [LOC + 8]
+  mov [rax + rcx], rsi
+  mov [rax + rcx + 8], rdx
+  lea edi, [rbx + 8]
+  call text_set_face
+  mov rax, [LOC + 24]
+  mov rdi, [rax + rbx * 8]
+  mov qword [rax + rbx * 8], 0
+  call heap_free
+  inc ebx
+  cmp ebx, 4
+  jb .release
+  mov rdi, [LOC]
+  cmp byte [rdi], 0
+  je .done
+  call fonts_find
+  cmp eax, -1
+  je .missing
+  mov r12d, eax
+  mov edi, eax
+  call fonts_embeddable
+  mov r13d, eax
+  xor ebx, ebx
+.face:
+  mov edi, r12d
+  mov esi, ebx
+  call fonts_path
+  cmp byte [rax], 0
+  je .next
+  mov rdi, rax
+  call font_read
+  test rax, rax
+  jz .next
+  mov r14, rax
+  mov r15, rdx
+  mov rcx, [LOC + 24]
+  mov [rcx + rbx * 8], rax
+  lea edi, [rbx + 8]
+  mov rsi, rax
+  call text_set_face
+  test r13d, r13d
+  jz .next
+  mov ecx, ebx
+  shl ecx, 4
+  mov rax, [LOC + 8]
+  mov [rax + rcx], r14
+  mov [rax + rcx + 8], r15
+.next:
+  inc ebx
+  cmp ebx, 4
+  jb .face
+  xor eax, eax
+  test r13d, r13d
+  jnz .out
+  mov eax, 2
+  jmp .out
+.missing:
+  mov eax, 1
+  jmp .out
+.done:
+  xor eax, eax
+.out:
+  EPILOG
+ENDPROC fonts_apply
 
 EXPORT of_fonts_scan, fonts_scan
 EXPORT of_fonts_name, fonts_name

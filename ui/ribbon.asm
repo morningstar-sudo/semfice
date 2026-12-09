@@ -69,6 +69,8 @@ s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
 s_noline:   db "No outline", 0
+s_next_font: db "Next font", 0
+g_fontfam:  db "Font family", 0
 s_layout_title: db "Title", 0
 s_layout_body: db "Title + body", 0
 g_layouts:  db "Layout", 0
@@ -306,12 +308,16 @@ slide_format:                     ; the text of the selected shape
 view_sheet:
   ITEM R_BUTTON, CMD_FREEZE, s_freeze
   ITEM R_GROUP, 0, g_panes
+  ITEM R_BUTTON, CMD_NEXT_FONT, s_next_font
+  ITEM R_GROUP, 0, g_fontfam
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look
   ITEM R_BUTTON, CMD_IME, s_ime
   ITEM R_GROUP, 0, g_typing
   ITEM R_END, 0, s_view
 view_slides:
+  ITEM R_BUTTON, CMD_NEXT_FONT, s_next_font
+  ITEM R_GROUP, 0, g_fontfam
   ITEM R_BUTTON, CMD_THEME, s_theme
   ITEM R_GROUP, 0, g_look
   ITEM R_BUTTON, CMD_IME, s_ime
