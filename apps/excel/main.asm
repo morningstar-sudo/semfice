@@ -111,6 +111,7 @@ extern ui_backstage_key
 extern ui_backstage_open
 extern ui_pointer
 extern ui_pointer_at
+extern ui_status
 extern ui_set_tab
 extern ui_set_profile
 extern ui_set_theme
@@ -134,6 +135,7 @@ extern g_tokens
 %define HEAD_W    64              ; row numbers
 %define FIELD_X   150             ; where the formula's text starts, after the buttons
 %define BAR_BTN   24
+%define IME_BUTTON_W 84           ; the input method button of the status bar
 %define SB        12              ; width of a scrollbar
 %define SB_SPARE  20              ; rows or columns beyond the last used one
 %define PAGE_W    842             ; A4 landscape, one point per pixel
@@ -2706,6 +2708,17 @@ ENDPROC paste
 ; fill_down(): the first selected row into the rows below it
 %include "apps/excel/sort.inc"
 
+PROC draw_ime_button
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
+  mov ecx, [ime]
+  xor r8d, r8d
+  mov r9d, 2
+  call ui_status
+  EPILOG
+ENDPROC draw_ime_button
+
 ; fit_column(edi=column): as wide as its widest text (of the first 5000 rows)
 PROC fit_column, 16
   mov r12d, edi
@@ -4060,6 +4073,14 @@ PROC pointer_down
   sub eax, STATUS_H
   cmp r13d, eax
   jl .above_bar
+  mov eax, [view_w]
+  sub eax, IME_BUTTON_W + 4
+  cmp r12d, eax
+  jl .tabs_area
+  mov edi, CMD_IME                ; the input method button
+  call command
+  EPILOG
+.tabs_area:
   mov edi, r12d
   call tab_click
   EPILOG
@@ -4998,7 +5019,7 @@ PROC draw_status, 64
   lea rdi, [number]
   sub rsi, rdi
   mov edx, [view_w]
-  sub edx, 360
+  sub edx, 450
   mov ecx, [view_h]
   sub ecx, 7
   mov r8d, [g_tokens + TK_STATUS_INK * 4]
@@ -5086,6 +5107,7 @@ PROC redraw
   call draw_scrollbars
   call draw_bar
   call draw_status
+  call draw_ime_button
   call ui_pointer_at
   mov ecx, edx
   mov edx, eax

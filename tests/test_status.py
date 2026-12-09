@@ -76,3 +76,4 @@ def test_zoom_buttons_move_the_text(tmp_path, ribbon):  # noqa: F811
     assert at(press(PLUS)) < normal < at(press(MINUS))           # bigger letters, fewer before x
     assert at(press(PLUS) + press(MINUS)) == normal
     assert at(press((574 - 8, BAR))) == at(press(PLUS) * 4)      # the far end of the slider
+

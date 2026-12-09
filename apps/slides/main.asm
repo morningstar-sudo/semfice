@@ -81,6 +81,7 @@ extern ui_backstage_draw
 extern ui_backstage_key
 extern ui_backstage_open
 extern ui_pointer
+extern ui_status
 extern ui_pointer_at
 extern ui_set_tab
 extern ui_set_profile
@@ -2596,6 +2597,18 @@ PROC pointer_down, 16
   call command
   EPILOG
 .no_backstage:
+  mov eax, [view_h]
+  sub eax, STATUS_H
+  cmp r13d, eax
+  jl .not_status
+  mov eax, [view_w]
+  sub eax, 88
+  cmp r12d, eax
+  jl .not_status
+  mov edi, CMD_IME                ; the input method button
+  call command
+  EPILOG
+.not_status:
   cmp r13d, RIBBON_H
   jge .below
   xor edi, edi
@@ -3551,6 +3564,17 @@ PROC thumb_number
   EPILOG
 ENDPROC thumb_number
 
+PROC draw_ime_button
+  mov rdi, [cmds]
+  mov esi, [view_w]
+  mov edx, [view_h]
+  mov ecx, [ime]
+  xor r8d, r8d
+  mov r9d, 2
+  call ui_status
+  EPILOG
+ENDPROC draw_ime_button
+
 PROC draw_status
   lea rdi, [number]
   lea rsi, [s_slide]
@@ -3725,6 +3749,7 @@ PROC redraw
   mov esi, [view_w]
   call ui_ribbon
   call draw_status
+  call draw_ime_button
   mov rdi, [cmds]
   mov esi, [view_w]
   mov edx, [view_h]

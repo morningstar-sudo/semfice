@@ -126,7 +126,14 @@ PROC ui_status, 64
   call cmd_font_size
 
 .ime:
-  OVER 4, IME_W
+  mov dword [S_X], 4
+  test dword [S_FLAGS], 2         ; compact: the button at the right, nothing else
+  jz .ime_here
+  mov eax, [S_W]
+  sub eax, IME_W + 4
+  mov [S_X], eax
+.ime_here:
+  OVER [S_X], IME_W
   test eax, eax
   jz .ime_draw
   mov dword [S_HIT], CMD_IME
@@ -137,7 +144,7 @@ PROC ui_status, 64
   jz .ime_label
   mov r15d, [S_TOP]
   add r15d, 3
-  SRECT 4, r15d, IME_W, STATUS_H - 6, TK_ACCENT
+  SRECT [S_X], r15d, IME_W, STATUS_H - 6, TK_ACCENT
 .ime_label:
   lea rcx, [s_en]
   cmp dword [S_IME], 1
@@ -149,10 +156,13 @@ PROC ui_status, 64
   lea rcx, [s_vni]
 .not_vni:
   mov rdi, [S_CMDS]
-  mov esi, 12
+  mov esi, [S_X]
+  add esi, 8
   mov edx, [S_TOP]
   add edx, 17
   call status_text
+  test dword [S_FLAGS], 2
+  jnz .done
 
 .zoom:
   ; the percentage
@@ -236,8 +246,8 @@ PROC ui_status, 64
   add r14d, 6
   SRECT r14d, r15d, 9, 1, TK_STATUS_INK
 .pages:
-  cmp dword [S_FLAGS], 0
-  je .done
+  test dword [S_FLAGS], 1
+  jz .done
   sub dword [S_X], 28
   OVER [S_X], 24
   mov r14d, eax
