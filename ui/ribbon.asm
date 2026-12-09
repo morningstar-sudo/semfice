@@ -68,6 +68,8 @@ s_pages:    db "Page view", 0
 s_serif:    db "Serif", 0
 s_mark:     db "Highlight", 0
 s_freeze:   db "Freeze", 0
+s_noline:   db "No outline", 0
+g_outline:  db "Outline", 0
 s_merge:    db "Merge", 0
 s_wrap:     db "Wrap text", 0
 s_bigger:   db "Larger text", 0
@@ -273,6 +275,13 @@ slide_format:                     ; the text of the selected shape
   ITEM R_BUTTON, CMD_CENTER, s_center
   ITEM R_BUTTON, CMD_RIGHT, s_right
   ITEM R_GROUP, 0, g_para
+  ITEM R_BUTTON, CMD_NOLINE, s_noline
+%assign i 0
+%rep 8
+  ITEM R_SWATCH, CMD_LINECOL + i, s_none
+%assign i i + 1
+%endrep
+  ITEM R_GROUP, 0, g_outline
   ITEM R_END, 0, s_format
 view_sheet:
   ITEM R_BUTTON, CMD_FREEZE, s_freeze
@@ -794,7 +803,13 @@ PROC ui_ribbon, 112
   movzx eax, byte [r13 + 1]
   lea rcx, [g_fills]
   sub eax, CMD_CELLFILL
-  jns .swatch_colour
+  js .swatch_low
+  cmp eax, CMD_LINECOL - CMD_CELLFILL
+  jb .swatch_colour               ; a cell background
+  sub eax, CMD_LINECOL - CMD_CELLFILL
+  lea rcx, [g_palette]            ; an outline colour
+  jmp .swatch_colour
+.swatch_low:
   add eax, CMD_CELLFILL - CMD_COLOR
   lea rcx, [g_palette]
 .swatch_colour:

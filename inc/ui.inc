@@ -84,6 +84,8 @@
 %define CMD_WRAP       93          ; Excel: wrap text
 %define CMD_SIZE_UP    94          ; Excel: larger text in the cell
 %define CMD_SIZE_DOWN  95
+%define CMD_LINECOL    96          ; 96..103: outline colour 0..7 of a shape
+%define CMD_NOLINE     104         ; no outline
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

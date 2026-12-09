@@ -609,7 +609,7 @@ def test_rounded_rectangles(ui, tmp_path):  # noqa: F811
     added = edit(tmp_path, ribbon_button(ui, 88), build([[]]))
     assert [(o["type"], o["colour"] & ROUND, o["colour"] & 7) for o in added[0]] == [(RECT, ROUND, 4)]
     # damaged colour fields are refused
-    bad = build([[dict(type=RECT, colour=1 << 14)]])
+    bad = build([[dict(type=RECT, colour=1 << 18)]])
     path = tmp_path / "bad.pptf"
     path.write_bytes(bad)
     assert subprocess.run([EXE, "outline", str(path)], capture_output=True).returncode != 0
@@ -735,3 +735,23 @@ def test_text_style_in_the_pdf(tmp_path):
     assert page.extract_text().split() == ["Chữ", "đậm", "nghiêng"]
     names = sorted(f.get_object()["/BaseFont"] for f in page["/Resources"]["/Font"].values())
     assert any("BoldItalic" in n for n in names), names
+
+
+OUTLINE_ON = 0x4000
+
+
+def test_outline_colour_buttons(ui, tmp_path):  # noqa: F811
+    deck = one_shape()
+    select = click(300, 160)
+    got = lambda keys: edit(tmp_path, select + keys, deck)[0][0]["colour"]
+    assert got(format_tab(ui, 96 + 1)) == 4 | OUTLINE_ON | (1 << 15)
+    assert got(format_tab(ui, 96 + 5) + format_tab(ui, 96 + 2)) == 4 | OUTLINE_ON | (2 << 15)
+    assert got(format_tab(ui, 96 + 1) + format_tab(ui, 104)) == 4              # no outline again
+    # a new fill colour keeps the outline; undo takes the outline away
+    outline = format_tab(ui, 96 + 1)
+    ui.of_ui_set_tab(0)                                         # the lookup of a Home button needs Home
+    fill = pointer("", 30, 12) + RELEASE + ribbon_button(ui, 32 + 3)
+    assert got(outline + fill) == 3 | OUTLINE_ON | (1 << 15)
+    assert got(outline + ctrl("z")) == 4
+    # nothing selected: nothing happens
+    assert edit(tmp_path, format_tab(ui, 96 + 1), deck)[0][0]["colour"] == 4

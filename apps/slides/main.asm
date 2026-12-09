@@ -140,6 +140,9 @@ extern g_palette
 %define TS_ALIGN  0x600           ; 0 left, 1 centre, 2 right (<< 9)
 %define TS_SIZE   0x3800          ; a step of the size table, xor 3 (<< 11)
 %define TS_ALL    0x3FC0
+%define OUTLINE   0x4000          ; in O_COLOR of a shape: with an outline ...
+%define OUTLINE_C 0x38000         ; ... of this palette colour (<< 15)
+%define OUTLINE_ALL 0x3C000
 %define LINE_UNITS 5
 
 ; object (32 bytes)
@@ -808,7 +811,7 @@ PROC check_image, 16
   RANGE 12, MIN_SIZE, 4000
   RANGE 16, MIN_SIZE, 4000
   mov eax, [rbx + 20]             ; a palette number, and perhaps rounded corners
-  and eax, ~(7 | ROUND | TS_ALL)
+  and eax, ~(7 | ROUND | TS_ALL | OUTLINE_ALL)
   jnz .bad
   jmp .sized
 .a_picture:
@@ -1948,11 +1951,33 @@ PROC set_colour
   call chosen
   cmp dword [rax + O_TYPE], T_PICTURE
   je .done
-  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL
+  and dword [rax + O_COLOR], FLIP_H | FLIP_V | ROUND | TS_ALL | OUTLINE_ALL
   or [rax + O_COLOR], ebx
 .done:
   EPILOG
 ENDPROC set_colour
+
+; set_outline(edi=palette colour 0..7, or -1 for none): of the selected shape
+PROC set_outline
+  mov ebx, edi
+  cmp dword [selected], -1
+  je .done
+  mov edi, KIND_OTHER
+  call checkpoint
+  call chosen
+  cmp dword [rax + O_TYPE], T_PICTURE
+  je .done
+  cmp dword [rax + O_TYPE], T_LINE
+  jae .done
+  and dword [rax + O_COLOR], ~OUTLINE_ALL
+  test ebx, ebx
+  js .done
+  shl ebx, 15
+  or ebx, OUTLINE
+  or [rax + O_COLOR], ebx
+.done:
+  EPILOG
+ENDPROC set_outline
 
 ; --------------------------------------------------------------------- PDF
 ; export_to(rdi=path) -> rax=0 on success, else the message to show.
@@ -2060,12 +2085,25 @@ PROC command
   ON CMD_IME, .ime
   ON CMD_ZOOMIN, .zoom_in
   ON CMD_ZOOMOUT, .zoom_out
+  lea eax, [rbx - CMD_LINECOL]
+  cmp eax, 8
+  jb .outline_colour
+  cmp ebx, CMD_NOLINE
+  je .no_outline
   mov eax, ebx
   sub eax, CMD_COLOR
   cmp eax, 8
   jae .done
   mov edi, eax
   call set_colour
+  EPILOG
+.outline_colour:
+  lea edi, [rbx - CMD_LINECOL]
+  call set_outline
+  EPILOG
+.no_outline:
+  mov edi, -1
+  call set_outline
   EPILOG
 .slide_new:
   call new_slide
@@ -3482,13 +3520,15 @@ PROC draw_line, 80
   EPILOG
 ENDPROC draw_line
 
-PROC draw_slide, 96
+PROC draw_slide, 112
   %define DS_X     LOC
   %define DS_Y     LOC + 4
   %define DS_W     LOC + 8
   %define DS_DECOR LOC + 12
   %define DS_BOX   LOC + 16       ; x y w h of the object on screen
   %define DS_P     LOC + 32       ; draw_text parameters
+  %define DS_PASS  LOC + 96       ; 1: drawing the outline, the fill follows
+  %define DS_FILL  LOC + 100
   mov r12, rdi
   mov [DS_X], esi
   mov [DS_Y], edx
@@ -3549,6 +3589,19 @@ PROC draw_slide, 96
   inc r13d
   jmp .object
 .not_line:
+  mov dword [DS_PASS], 0
+  cmp dword [r14 + O_TYPE], T_RECT
+  jb .shape                       ; a text box has no outline
+  test dword [r14 + O_COLOR], OUTLINE
+  jz .shape
+  mov [DS_FILL], r15d             ; the outline first, the fill smaller on top of it
+  mov eax, [r14 + O_COLOR]
+  and eax, OUTLINE_C
+  shr eax, 15
+  lea rcx, [g_palette]
+  mov r15d, [rcx + rax * 4]
+  mov dword [DS_PASS], 1
+.shape:
   cmp dword [r14 + O_TYPE], T_RECT
   jne .not_rect
   test dword [r14 + O_COLOR], ROUND
@@ -3564,10 +3617,10 @@ PROC draw_slide, 96
   mov rdi, [cmds]
   lea rsi, [DS_BOX]
   call cmd_round_rect
-  jmp .text
+  jmp .shape_done
 .square:
   RECT [DS_BOX], [DS_BOX + 4], [DS_BOX + 8], [DS_BOX + 12], r15d
-  jmp .text
+  jmp .shape_done
 .not_rect:
   cmp dword [r14 + O_TYPE], T_ELLIPSE
   jne .text
@@ -3578,6 +3631,20 @@ PROC draw_slide, 96
   mov r8d, [DS_BOX + 12]
   mov rdi, [cmds]
   call cmd_ellipse
+.shape_done:
+  cmp dword [DS_PASS], 0
+  je .text
+  mov dword [DS_PASS], 0          ; now the fill, two pixels in from the outline
+  mov r15d, [DS_FILL]
+  cmp dword [DS_BOX + 8], 8
+  jl .text
+  cmp dword [DS_BOX + 12], 8
+  jl .text
+  add dword [DS_BOX], 2
+  add dword [DS_BOX + 4], 2
+  sub dword [DS_BOX + 8], 4
+  sub dword [DS_BOX + 12], 4
+  jmp .shape
 .text:
   mov rdi, r14
   call text_of

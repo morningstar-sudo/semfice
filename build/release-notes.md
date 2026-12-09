@@ -1,5 +1,8 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`slides` outline colour** (Format tab): a rectangle, rounded rectangle or ellipse can have a 2 px outline in any of the eight
+palette colours, or none; it shows in the PDF too. Decks with outlines cannot be opened by earlier versions.
+
 **`excel` PDF fits the width**: a sheet up to about 1.7 times the page width is scaled (down to 60%) so its columns
 share one page across; wider sheets still continue on further pages as before.
 
