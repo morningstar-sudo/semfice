@@ -473,7 +473,7 @@ def test_lines_are_drawn(tmp_path):
 
 
 def test_every_button_fits_in_the_default_window(ui):  # noqa: F811
-    for command in (40, 41, 42, 43, 44, 45, 46, 52, 53, 54, 47, 48, 49, *range(32, 40)):
+    for command in (40, 78, 41, 42, 43, 44, 45, 46, 52, 53, 54, 47, 48, 49, *range(32, 40)):
         ribbon_button(ui, command)
 
 
@@ -522,3 +522,39 @@ def test_export_errors(tmp_path):
     assert subprocess.run([EXE, "export", str(deck)], capture_output=True).returncode == 1
     bad = subprocess.run([EXE, "export", str(deck), str(tmp_path / "no" / "o.pdf")], capture_output=True)
     assert bad.returncode == 1
+
+
+def texts(deck):
+    return [[o["text"] for o in s] for s in deck]
+
+
+def test_duplicating_a_slide(tmp_path):
+    start = build([[dict(type=TEXT, x=60, y=40, w=700, h=90, colour=0, text="Đề cương"),
+                    dict(type=RECT, x=80, y=200, w=220, h=130, colour=3, text="ô")], []])
+    deck = edit(tmp_path, ctrl("j"), start)
+    assert deck[0] == deck[1] and deck[2] == [] and len(deck) == 3
+    # the copy is its own: changing it leaves the original alone
+    changed = edit(tmp_path, ctrl("j") + ctrl("b") + "mới", start)
+    assert changed[0] == deck[0] and len(changed[1]) == 3
+    assert edit(tmp_path, ctrl("j") + ctrl("z"), start) == edit(tmp_path, "", start)
+
+
+def thumb(number):
+    return 80, 80 + 10 + 82 * number + 36
+
+
+def test_dragging_thumbnails_reorders_slides(tmp_path):
+    start = build([[dict(type=TEXT, x=60, y=40, w=300, h=90, colour=0, text=t)] for t in "abcd"])
+
+    def drag(a, *b):
+        keys = pointer("\x1d", *thumb(a)) + "".join(pointer("\x1e", *thumb(n)) for n in b) + RELEASE
+        return [s[0]["text"] for s in edit(tmp_path, keys, start)]
+
+    assert drag(0, 2) == list("bcad")
+    assert drag(3, 1) == list("adbc")
+    assert drag(1, 2, 3) == list("acdb")
+    assert drag(1, 1) == list("abcd")
+    assert drag(0, 5) == list("bcda")                # past the end: last
+    # one drag is one undo step
+    keys = pointer("\x1d", *thumb(0)) + pointer("\x1e", *thumb(1)) + pointer("\x1e", *thumb(3)) + RELEASE
+    assert [s[0]["text"] for s in edit(tmp_path, keys + ctrl("z"), start)] == list("abcd")

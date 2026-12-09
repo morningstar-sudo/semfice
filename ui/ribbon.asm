@@ -82,6 +82,7 @@ s_arrow:    db "Arrow", 0
 s_fill:     db "Fill down", 0
 g_calc:     db "Calculate", 0
 s_newslide: db "New", 0
+s_duplicate: db "Duplicate", 0
 s_delslide: db "Delete", 0
 s_up:       db "Up", 0
 s_down:     db "Down", 0
@@ -198,6 +199,7 @@ sheet_format:
   ITEM R_END, 0, s_format
 slide_home:
   ITEM R_BUTTON, CMD_SLIDE_NEW, s_newslide
+  ITEM R_BUTTON, CMD_SLIDE_DUP, s_duplicate
   ITEM R_BUTTON, CMD_SLIDE_DEL, s_delslide
   ITEM R_BUTTON, CMD_SLIDE_UP, s_up
   ITEM R_BUTTON, CMD_SLIDE_DOWN, s_down

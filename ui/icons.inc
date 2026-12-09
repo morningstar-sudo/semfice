@@ -115,6 +115,10 @@ ic_addins:
 ic_slide_new:
   db 0, 2, 1, 3, 12, 1, 2, 1, 11, 12, 1, 2, 1, 4, 1, 7, 2, 12, 4, 1
   db 7, 3, 2, 10, 12, 5, 1, 2, 12, 10, 1, 5, 0
+ic_slide_dup:
+  db 1, 2, 1, 1, 11, 1, 2, 1, 8, 11, 1, 2, 1, 2, 1, 6, 2, 11, 2, 1
+  db 6, 3, 2, 4, 6, 11, 1, 2, 4, 13, 11, 1, 2, 4, 7, 1, 6, 2, 14, 7
+  db 1, 6, 0
 ic_slide_del:
   db 1, 2, 1, 3, 12, 1, 2, 1, 11, 12, 1, 2, 1, 4, 1, 7, 2, 12, 4, 1
   db 7, 3, 1, 9, 9, 15, 15, 1, 15, 9, 9, 15, 0
@@ -171,7 +175,7 @@ ic_col_delete:
   db 0, 2, 1, 3, 11, 1, 2, 1, 13, 11, 1, 2, 1, 4, 1, 9, 2, 11, 4, 1
   db 9, 2, 2, 8, 9, 1, 2, 6, 4, 1, 9, 3, 2, 11, 2, 5, 1, 0
 
-%define ICON_COMMANDS 78
+%define ICON_COMMANDS 79
 icon_of:                          ; by command
   dw 0
   dw ic_save - icons
@@ -251,3 +255,4 @@ icon_of:                          ; by command
   dw ic_addins - icons
   dw 0
   dw ic_mark - icons
+  dw ic_slide_dup - icons

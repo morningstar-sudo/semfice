@@ -442,7 +442,7 @@ Ký hiệu: ✅ có và có test · 🟡 có một phần · ⬜ chưa có.
 | 🟡 Word: trang | A4/Letter, lề, trang trên nền xám có viền và bóng, thước kẻ (kéo để chọn 1 trong 3 mức lề), thanh trạng thái đầy đủ, ngắt trang `Ctrl+Enter` | |
 | 🟡 Word: định dạng | B/I/U, cỡ, màu, 4 kiểu căn lề, giãn dòng, thụt lề, danh sách | Dropdown font/cỡ |
 | 🟡 Word: soạn thảo và file | UAX #29, undo, tìm/thay (tô sáng mọi kết quả), highlight, `.adoc`, `.txt`, PDF | Ảnh nội dòng (BMP/PNG), bảng |
-| 🟡 Slides: quản lý | Thumbnail, thêm/xoá/đổi chỗ | Đánh số, nhân bản, kéo thả, placeholder, ghi chú diễn giả |
+| 🟡 Slides: quản lý | Thumbnail đánh số, thêm/xoá/nhân bản, kéo thả sắp xếp | Placeholder, ghi chú diễn giả |
 | 🟡 Slides: đối tượng | Textbox, rect, ellipse, line, arrow, BMP, 8 handle, thứ tự lớp | Rounded rect, PNG, font/cỡ/B/I/U/căn lề/bullet, màu nền và viền |
 | ✅ Slides: chiếu và file | Chiếu toàn màn hình (`F5` / `Ctrl+R`), `.asld`, PDF | |
 | 🟡 Excel: lưới | Lưới 32-bit, đổi cỡ cột/hàng | Name Box + `✕ ✓ fx`, thanh cuộn, auto-fit, Freeze Panes |

@@ -66,6 +66,7 @@
 %define CMD_ADDINS     75          ; the commands of the add-ins
 %define CMD_PLUGINS    76          ; the File tab's plugin page
 %define CMD_MARK       77          ; Word: highlight
+%define CMD_SLIDE_DUP  78
 %define UI_ZOOM_BASE 0x300         ; zoom step n was picked on the status bar
 %define UI_TAB_BASE  0x100        ; tab n was hit
 

@@ -6,7 +6,7 @@
 ;   slides --script KEYS FILE     apply a key script without a window, save
 ; Keys: Ctrl+M new slide, Ctrl+D delete slide, PageUp/Down change slide,
 ; Ctrl+B text box, Ctrl+Q rectangle, Ctrl+L ellipse, Ctrl+Up/Down order,
-; F5 or Ctrl+R present (Esc ends), Ctrl+N/O/S/Shift+S files, Ctrl+Z/Y undo.
+; Ctrl+J duplicate the slide, F5 or Ctrl+R present (Esc ends), Ctrl+N/O/S/Shift+S files, Ctrl+Z/Y undo.
 ; A selected object: arrows nudge, Delete removes, Enter or typing edits its
 ; text, Esc leaves the text, then the object.
 ; Script bytes are those of word, except that pointer positions are 8x, 8y;
@@ -158,6 +158,8 @@ extern g_palette
 %define DRAG_MOVE  1
 %define DRAG_SIZE  2              ; 2 + handle (0..7, clockwise from top left)
 %define DRAG_END   16             ; 16 + end of a line (0 tail, 1 head)
+%define DRAG_SLIDE 32             ; a thumbnail, to another place
+%define THUMB_X    24             ; room for the slide number at its left
 
 section .rodata
 app_suffix:  db " - semfice slides", 0
@@ -267,6 +269,7 @@ name_buf:    resb 4200
 title_now:   resb 512
 title_new:   resb 512
 scratch:     resb 65536
+thumb_text:  resb 32 * 8
 breaks:      resb 65537
 
 section .text
@@ -1172,6 +1175,97 @@ PROC new_slide                    ; after the current one
   EPILOG
 ENDPROC new_slide
 
+; duplicate_slide(): a copy of the current one, right after it
+PROC duplicate_slide, 16
+  cmp dword [deck_count], MAX_SLIDES
+  jae .done
+  call leave_text
+  call cur_slide
+  mov r12, rax                    ; the original
+  call new_slide                  ; an empty one after it, now current
+  call cur_slide
+  mov r13, rax
+  xor r14d, r14d
+.object:
+  cmp r14d, [r12 + S_COUNT]
+  jae .done
+  mov eax, r14d
+  shl eax, 5
+  lea rbx, [r12 + rax + S_OBJ]
+  lea r15, [r13 + rax + S_OBJ]
+  movups xmm0, [rbx]
+  movups [r15], xmm0
+  movups xmm0, [rbx + 16]
+  movups [r15 + 16], xmm0
+  xor edi, edi
+  xor esi, esi
+  call pt_new
+  test rax, rax
+  jz .done
+  mov [r15 + O_TEXT], rax
+  inc dword [r13 + S_COUNT]
+  mov rdi, rbx
+  call text_of                    ; into scratch
+  test rax, rax
+  jz .next
+  mov rcx, rax
+  mov rdi, [r15 + O_TEXT]
+  xor esi, esi
+  lea rdx, [scratch]
+  xor r8d, r8d
+  call pt_insert
+.next:
+  inc r14d
+  jmp .object
+.done:
+  EPILOG
+ENDPROC duplicate_slide
+
+; drag_slide(edi=pointer y): the dragged slide goes where the pointer is
+PROC drag_slide
+  mov eax, edi
+  sub eax, RIBBON_H + 10
+  jns .below
+  xor eax, eax
+.below:
+  xor edx, edx
+  mov ecx, THUMB_STEP
+  div ecx
+  mov ebx, eax
+  call first_thumb
+  add eax, ebx
+  mov ecx, [deck_count]
+  dec ecx
+  cmp eax, ecx
+  cmovg eax, ecx
+  mov r12d, eax                   ; where to
+  cmp r12d, [current]
+  je .done
+  cmp dword [drag_saved], 0
+  jne .move
+  mov dword [drag_saved], 1
+  mov edi, KIND_OTHER
+  call checkpoint                 ; one undo step for the whole drag
+.move:
+  mov eax, [current]
+  cmp eax, r12d
+  je .done
+  mov ecx, 1
+  jl .step
+  mov ecx, -1
+.step:
+  lea edx, [rax + rcx]
+  lea rbx, [deck]
+  mov r8, [rbx + rax * 8]
+  mov r9, [rbx + rdx * 8]
+  mov [rbx + rax * 8], r9
+  mov [rbx + rdx * 8], r8
+  mov [current], edx
+  jmp .move
+.done:
+  EPILOG
+ENDPROC drag_slide
+
 PROC delete_slide
   call leave_text
   mov edi, KIND_OTHER
@@ -1718,6 +1812,7 @@ PROC command
     je %2
   %endmacro
   ON CMD_SLIDE_NEW, .slide_new
+  ON CMD_SLIDE_DUP, .slide_dup
   ON CMD_SLIDE_DEL, .slide_del
   ON CMD_SLIDE_UP, .slide_up
   ON CMD_SLIDE_DOWN, .slide_down
@@ -1748,6 +1843,9 @@ PROC command
   EPILOG
 .slide_new:
   call new_slide
+  EPILOG
+.slide_dup:
+  call duplicate_slide
   EPILOG
 .slide_del:
   call delete_slide
@@ -1890,9 +1988,10 @@ LEAF ctrl_command
   ret
 
 section .rodata
-shortcut_letters:  db "MDBQLRNOSZYTEP", 0
+shortcut_letters:  db "MDBQLRNOSZYTEPJ", 0
 shortcut_commands: db CMD_SLIDE_NEW, CMD_SLIDE_DEL, CMD_ADD_TEXT, CMD_ADD_RECT, CMD_ADD_ELLIPSE
                    db CMD_PRESENT, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_UNDO, CMD_REDO, CMD_THEME, CMD_IME, CMD_EXPORT
+                   db CMD_SLIDE_DUP
 section .text
 
 ; key(edi=K_* or letter, esi=modifiers)
@@ -2379,6 +2478,8 @@ PROC pointer_down, 16
   jae .done
   mov edi, eax
   call show_slide
+  mov dword [drag], DRAG_SLIDE
+  mov dword [drag_saved], 0
   EPILOG
 .canvas:
   call geometry
@@ -2511,6 +2612,12 @@ ENDPROC pointer_down
 PROC drag_to, 16
   cmp dword [drag], DRAG_NONE
   je .done
+  cmp dword [drag], DRAG_SLIDE
+  jne .on_canvas
+  mov edi, esi
+  call drag_slide
+  jmp .done
+.on_canvas:
   mov r12d, edi
   mov r13d, esi
   call geometry
@@ -3188,6 +3295,33 @@ LEAF first_thumb                  ; -> eax: keeps the current slide visible
   ret
 
 ; status(): "Slide 2 / 5   message"
+; thumb_number(edi=slide, esi=top of its thumbnail)
+PROC thumb_number
+  mov r12d, edi
+  mov r13d, esi
+  mov eax, edi                    ; the text must live until it is painted
+  and eax, 31
+  shl eax, 3
+  lea rbx, [thumb_text]
+  add rbx, rax
+  mov rdi, rbx
+  lea esi, [r12 + 1]
+  call fmt_dec
+  sub rax, rbx
+  mov r14, rax                    ; digits
+  mov rdi, [cmds]
+  mov esi, 11
+  call cmd_font_size
+  mov rdi, [cmds]
+  mov esi, 3
+  lea edx, [r13 + 12]
+  mov rcx, rbx
+  mov r8, r14
+  mov r9d, [g_tokens + TK_MUTED * 4]
+  call cmd_text
+  EPILOG
+ENDPROC thumb_number
+
 PROC draw_status
   lea rdi, [number]
   lea rsi, [s_slide]
@@ -3339,11 +3473,14 @@ PROC redraw
   cmp r12d, [current]
   jne .plain
   lea r15d, [r13 - 3]
-  RECT 13, r15d, THUMB_W + 6, THUMB_H + 6, [g_tokens + TK_ACCENT * 4]
+  RECT THUMB_X - 3, r15d, THUMB_W + 6, THUMB_H + 6, [g_tokens + TK_ACCENT * 4]
 .plain:
+  mov edi, r12d
+  mov esi, r13d
+  call thumb_number
   lea rax, [deck]
   mov rdi, [rax + r12 * 8]
-  mov esi, 16
+  mov esi, THUMB_X
   mov edx, r13d
   mov ecx, THUMB_W
   xor r8d, r8d
