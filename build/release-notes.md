@@ -1,5 +1,7 @@
 Early development build of semfice, an office suite written in x86-64 assembly.
 
+**`excel`**: the letters of the selected columns and the numbers of the selected rows are tinted.
+
 **`slides` background** (View tab, eight swatches): one light colour behind every slide, in the editor, thumbnails, show and PDF; a trailing
 `BACK` block in `.pptf` (after `NOTE` and `FONT`). Decks with a coloured background cannot be opened by earlier versions.
 

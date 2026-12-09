@@ -5534,6 +5534,16 @@ PROC draw_grid, 96
   call row_y
   mov r13d, eax
   RECT 0, r13d, [view_w], 1, [g_tokens + TK_BORDER * 4]
+  SROW edi, r12d                  ; the number of a selected row is tinted
+  cmp edi, [G_R0]
+  jb .row_plain
+  cmp edi, [G_R0 + 8]
+  ja .row_plain
+  call height_of
+  lea ecx, [r13 + 1]
+  lea r8d, [rax - 1]
+  RECT 0, ecx, HEAD_W, r8d, [g_tokens + TK_SELECTION * 4]
+.row_plain:
   SROW eax, r12d
   inc rax
   mov rsi, rax
@@ -5561,6 +5571,16 @@ PROC draw_grid, 96
   mov ebx, [view_h]
   sub ebx, RIBBON_H + BAR_H
   RECT r13d, RIBBON_H + BAR_H, 1, ebx, [g_tokens + TK_BORDER * 4]
+  SCOL edi, r12d                  ; the letter of a selected column is tinted
+  cmp edi, [G_R0 + 4]
+  jb .column_plain
+  cmp edi, [G_R0 + 12]
+  ja .column_plain
+  call width_of
+  lea edx, [r13 + 1]
+  lea ecx, [rax - 1]
+  RECT edx, RIBBON_H + BAR_H, ecx, HEAD_H, [g_tokens + TK_SELECTION * 4]
+.column_plain:
   lea rdi, [number]
   SCOL esi, r12d
   call put_column
